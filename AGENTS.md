@@ -46,6 +46,7 @@ The project's words (session, channel, stage, clamp, stand, the gate, companion.
 - Format: `uv run ruff format`
 - Type check: `uv run ty check`
 - Test: `uv run pytest` (the coverage floor is `fail_under` in pyproject.toml)
+- One test file, the quick loop: `uv run pytest tests/<file> --no-cov -q` — without `--no-cov` a partial run fails on the coverage floor.
 - Gate (everything CI checks, one verdict): `scripts/gate.sh`; the packaging stands run when the diff touches their paths, `--all` forces them
 
 ## Code quality
