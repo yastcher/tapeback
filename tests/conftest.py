@@ -15,6 +15,13 @@ _TMP.mkdir(exist_ok=True)
 os.environ["TMPDIR"] = str(_TMP)
 tempfile.tempdir = None
 
+# HOME moves under tmp/ before tapeback is imported: a mutant that stops reading XDG falls back to
+# it (test_settings_isolation.py). The model cache is pinned first, from the developer's home.
+os.environ.setdefault("XDG_CACHE_HOME", str(Path.home() / ".cache"))
+_HOME = _TMP / "home"
+_HOME.mkdir(exist_ok=True)
+os.environ["HOME"] = str(_HOME)
+
 pytest_plugins = [
     "tests.fixtures",
 ]
