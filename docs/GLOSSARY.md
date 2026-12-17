@@ -18,6 +18,8 @@ in [`docs/adr/`](adr/README.md).
   right in the stereo file.
 - **Recorder**: the `parecord` process that records one channel, started and stopped by
   pid (ADR-018).
+- **Take**: one recorder's run in a channel: `mic.wav`, then `mic.1.wav` once a dead
+  recorder is restarted, each with its log (ADR-022). Not a transcript segment.
 - **Note**: the Markdown file a session becomes, `<vault>/meetings/<name>.md`, with its
   frontmatter, transcript and summary. The audio goes to `attachments/audio/<name>.wav`.
 - **Vault**: the directory notes are written to, `TAPEBACK_VAULT_PATH`, usually an Obsidian

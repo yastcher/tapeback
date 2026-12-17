@@ -1,7 +1,6 @@
 # ADR-018 — Recorders are bare pids, and each logs to its session directory
 
-**Status:** accepted 2026-10-28 (`_session.py`: `spawn_recorder`; `recorder.py`:
-`MONITOR_LOG`, `MIC_LOG`).
+**Status:** accepted 2026-10-28 (`_session.py`: `spawn_recorder`, `log_path`).
 
 **Context.** `tapeback start` launches two `parecord` processes and may not be the one
 that stops them: `tapeback stop` in another terminal and the tray stop them by the pids

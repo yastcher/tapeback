@@ -31,13 +31,7 @@ def _recording(tmp_path: Path) -> tuple[Recorder, list[int]]:
     sleeper = [sys.executable, "-c", "import time; time.sleep(100)"]
     pids = [spawn_recorder([*sleeper, str(wav)], wav.with_suffix(".log")) for wav in wavs]
     recorder = Recorder(state_dir=tmp_path)
-    create_session_file(
-        recorder.session_file,
-        pid_monitor=pids[0],
-        pid_mic=pids[1],
-        monitor_path=str(wavs[0]),
-        mic_path=str(wavs[1]),
-    )
+    create_session_file(recorder.session_file, pids=pids, wav_dir=tmp_path)
     return recorder, pids
 
 

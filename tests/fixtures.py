@@ -278,9 +278,8 @@ def release_tree(tmp_path):
 
 @pytest.fixture
 def fake_audio(tmp_path):
-    """What the fake `parecord` records, per device: the mic speaks for the first 2 s,
-    the other side for the next 2 s, at the recording rate. A test may replace a file,
-    or add `<device>.<n>.wav` for the n-th recorder of that device."""
+    """What the fake `parecord` records: the mic speaks 2 s, then the other side 2 s. A test
+    may replace a file, or add `<device>.<n>.wav` for that device's n-th recorder."""
     audio = tmp_path / "fake-audio"
     audio.mkdir()
     create_mono_wav_segments(audio / "fake.mic.wav", 48000, [(2.0, 0.8), (2.0, 0.0)])
@@ -290,9 +289,8 @@ def fake_audio(tmp_path):
 
 @pytest.fixture
 def fake_parecord(tmp_path, monkeypatch, fake_audio):
-    """Record a meeting without PulseAudio: a fake `parecord` on PATH, and the two
-    sources pointed at it. Returns a callable listing the recorders started. Whatever a
-    test leaves recording is killed after it, so a failed test does not leak recorders."""
+    """A fake `parecord` on PATH and both sources pointed at it; returns a callable listing
+    the recorders started. What a test leaves recording is killed after it."""
     bin_dir = tmp_path / "fake-bin"
     bin_dir.mkdir()
     script = bin_dir / "parecord"
@@ -361,10 +359,9 @@ def ctrl_c_while_recording(ctrl_c):
 
 @pytest.fixture
 def recorder_dies(fake_audio, monkeypatch):
-    """A 6 s meeting in which one channel's recorder dies after 2 s and its restarted
-    recorder records the last 2 s: `recorder_dies("fake.mic")`. The other channel speaks
-    in between. Returns what the merged recording must then hold, (mic, monitor): the
-    gap silent, each segment where it was recorded."""
+    """`recorder_dies("fake.mic")`: in a 6 s meeting that channel's recorder dies after 2 s
+    and its restart records the last 2 s, while the other channel speaks in between.
+    Returns what the merged recording must hold, (mic, monitor), the gap silent."""
 
     def arrange(device: str) -> tuple[np.ndarray, np.ndarray]:
         survivor = "fake.monitor" if device == "fake.mic" else "fake.mic"
@@ -387,11 +384,10 @@ def recorder_dies(fake_audio, monkeypatch):
 
 @pytest.fixture
 def recording_started(vault_env, fake_parecord):
-    """A recording begun as `tapeback start` begins one, with no command watching it;
-    `recording_started(name)` returns once its recorders are up and the dying ones gone."""
+    """`recording_started(name)`: as `tapeback start`, unwatched; the dying ones gone."""
 
-    def begin(session_name: str) -> None:
-        Recorder().start(Settings(vault_path=vault_env), session_name=session_name)
+    def begin(session_name: str, clock=None) -> None:
+        Recorder(clock=clock).start(Settings(vault_path=vault_env), session_name=session_name)
         fake_parecord_module.wait_for_deaths(fake_parecord)
 
     return begin
@@ -935,15 +931,19 @@ def voice_signal(duration: float, sr: int, fundamental: float) -> np.ndarray:
 # --- Session file helpers ---
 
 
-def create_session_file(session_file, **overrides):
-    """Write a session.json file with sensible defaults, overridden by kwargs."""
+def create_session_file(session_file, pids=(99998, 99999), wav_dir=None, **overrides):
+    """Write a session.json of one recorder per channel, (monitor, mic), and kwargs."""
+    wav_dir = wav_dir or Path("/run/user/1000/tapeback/test_session")
     data = {
-        "pid_monitor": 99998,
-        "pid_mic": 99999,
         "session_name": "test_session",
-        "monitor_path": "/run/user/1000/tapeback/test_session/monitor.wav",
-        "mic_path": "/run/user/1000/tapeback/test_session/mic.wav",
         "started_at": "2026-03-17T14:30:00",
+        "clock": 1773757800.0,
+        "owner": os.getpid(),
+        "devices": {"monitor": "fake.monitor", "mic": "fake.mic"},
+        "takes": {
+            channel: [{"path": str(wav_dir / f"{channel}.wav"), "pid": pid, "start": 0.0}]
+            for channel, pid in zip(("monitor", "mic"), pids, strict=True)
+        },
         **overrides,
     }
     session_file.write_text(json.dumps(data))

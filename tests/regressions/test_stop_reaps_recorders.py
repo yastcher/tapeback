@@ -11,7 +11,6 @@ same check would hide a parecord that died mid-meeting from the recorder watch.
 Real processes, not mocks: the bug lives in how the kernel reports them.
 """
 
-import json
 import os
 import signal
 import subprocess
@@ -21,7 +20,7 @@ from pathlib import Path
 
 from tapeback._session import process_running, spawn_recorder, terminate_process, wait_and_kill
 from tapeback.recorder import Recorder
-from tests.fixtures import process_state
+from tests.fixtures import create_session_file, process_state
 
 # Bounds a wait for a state the kernel reaches within milliseconds; never asserted on.
 _STATE_WAIT_SECONDS = 2.0
@@ -54,18 +53,7 @@ def _wait_for_command(pid: int, command: str) -> None:
 
 
 def _session(recorder: Recorder, tmp_path: Path, monitor_pid: int, mic_pid: int) -> None:
-    recorder.session_file.write_text(
-        json.dumps(
-            {
-                "pid_monitor": monitor_pid,
-                "pid_mic": mic_pid,
-                "session_name": "meeting",
-                "monitor_path": str(tmp_path / "monitor.wav"),
-                "mic_path": str(tmp_path / "mic.wav"),
-                "started_at": "2026-10-06T10:00:00+03:00",
-            }
-        )
-    )
+    create_session_file(recorder.session_file, pids=(monitor_pid, mic_pid), wav_dir=tmp_path)
 
 
 def test_stop_reaps_the_recorders_it_started(tmp_path):

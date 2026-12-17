@@ -22,9 +22,6 @@ class NoActiveRecording(RuntimeError):
 _SESSION_NAME_RE = re.compile(r"^[\w-]+$")
 
 _SESSIONS_DIR_NAME = "sessions"
-# What each parecord writes to stderr, next to its WAV in the session directory.
-MONITOR_LOG = "monitor.log"
-MIC_LOG = "mic.log"
 
 
 def default_state_dir() -> Path:
@@ -209,7 +206,7 @@ def _resolve_source_via_pactl() -> str:
     return default_source
 
 
-def _meeting_time(settings: Settings, now: datetime.datetime) -> datetime.datetime:
+def meeting_time(settings: Settings, now: datetime.datetime) -> datetime.datetime:
     """`now` on the meeting's clock: TAPEBACK_TIMEZONE, else the machine's own zone.
 
     The session name becomes the note's file name and its date and time, so it has to
@@ -228,13 +225,13 @@ class Recorder:
     def __init__(
         self,
         state_dir: Path | None = None,
-        clock: Callable[[], datetime.datetime] = _utc_now,
+        clock: Callable[[], datetime.datetime] | None = None,
     ) -> None:
         self._state_dir = state_dir or default_state_dir()
         self._session_file = self._state_dir / const.FILE_SESSION
         self._lock_file = self._state_dir / _session.LOCK_FILE
-        # The current instant; a test fixes it to name a session deterministically.
-        self._clock = clock
+        # The current instant: names a session and times its takes; a test sets it.
+        self._clock = clock or _utc_now
 
     @property
     def session_file(self) -> Path:
@@ -244,7 +241,7 @@ class Recorder:
         """Start two parecord subprocesses for monitor and mic recording.
 
         Creates a private session directory (see `session_root`) holding monitor.wav
-        and mic.wav.
+        and mic.wav, and the takes of recorders restarted later.
         Saves state to session.json. Returns session_name.
         """
         if self.is_recording():
@@ -257,46 +254,35 @@ class Recorder:
 
         monitor_source, mic_source = detect_devices(settings)
 
-        started = _meeting_time(settings, self._clock())
+        instant = self._clock()
+        started = meeting_time(settings, instant)
         if session_name is None:
             session_name = started.strftime("%Y-%m-%d_%H-%M-%S")
         else:
             validate_session_name(session_name)
 
-        tmp_dir = session_dir(settings, session_name)
-        ensure_private_dir(tmp_dir)
+        directory = session_dir(settings, session_name)
+        ensure_private_dir(directory)
 
-        monitor_path = tmp_dir / const.FILE_MONITOR
-        mic_path = tmp_dir / const.FILE_MIC
-
-        base_cmd = [
-            "parecord",
-            "--format=s16le",
-            f"--rate={settings.sample_rate}",
-            "--channels=1",
-            "--file-format=wav",
-        ]
-
-        monitor_pid = _session.spawn_recorder(
-            [*base_cmd, f"--device={monitor_source}", str(monitor_path)],
-            tmp_dir / MONITOR_LOG,
-        )
-        mic_pid = _session.spawn_recorder(
-            [*base_cmd, f"--device={mic_source}", str(mic_path)],
-            tmp_dir / MIC_LOG,
-        )
-
+        devices: dict[_session.Channel, str] = {"monitor": monitor_source, "mic": mic_source}
         self._state_dir.mkdir(parents=True, exist_ok=True)
-        session: SessionData = {
-            "pid_monitor": monitor_pid,
-            "pid_mic": mic_pid,
-            "session_name": session_name,
-            "monitor_path": str(monitor_path),
-            "mic_path": str(mic_path),
-            "started_at": started.isoformat(),
-        }
-        with _session.locked(self._lock_file):
-            _session.write_session(self._session_file, session)
+        with _session.interrupts_held():
+            takes: dict[_session.Channel, list[_session.Take]] = {}
+            for channel in _session.CHANNELS:
+                wav = _session.take_path(directory, channel, 0)
+                pid = _session.spawn_take(settings.sample_rate, devices[channel], wav)
+                takes[channel] = [{"path": str(wav), "pid": pid, "start": 0.0}]
+            session: SessionData = {
+                "session_name": session_name,
+                "started_at": started.isoformat(),
+                "clock": instant.timestamp(),
+                "owner": os.getpid(),
+                "rate": settings.sample_rate,
+                "devices": devices,
+                "takes": takes,
+            }
+            with _session.locked(self._lock_file):
+                _session.write_session(self._session_file, session)
 
         return session_name
 
@@ -319,24 +305,22 @@ class Recorder:
             session["stopping"] = os.getpid()
             _session.write_session(self._session_file, session)
 
-        recorders = [
-            (session["pid_monitor"], session["monitor_path"]),
-            (session["pid_mic"], session["mic_path"]),
-        ]
-        live = [pid for pid, wav in recorders if _session.records_into(pid, wav)]
+        recorders = [take for channel in session["takes"].values() for take in channel]
+        live = [r["pid"] for r in recorders if _session.records_into(r["pid"], r["path"])]
         for pid in live:
             _session.terminate_process(pid)
         _session.wait_and_kill(live)
-        for pid, _wav in recorders:
+        for recorder in recorders:
             # One that died earlier may be our zombie: a zombie has no cmdline to match.
-            _session.reap(pid, os.WNOHANG)
+            _session.reap(recorder["pid"], os.WNOHANG)
 
         with _session.locked(self._lock_file):
             # A recording started after the claim is not this stop's to remove.
             if _session.read_session(self._session_file) == session:
                 self._session_file.unlink()
 
-        return Path(session["monitor_path"]), Path(session["mic_path"])
+        first = {channel: Path(takes[0]["path"]) for channel, takes in session["takes"].items()}
+        return first["monitor"], first["mic"]
 
     def is_recording(self) -> bool:
         """Whether a recording is in progress: a session exists and no stop has claimed

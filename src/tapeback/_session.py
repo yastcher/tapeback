@@ -9,32 +9,115 @@ import fcntl
 import json
 import os
 import signal
+import threading
 import time
 from collections.abc import Iterator
 from pathlib import Path
-from typing import NotRequired, TypedDict
+from typing import Literal, NotRequired, TypedDict
+
+from tapeback import const
 
 # Held while a session is written or claimed, so a stop never races another writer.
 LOCK_FILE = "session.lock"
+# parecord's buffer: a killed recorder then loses about 0.1 s instead of up to 2 s (the
+# spec of 2026-12-09, "Alignment measured").
+_LATENCY_MSEC = 100
+
+Channel = Literal["monitor", "mic"]
+CHANNELS: tuple[Channel, ...] = ("monitor", "mic")
+_FIRST_TAKE = {"monitor": const.FILE_MONITOR, "mic": const.FILE_MIC}
+
+
+class Take(TypedDict):
+    """One recorder's run: a channel gets a new take each time its recorder is
+    restarted (ADR-022)."""
+
+    path: str
+    pid: int
+    # Seconds after the session's `clock`, read when the recorder was spawned.
+    start: float
 
 
 class SessionData(TypedDict):
-    pid_monitor: int
-    pid_mic: int
     session_name: str
-    monitor_path: str
-    mic_path: str
     started_at: str
+    # Epoch seconds when the first recorders were spawned.
+    clock: float
+    # The process that started the recording; only it restarts recorders.
+    owner: int
+    # What a restarted recorder records, as resolved at start: the rate and each source.
+    rate: int
+    devices: dict[Channel, str]
+    takes: dict[Channel, list[Take]]
     # The pid of the stop that claimed the session; a dead one's claim is void.
     stopping: NotRequired[int]
 
 
 def read_session(session_file: Path) -> SessionData | None:
     try:
-        session: SessionData = json.loads(session_file.read_text())
+        session = json.loads(session_file.read_text())
     except (FileNotFoundError, json.JSONDecodeError):
         return None
+    if "pid_monitor" in session:
+        # Written before takes, by a tapeback that may still be recording into it: one
+        # take per channel, which a stop can end and process, and nobody restarts.
+        return {
+            "session_name": session["session_name"],
+            "started_at": session["started_at"],
+            "clock": 0.0,
+            "owner": 0,
+            "rate": 0,
+            "devices": {},
+            "takes": {
+                channel: [{"path": session[f"{channel}_path"], "pid": pid, "start": 0.0}]
+                for channel, pid in zip(
+                    CHANNELS, (session["pid_monitor"], session["pid_mic"]), strict=True
+                )
+            },
+        }
     return session
+
+
+def take_path(directory: Path, channel: Channel, index: int) -> Path:
+    """`mic.wav` for a channel's first recorder, `mic.1.wav` for its first restart."""
+    first = directory / _FIRST_TAKE[channel]
+    return first if index == 0 else first.with_suffix(f".{index}.wav")
+
+
+def log_path(wav: str | Path) -> Path:
+    """Where a recorder's stderr goes: next to its WAV, `mic.log`, `mic.1.log`."""
+    return Path(wav).with_suffix(".log")
+
+
+def spawn_take(sample_rate: int, device: str, wav: Path) -> int:
+    command = [
+        "parecord",
+        "--format=s16le",
+        f"--rate={sample_rate}",
+        "--channels=1",
+        "--file-format=wav",
+        f"--latency-msec={_LATENCY_MSEC}",
+        f"--device={device}",
+        str(wav),
+    ]
+    return spawn_recorder(command, log_path(wav))
+
+
+@contextlib.contextmanager
+def interrupts_held() -> Iterator[None]:
+    """Hold a Ctrl+C until the block ends: a recorder spawned inside it must reach
+    session.json, or no stop would ever end it. Only the main thread gets SIGINT."""
+    if threading.current_thread() is not threading.main_thread():
+        yield
+        return
+    held: list[int] = []
+    previous = signal.signal(signal.SIGINT, lambda signum, _frame: held.append(signum))
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGINT, previous)
+    if held:
+        raise KeyboardInterrupt
 
 
 def process_running(pid: int) -> bool:
