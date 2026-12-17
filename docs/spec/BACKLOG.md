@@ -480,3 +480,17 @@ the recording. A check made before a stage cannot see a clamp that latches durin
   other side lands above that side's line. Cutting a line at a long gap between its words
   would restore the order; the threshold wants measuring, since the 1 s pause cut already
   splits some sentences.
+
+## 20. Found 2026-12-09, removing the source a recorder records
+
+- **A recorder whose source disappears keeps running and records another source.** On
+  PulseAudio 17 a `parecord` recording a null sink's monitor by name did not exit when the
+  sink was unloaded: its stream moved to the default source, the microphone
+  (`pactl load-module module-null-sink`, `parecord --device=<sink>.monitor`, `pactl
+  unload-module`, then `pactl list short source-outputs`). In a meeting, a headset or an
+  HDMI or Bluetooth output that goes away would put the user's own voice into the monitor
+  channel, and nothing in the note would say so. Not measured on PipeWire. Owed: notice
+  the move (the stream's source against the device the recorder was given) and decide
+  whether that channel stops or warns.
+- So a recorder dies when it is killed or the sound server restarts, not when a device
+  goes away: a fix for a dead recorder does not cover this case.
