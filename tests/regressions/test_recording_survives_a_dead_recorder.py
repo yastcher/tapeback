@@ -11,6 +11,7 @@ model and the user's Ctrl+C. Everything inside tapeback is real.
 """
 
 import os
+import re
 import signal
 import threading
 import time
@@ -25,6 +26,7 @@ from tapeback.cli import cli
 from tapeback.recorder import Recorder
 from tests.fake_parecord import WAIT_SECONDS, gone, process_state, wait_until
 from tests.fixtures import (
+    create_mono_wav_segments,
     mock_whisper_by_channel,
     requires_dbus_next,
 )
@@ -35,10 +37,91 @@ SESSION = "2026-12-14_15-16-23"
 START = ["start", SESSION, "--no-diarize", "--no-summarize", "--no-live"]
 # Bounds the peer stop's processing, done in seconds with the fake model; never asserted on.
 PEER_STOP_SECONDS = 60.0
+RATE = 48000
+
+# The channel whose recorder dies (see `recorder_dies`), what the person reads about it,
+# and the note's lines: the dying channel speaks in its first and its restarted take,
+# the other one in between, while the dying channel is down.
+DEATHS = {
+    "mic": SimpleNamespace(
+        dies="fake.mic",
+        survives="fake.monitor",
+        recorder="the microphone recorder",
+        channel="The microphone",
+        lines=[
+            "[00:00:00] **You:** I will send the report.",
+            "[00:00:02] **Other:** Thanks, see you Friday.",
+            "[00:00:04] **You:** One more thing.",
+        ],
+    ),
+    "monitor": SimpleNamespace(
+        dies="fake.monitor",
+        survives="fake.mic",
+        recorder="the system audio recorder",
+        channel="The system audio",
+        lines=[
+            "[00:00:00] **Other:** I will send the report.",
+            "[00:00:02] **You:** Thanks, see you Friday.",
+            "[00:00:04] **Other:** One more thing.",
+        ],
+    ),
+}
+
+# Both recorders, as the person reads about them.
+DEAD_TOGETHER = [
+    ("the microphone recorder", "The microphone"),
+    ("the system audio recorder", "The system audio"),
+]
 
 
 def _session_file() -> Path:
     return Path(os.environ["XDG_STATE_HOME"]) / "tapeback" / "session.json"
+
+
+def _masked_clock(output: str) -> list[str]:
+    """The terminal's lines with wall-clock times masked: the test cannot fix them."""
+    return re.sub(r"\b\d\d:\d\d:\d\d\b", "HH:MM:SS", output).splitlines()
+
+
+def _meeting_where_a_recorder_dies(runner, recorder_dies, ctrl_c, death):
+    """Record the meeting of `recorder_dies`, stopped with Ctrl+C once the dead recorder's
+    replacement has recorded. Returns the result and what the merged audio must hold."""
+    mic, monitor = recorder_dies(death.dies)
+    ctrl_c(after_recorders=3)
+    dying_says = [(0.0, 2.0, "I will send the report."), (4.0, 6.0, "One more thing.")]
+    survivor_says = [(2.0, 4.0, "Thanks, see you Friday.")]
+    model = mock_whisper_by_channel(
+        mic_segments=dying_says if death.dies == "fake.mic" else survivor_says,
+        monitor_segments=dying_says if death.dies == "fake.monitor" else survivor_says,
+    )
+    with patch("tapeback.transcriber.WhisperModel", return_value=model):
+        result = runner.invoke(cli, START)
+    assert result.exit_code == 0, result.output + repr(result.exception)
+    return result, mic, monitor
+
+
+@pytest.mark.parametrize("death", DEATHS.values(), ids=DEATHS.keys())
+def test_a_recorder_that_dies_mid_meeting_is_restarted(
+    runner, fake_parecord, recorder_dies, ctrl_c, death
+):
+    result, _mic, _monitor = _meeting_where_a_recorder_dies(runner, recorder_dies, ctrl_c, death)
+
+    # The terminal said what happened while it happened.
+    terminal = _masked_clock(result.output)
+    assert (
+        f"Warning: {death.recorder} stopped at HH:MM:SS "
+        "(Stream error: Connection terminated). Restarting it."
+    ) in terminal
+    assert f"{death.channel} is being recorded again from HH:MM:SS." in terminal
+
+    # A second recorder took over the dead one's channel, and none is left running.
+    recorders = fake_parecord()
+    assert [call.device for call in recorders][-1] == death.dies
+    assert sorted(call.device for call in recorders) == sorted(
+        [death.dies, death.dies, death.survives]
+    )
+    assert [process_state(call.pid) for call in recorders] == [None, None, None]
+    assert not _session_file().exists()
 
 
 def test_a_ctrl_c_that_ends_the_recorders_first_still_gives_the_note(
@@ -64,6 +147,45 @@ def test_a_ctrl_c_that_ends_the_recorders_first_still_gives_the_note(
     )
     assert len(fake_parecord()) == 2
     assert not _session_file().exists()
+
+
+def _meeting_where_both_recorders_die(runner, fake_audio, ctrl_c, monkeypatch):
+    """Both recorders die after 2 s, and their replacements record 2 s each."""
+    for device in ("fake.mic", "fake.monitor"):
+        create_mono_wav_segments(fake_audio / f"{device}.wav", RATE, [(2, 0.8)])
+        create_mono_wav_segments(fake_audio / f"{device}.1.wav", RATE, [(2, 0.4)])
+    monkeypatch.setenv("FAKE_PARECORD_DIE", "fake.mic.0 fake.monitor.0")
+    ctrl_c(after_recorders=4)
+    model = mock_whisper_by_channel(
+        mic_segments=[(0.0, 2.0, "I will send the report.")], monitor_segments=[]
+    )
+    with patch("tapeback.transcriber.WhisperModel", return_value=model):
+        result = runner.invoke(cli, START)
+    assert result.exit_code == 0, result.output + repr(result.exception)
+    return result
+
+
+def test_when_both_recorders_die_both_are_restarted(
+    runner, fake_audio, fake_parecord, ctrl_c, monkeypatch
+):
+    """A sound server restart ends both recorders at once: the common real case."""
+    result = _meeting_where_both_recorders_die(runner, fake_audio, ctrl_c, monkeypatch)
+
+    terminal = _masked_clock(result.output)
+    for recorder, channel in DEAD_TOGETHER:
+        assert (
+            f"Warning: {recorder} stopped at HH:MM:SS "
+            "(Stream error: Connection terminated). Restarting it."
+        ) in terminal
+        assert f"{channel} is being recorded again from HH:MM:SS." in terminal
+    recorders = fake_parecord()
+    assert sorted(call.device for call in recorders) == [
+        "fake.mic",
+        "fake.mic",
+        "fake.monitor",
+        "fake.monitor",
+    ]
+    assert [process_state(call.pid) for call in recorders] == [None, None, None, None]
 
 
 def test_status_leaves_a_recording_with_a_dead_recorder_alone(

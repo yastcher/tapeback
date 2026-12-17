@@ -237,6 +237,10 @@ class Recorder:
     def session_file(self) -> Path:
         return self._session_file
 
+    def now(self) -> float:
+        """Epoch seconds by this recorder's clock, the one its takes are timed by."""
+        return self._clock().timestamp()
+
     def start(self, settings: Settings, session_name: str | None = None) -> str:
         """Start two parecord subprocesses for monitor and mic recording.
 
@@ -321,6 +325,26 @@ class Recorder:
 
         first = {channel: Path(takes[0]["path"]) for channel, takes in session["takes"].items()}
         return first["monitor"], first["mic"]
+
+    def restart(self, channel: _session.Channel) -> _session.Take | None:
+        """Start a new recorder for `channel`, recording into its next take; None once a
+        stop has claimed the session (ADR-022). Raises OSError when it cannot start."""
+        with _session.interrupts_held(), _session.locked(self._lock_file):
+            session = _session.read_session(self._session_file)
+            if session is None or _session.claimed(session):
+                return None
+            takes = session["takes"][channel]
+            directory = Path(takes[0]["path"]).parent
+            wav = _session.take_path(directory, channel, len(takes))
+            pid = _session.spawn_take(session["rate"], session["devices"][channel], wav)
+            take: _session.Take = {
+                "path": str(wav),
+                "pid": pid,
+                "start": self.now() - session["clock"],
+            }
+            takes.append(take)
+            _session.write_session(self._session_file, session)
+        return take
 
     def is_recording(self) -> bool:
         """Whether a recording is in progress: a session exists and no stop has claimed

@@ -42,35 +42,36 @@
 - Defaults (agent, 09.12):
   - Only a stop ends a session: `stop()` claims it under a lock (`stopping` holds its pid; a dead claimant's claim is void), signals only processes recording into the session's files, and removes `session.json` only if it is still the claimed one; `session.json` is written atomically, mode 0600.
   - Only the process that started the session watches and restarts (its pid is in `session.json`); a tray that adopts a session only shows it.
-  - A restarted recorder writes a new segment with its own log (`mic.1.wav`, `mic.1.log`); an attempt that fails leaves no files.
+  - A restarted recorder writes a new take with its own log (`mic.1.wav`, `mic.1.log`). An attempt whose recorder dies at once is a take like any other: its death is a gap, and the wait before the next attempt doubles.
   - Only deaths the watch sees while recording are gaps; recorders found dead at stop are not (every Ctrl+C ends them).
   - Restart attempts wait 1, 2, 4 … 30 s, until stop.
   - Both recorders run with `--latency-msec=100`: alignment needs a short buffer, and a kill then loses about 0.1 s.
-  - Alignment: a channel's last segment ends where the other channel ends, since stop ends both together; earlier segments are placed by the wall clock of their start. Measured before the brief; the target is one gate window.
-  - When both died, the restarted pair ends together and is placed by the wall clock of the restart; a segment never starts before the previous one of its channel ends.
-  - Merging pads gaps with silence instead of trimming; a segment's length comes from its data bytes, not its header; "no audio" only when both channels hold less than 1 s.
+  - Alignment: a channel's last take ends where the other channel ends, since stop ends both together; earlier takes are placed by the wall clock of their start. Measured before the brief; the target is one gate window.
+  - When both died, the restarted pair ends together and is placed by the wall clock of the restart; a take never starts before the previous one of its channel ends.
+  - Merging pads gaps with silence instead of trimming; a take's length comes from its data bytes, not its header; "no audio" only when both channels hold less than 1 s.
   - A failure while processing a recording is one line from `start` that says where the audio stays, not a traceback; a recording shorter than a second says so instead of blaming the devices.
   - The monitor-silence check ignores padded gaps.
-  - The live note and the monitor-silence watch follow a channel's current segment.
+  - The live note and the monitor-silence watch follow a channel's current take.
   - The watch lives in a new module, `src/tapeback/_recorder_watch.py`: `recorder.py` and `cli.py` are near the limit.
   - The tray's tooltip names a channel that is restarting; a live warning in the tray stays in the BACKLOG.
 - Rejected:
-  - Restarting into the same file: it truncates the first segment and its log.
+  - Restarting into the same file: it truncates the first take and its log.
   - Reading the surviving file's size at the restart: it lags by one buffer step.
   - Taking recorders found dead at stop as a gap: every Ctrl+C would show one.
 
 ## Design
 
-- **Data.** `SessionData` gains the owner's pid and, per channel, a list of segments: path, log, pid, start (seconds since the session started), end or none. The current pid of a channel is its last segment's.
+- **Data.** `SessionData` gains the owner's pid, the session's clock, each channel's device and, per channel, a list of takes: path, pid, start (seconds after the session's clock); the log sits next to the path. The current pid of a channel is its last take's.
 - **Watch.** `_recorder_watch.py` checks the recorders once per second and returns events: a channel died (time, last log line), a channel is recording again, both are dead. `tapeback start` calls it in its loop; the tray in a periodic task. It restarts only for the owner and only outside a stop.
-- **Stop.** Claims the session (lock, then a marker the watch respects), signals and reaps every live segment, removes `session.json` last.
-- **Merge.** Builds each channel from its segments, places them on the session's timeline, pads the gaps with silence, and merges the two channels without trimming.
+- **Stop.** Claims the session (lock, then a marker the watch respects), signals and reaps every live take, removes `session.json` last.
+- **Merge.** Builds each channel from its takes, places them on the session's timeline, pads the gaps with silence, and merges the two channels without trimming.
 - **Note.** `TranscriptMeta` gains the gaps; the formatter adds one callout per gap next to `partial` and `monitor_silent` (`src/tapeback/formatter.py:240-252`).
 - **Texts, for approval:**
   - `Warning: the microphone recorder stopped at 10:12:05 (<last line of mic.log>). Restarting it.`
   - `The microphone is being recorded again from 10:12:08.`
+  - `Warning: the microphone recorder could not be restarted (<the error>). Retrying.` — a restart that fails to start, retried after the doubled wait.
   - In the note, in the transcript's own time: `> [!warning] The microphone was not recorded from 00:12:05 to 00:12:08: its recorder stopped and was restarted.`
-  - Tray tooltip: `Recording — restarting the microphone recorder`.
+  - Tray tooltip: `Recording (<name>) — restarting the microphone recorder`.
   - `The recording is shorter than a second: nothing to transcribe. Its audio stays in <session directory>.` From `start` and from `stop` alike, exit code 1.
   - For the monitor channel, "the system audio", as the note's silence callout already says: `the system audio recorder`, `The system audio is being recorded again`, `The system audio was not recorded`.
 
@@ -80,7 +81,7 @@
 - Flow: a Ctrl+C that also ends both recorders gives a note without a callout.
 - Flow: both recorders die; both are restarted, and the note has a callout for each.
 - Regressions: `tapeback status` and the tray's status leave the session alone; a stop racing the watch gives one note and no live recorder; a tray that adopts a session does not restart its recorders; a recording under a second says so from `start` and from `stop`.
-- Units: merging segments with padding; the length of a killed recorder's WAV.
+- Units: merging takes with padding; the length of a killed recorder's WAV.
 - Rewritten, since they pin the old behaviour: `tests/regressions/test_stop_reaps_recorders.py:103-116`, `tests/regressions/test_start_peer_stop.py`, the start tests in `tests/test_cli.py` that mock `is_recording`.
 - Measurement: one signal played into a null sink, recorded by two recorders, one killed and restarted; the alignment error of each rule, by cross-correlation.
 
@@ -88,9 +89,9 @@
 
 `tmp/probes/align/align.py`: 45 s of a recorded call played into a null sink, recorder A throughout, B killed with SIGKILL after 10 s and restarted 3 s later, A and the restarted B stopped together; 5 runs with the default buffer, 5 with `--latency-msec=100`; true positions by cross-correlation.
 
-- End alignment (the last segment ends where the other channel ends): error 0.000 s in all 10 runs, with either buffer.
-- Wall clock (a segment starts at its spawn time): error −0.32 s with the default buffer, +1.40 s with 100 ms; two recorders spawned 0.4 s apart began on the same sample, so spawn times do not mark where audio starts.
-- So the last segment is placed by its end. A segment that died again sits on the clock with an error up to ~1.4 s; that case is rare and is called out in the note.
+- End alignment (the last take ends where the other channel ends): error 0.000 s in all 10 runs, with either buffer.
+- Wall clock (a take starts at its spawn time): error −0.32 s with the default buffer, +1.40 s with 100 ms; two recorders spawned 0.4 s apart began on the same sample, so spawn times do not mark where audio starts.
+- So the last take is placed by its end. A take that died again sits on the clock with an error up to ~1.4 s; that case is rare and is called out in the note.
 - `--latency-msec=100` is no longer needed for alignment; it still cuts what a kill loses (a restarted default-buffer recorder kept 8.2 s of 10 s, the 100 ms one 10.0 s). Kept as a default for that reason.
 
 ## Order

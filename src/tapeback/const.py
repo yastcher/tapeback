@@ -16,6 +16,8 @@ FILE_MONITOR_16K = "monitor_16k.wav"
 FILE_MIC = "mic.wav"
 FILE_MONITOR = "monitor.wav"
 FILE_SESSION = "session.json"
+# How often `tapeback start` and the tray look at the recorders while recording.
+RECORDER_POLL_SECONDS = 1.0
 
 # Where in-progress recordings live is not a constant: it depends on settings and
 # XDG_STATE_HOME, and is verified to be private before use. See recorder.session_root().
