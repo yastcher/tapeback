@@ -11,7 +11,8 @@ import os
 import stat
 import time
 
-from tapeback.recorder import Recorder, _spawn_recorder, session_dir
+from tapeback._session import spawn_recorder
+from tapeback.recorder import Recorder, session_dir
 from tapeback.settings import Settings
 
 # Bounds the wait for both fake recorders to start; never asserted on.
@@ -43,7 +44,7 @@ def test_a_recorder_gets_the_signal_defaults_popen_would_give_it(tmp_path):
     an inherited ignore through `trap -p`."""
     log = tmp_path / "log"
 
-    pid = _spawn_recorder(["bash", "-c", "trap -p PIPE XFSZ >&2"], log)
+    pid = spawn_recorder(["bash", "-c", "trap -p PIPE XFSZ >&2"], log)
     os.waitpid(pid, 0)
 
     assert log.read_text() == ""

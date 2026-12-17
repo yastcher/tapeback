@@ -18,8 +18,9 @@ from unittest.mock import patch
 
 import pytest
 
-from tapeback import recorder as recorder_module
-from tapeback.recorder import NoActiveRecording, Recorder, _spawn_recorder
+from tapeback import _session
+from tapeback._session import spawn_recorder
+from tapeback.recorder import NoActiveRecording, Recorder
 from tests.fake_parecord import process_state, wait_until
 from tests.fixtures import create_session_file
 
@@ -28,7 +29,7 @@ def _recording(tmp_path: Path) -> tuple[Recorder, list[int]]:
     """A session whose two recorders run, each with its file on its command line."""
     wavs = [tmp_path / "monitor.wav", tmp_path / "mic.wav"]
     sleeper = [sys.executable, "-c", "import time; time.sleep(100)"]
-    pids = [_spawn_recorder([*sleeper, str(wav)], wav.with_suffix(".log")) for wav in wavs]
+    pids = [spawn_recorder([*sleeper, str(wav)], wav.with_suffix(".log")) for wav in wavs]
     recorder = Recorder(state_dir=tmp_path)
     create_session_file(
         recorder.session_file,
@@ -88,13 +89,13 @@ def test_a_recording_started_after_the_claim_keeps_its_session(tmp_path):
     """A claimed session reads as over, so a new recording may start while the stop
     still waits for the old recorders. The stop's last step must not remove it."""
     recorder, pids = _recording(tmp_path)
-    real_wait = recorder_module._wait_and_kill
+    real_wait = _session.wait_and_kill
 
     def wait_while_a_new_recording_starts(stopping: list[int]) -> None:
         real_wait(stopping)
         create_session_file(recorder.session_file, session_name="next")
 
-    with patch.object(recorder_module, "_wait_and_kill", wait_while_a_new_recording_starts):
+    with patch.object(_session, "wait_and_kill", wait_while_a_new_recording_starts):
         recorder.stop()
 
     assert json.loads(recorder.session_file.read_text())["session_name"] == "next"

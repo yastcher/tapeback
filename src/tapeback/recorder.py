@@ -1,36 +1,22 @@
-import contextlib
 import datetime
-import fcntl
 import json
 import os
 import re
 import shutil
-import signal
 import stat
 import subprocess
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from pathlib import Path
-from typing import NotRequired, TypedDict
 from zoneinfo import ZoneInfo
 
-from tapeback import const
+from tapeback import _session, const
+from tapeback._session import SessionData
 from tapeback.settings import Settings
 
 
 class NoActiveRecording(RuntimeError):
     """Raised when stop() is called with no session in progress."""
-
-
-class SessionData(TypedDict):
-    pid_monitor: int
-    pid_mic: int
-    session_name: str
-    monitor_path: str
-    mic_path: str
-    started_at: str
-    # The pid of the stop that claimed the session; a dead one's claim is void.
-    stopping: NotRequired[int]
 
 
 _SESSION_NAME_RE = re.compile(r"^[\w-]+$")
@@ -39,8 +25,6 @@ _SESSIONS_DIR_NAME = "sessions"
 # What each parecord writes to stderr, next to its WAV in the session directory.
 MONITOR_LOG = "monitor.log"
 MIC_LOG = "mic.log"
-# Held while a session is written or claimed, so a stop never races another writer.
-_SESSION_LOCK = "session.lock"
 
 
 def default_state_dir() -> Path:
@@ -240,128 +224,6 @@ def _utc_now() -> datetime.datetime:
     return datetime.datetime.now(datetime.UTC)
 
 
-def _process_running(pid: int) -> bool:
-    """Whether a recorder process is still running.
-
-    kill(pid, 0) alone cannot tell: a process that has exited stays a zombie until its
-    parent reaps it, and kill still succeeds on a zombie. `tapeback start` and the tray
-    spawn parecord themselves and never wait() on it, and `tapeback stop` runs in another
-    process altogether — so a stopped recorder kept reading as alive, and every stop
-    waited out the whole kill timeout before SIGKILLing processes already dead.
-    """
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    if not _is_zombie(pid):
-        return True
-    # Exited. Reap it if it is ours; another process's zombie is its parent's to collect.
-    _reap(pid, os.WNOHANG)
-    return False
-
-
-def _reap(pid: int, flags: int) -> None:
-    """Collect an exited child of this process, so it does not linger as a zombie.
-    A pid that is not our child raises ChildProcessError, which is the expected case for
-    `tapeback stop` run against another terminal's recording."""
-    with contextlib.suppress(ChildProcessError):
-        os.waitpid(pid, flags)
-
-
-def _is_zombie(pid: int) -> bool:
-    """An exited process another parent has not reaped yet. Reads /proc: Linux only,
-    as tapeback is."""
-    try:
-        stat_line = Path(f"/proc/{pid}/stat").read_text()
-    except OSError:
-        return False
-    # The state follows the command name, which is parenthesised and may hold spaces.
-    return stat_line.rsplit(")", 1)[1].split()[0] == "Z"
-
-
-def _spawn_recorder(command: list[str], log: Path) -> int:
-    """Start a parecord and return its pid; its stderr goes to `log`, private to the user.
-
-    No Popen: the recorder outlives any one object here — `tapeback stop` or the tray
-    stops it by pid from session.json, and `_reap` collects it — and a dropped Popen
-    warns that its child still runs. Not a pipe for stderr either: nobody would read it,
-    so 64 KiB of messages would block the recorder and the starter's exit would kill it
-    with SIGPIPE. A file outlives both, and stays with a session that failed.
-    """
-    log_fd = os.open(log, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    try:
-        return os.posix_spawnp(
-            command[0],
-            command,
-            os.environ,
-            file_actions=[
-                (os.POSIX_SPAWN_OPEN, 1, os.devnull, os.O_WRONLY, 0),
-                (os.POSIX_SPAWN_DUP2, log_fd, 2),
-            ],
-            # Python ignores these in itself; Popen gives a child the defaults back.
-            setsigdef=(signal.SIGPIPE, signal.SIGXFSZ),
-        )
-    finally:
-        os.close(log_fd)
-
-
-@contextlib.contextmanager
-def _locked(lock_file: Path) -> Iterator[None]:
-    fd = os.open(lock_file, os.O_RDWR | os.O_CREAT, 0o600)
-    try:
-        fcntl.flock(fd, fcntl.LOCK_EX)
-        yield
-    finally:
-        os.close(fd)
-
-
-def _write_session(session_file: Path, session: SessionData) -> None:
-    """Replace session.json whole: a reader never sees half of it (ADR-022)."""
-    partial = session_file.with_name(f".{session_file.name}.partial")
-    fd = os.open(partial, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w") as f:
-        f.write(json.dumps(session, indent=2))
-    os.replace(partial, session_file)
-
-
-def _records_into(pid: int, wav: str) -> bool:
-    """Whether `pid` is still the recorder writing `wav`: a session can outlive its
-    recorders by days (ADR-022), and the pid they left may be another program's by then."""
-    try:
-        argv = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
-    except OSError:
-        return False
-    return os.fsencode(wav) in argv
-
-
-def _claimed(session: SessionData) -> bool:
-    claimant = session.get("stopping")
-    return claimant is not None and _process_running(claimant)
-
-
-def _terminate_process(pid: int) -> None:
-    """Send SIGTERM to a single process, ignore if already dead."""
-    with contextlib.suppress(ProcessLookupError):
-        os.kill(pid, signal.SIGTERM)
-
-
-def _wait_and_kill(pids: list[int], timeout: float = 5.0) -> None:
-    """Wait for processes to exit, then SIGKILL survivors."""
-    alive = set(pids)
-    deadline = time.monotonic() + timeout
-
-    while alive and time.monotonic() < deadline:
-        alive = {pid for pid in alive if _process_running(pid)}
-        if alive:
-            time.sleep(0.1)
-
-    for pid in alive:
-        with contextlib.suppress(ProcessLookupError):
-            os.kill(pid, signal.SIGKILL)
-            # SIGKILL cannot be ignored, so waiting for our own child cannot hang.
-            _reap(pid, 0)
-
-
 class Recorder:
     def __init__(
         self,
@@ -370,7 +232,7 @@ class Recorder:
     ) -> None:
         self._state_dir = state_dir or default_state_dir()
         self._session_file = self._state_dir / const.FILE_SESSION
-        self._lock_file = self._state_dir / _SESSION_LOCK
+        self._lock_file = self._state_dir / _session.LOCK_FILE
         # The current instant; a test fixes it to name a session deterministically.
         self._clock = clock
 
@@ -415,11 +277,11 @@ class Recorder:
             "--file-format=wav",
         ]
 
-        monitor_pid = _spawn_recorder(
+        monitor_pid = _session.spawn_recorder(
             [*base_cmd, f"--device={monitor_source}", str(monitor_path)],
             tmp_dir / MONITOR_LOG,
         )
-        mic_pid = _spawn_recorder(
+        mic_pid = _session.spawn_recorder(
             [*base_cmd, f"--device={mic_source}", str(mic_path)],
             tmp_dir / MIC_LOG,
         )
@@ -433,8 +295,8 @@ class Recorder:
             "mic_path": str(mic_path),
             "started_at": started.isoformat(),
         }
-        with _locked(self._lock_file):
-            _write_session(self._session_file, session)
+        with _session.locked(self._lock_file):
+            _session.write_session(self._session_file, session)
 
         return session_name
 
@@ -448,40 +310,33 @@ class Recorder:
         # Checked before the lock too: the lock file needs the state directory.
         if not self._session_file.exists():
             raise NoActiveRecording("No recording in progress.")
-        with _locked(self._lock_file):
-            session = self._read_session()
+        with _session.locked(self._lock_file):
+            session = _session.read_session(self._session_file)
             if session is None:
                 raise NoActiveRecording("No recording in progress.")
-            if _claimed(session):
+            if _session.claimed(session):
                 raise NoActiveRecording("The recording is already being stopped.")
             session["stopping"] = os.getpid()
-            _write_session(self._session_file, session)
+            _session.write_session(self._session_file, session)
 
         recorders = [
             (session["pid_monitor"], session["monitor_path"]),
             (session["pid_mic"], session["mic_path"]),
         ]
-        live = [pid for pid, wav in recorders if _records_into(pid, wav)]
+        live = [pid for pid, wav in recorders if _session.records_into(pid, wav)]
         for pid in live:
-            _terminate_process(pid)
-        _wait_and_kill(live)
+            _session.terminate_process(pid)
+        _session.wait_and_kill(live)
         for pid, _wav in recorders:
             # One that died earlier may be our zombie: a zombie has no cmdline to match.
-            _reap(pid, os.WNOHANG)
+            _session.reap(pid, os.WNOHANG)
 
-        with _locked(self._lock_file):
+        with _session.locked(self._lock_file):
             # A recording started after the claim is not this stop's to remove.
-            if self._read_session() == session:
+            if _session.read_session(self._session_file) == session:
                 self._session_file.unlink()
 
         return Path(session["monitor_path"]), Path(session["mic_path"])
-
-    def _read_session(self) -> SessionData | None:
-        try:
-            session: SessionData = json.loads(self._session_file.read_text())
-        except (FileNotFoundError, json.JSONDecodeError):
-            return None
-        return session
 
     def is_recording(self) -> bool:
         """Whether a recording is in progress: a session exists and no stop has claimed
@@ -490,7 +345,7 @@ class Recorder:
 
     def get_session_info(self) -> SessionData | None:
         """The session in progress, or None."""
-        session = self._read_session()
-        if session is None or _claimed(session):
+        session = _session.read_session(self._session_file)
+        if session is None or _session.claimed(session):
             return None
         return session

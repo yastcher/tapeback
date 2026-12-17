@@ -19,13 +19,8 @@ import sys
 import time
 from pathlib import Path
 
-from tapeback.recorder import (
-    Recorder,
-    _process_running,
-    _spawn_recorder,
-    _terminate_process,
-    _wait_and_kill,
-)
+from tapeback._session import process_running, spawn_recorder, terminate_process, wait_and_kill
+from tapeback.recorder import Recorder
 from tests.fixtures import process_state
 
 # Bounds a wait for a state the kernel reaches within milliseconds; never asserted on.
@@ -34,13 +29,13 @@ _STATE_WAIT_SECONDS = 2.0
 
 def _start_like_recorder(log: Path) -> int:
     """A child started the way Recorder.start() starts parecord: a bare pid."""
-    return _spawn_recorder(["sleep", "100"], log)
+    return spawn_recorder(["sleep", "100"], log)
 
 
 def _start_recording_into(wav: Path) -> int:
     """A recorder of `wav` as stop() recognises one: the file is on its command line."""
     sleeper = [sys.executable, "-c", "import time; time.sleep(100)", str(wav)]
-    return _spawn_recorder(sleeper, wav.with_suffix(".log"))
+    return spawn_recorder(sleeper, wav.with_suffix(".log"))
 
 
 def _wait_for_state(pid: int, state: str) -> None:
@@ -124,7 +119,7 @@ def test_a_zombie_left_for_another_process_reads_as_stopped(tmp_path):
         # Its parent is now a plain `sleep`, which never reaps it.
         _wait_for_state(orphan, "Z")
 
-        assert _process_running(orphan) is False
+        assert process_running(orphan) is False
     finally:
         parent.kill()
         parent.wait()
@@ -140,7 +135,7 @@ def test_a_recorder_that_died_reads_as_stopped(tmp_path):
     os.kill(dead, signal.SIGTERM)
     _wait_for_state(dead, "Z")
     try:
-        assert [_process_running(alive), _process_running(dead)] == [True, False]
+        assert [process_running(alive), process_running(dead)] == [True, False]
     finally:
         os.kill(alive, signal.SIGKILL)
         os.waitpid(alive, 0)
@@ -149,10 +144,10 @@ def test_a_recorder_that_died_reads_as_stopped(tmp_path):
 def test_a_recorder_that_ignores_sigterm_is_killed_and_reaped(tmp_path):
     """The last resort must not leave a zombie behind either. `exec` keeps the ignored
     SIGTERM, so the recorder outlives the polite stop and needs SIGKILL."""
-    pid = _spawn_recorder(["bash", "-c", "trap '' TERM; exec sleep 100"], tmp_path / "log")
+    pid = spawn_recorder(["bash", "-c", "trap '' TERM; exec sleep 100"], tmp_path / "log")
     _wait_for_state(pid, "S")
-    _terminate_process(pid)
+    terminate_process(pid)
 
-    _wait_and_kill([pid], timeout=0.2)
+    wait_and_kill([pid], timeout=0.2)
 
     assert process_state(pid) is None
