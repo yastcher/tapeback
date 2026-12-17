@@ -9,6 +9,7 @@ import time
 import wave
 from collections.abc import Sequence
 from dataclasses import dataclass, field
+from functools import partial
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
@@ -25,6 +26,8 @@ from tapeback import cli as cli_module
 from tapeback._llm import PROVIDERS
 from tapeback.recorder import Recorder
 from tapeback.settings import Settings
+from tests import fake_parecord as fake_parecord_module
+from tests.fake_parecord import process_state  # noqa: F401 -- tests import it from here
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 # The project's .env, which isolate_settings_sources cuts off for every test: the e2e
@@ -273,66 +276,37 @@ def release_tree(tmp_path):
     return tmp_path
 
 
-# `parecord` as tapeback meets it: called with --device=... and an output path, it writes
-# a WAV there and records until SIGTERM. Each call logs its PID, its device and the mode
-# of the directory it was told to write into — after the audio is in place, so a logged
-# call is a recorder that has captured something. The trap comes first: bash runs it
-# only between commands, so a SIGTERM during the copy still leaves a whole file. The
-# loop rather than one long `sleep`, which as a background job would outlive the script.
-_FAKE_PARECORD = """#!/usr/bin/env bash
-trap 'exit 0' TERM
-device="" out=""
-for arg in "$@"; do
-  case "$arg" in
-    --device=*) device="${arg#--device=}" ;;
-    -*) ;;
-    *) out="$arg" ;;
-  esac
-done
-cp "$FAKE_PARECORD_AUDIO/$device.wav" "$out"
-printf 'fake parecord recording %s\\n' "$device" >&2
-printf '%s %s %s\\n' "$$" "$device" "$(stat -c %a "$(dirname "$out")")" >> "$FAKE_PARECORD_LOG"
-while :; do sleep 0.05; done
-"""
-
-
-@dataclass(frozen=True)
-class ParecordCall:
-    pid: int
-    device: str
-    dir_mode: str
-
-
 @pytest.fixture
-def fake_parecord(tmp_path, monkeypatch):
-    """Record a meeting without PulseAudio: a fake `parecord` on PATH, and the two
-    sources pointed at it. The mic speaks for the first 2 s, the other side for the next
-    2 s, at the recording rate. Returns a callable listing the recorders started."""
+def fake_audio(tmp_path):
+    """What the fake `parecord` records, per device: the mic speaks for the first 2 s,
+    the other side for the next 2 s, at the recording rate. A test may replace a file,
+    or add `<device>.<n>.wav` for the n-th recorder of that device."""
     audio = tmp_path / "fake-audio"
     audio.mkdir()
     create_mono_wav_segments(audio / "fake.mic.wav", 48000, [(2.0, 0.8), (2.0, 0.0)])
     create_mono_wav_segments(audio / "fake.monitor.wav", 48000, [(2.0, 0.0), (2.0, 0.8)])
+    return audio
+
+
+@pytest.fixture
+def fake_parecord(tmp_path, monkeypatch, fake_audio):
+    """Record a meeting without PulseAudio: a fake `parecord` on PATH, and the two
+    sources pointed at it. Returns a callable listing the recorders started. Whatever a
+    test leaves recording is killed after it, so a failed test does not leak recorders."""
     bin_dir = tmp_path / "fake-bin"
     bin_dir.mkdir()
     script = bin_dir / "parecord"
-    script.write_text(_FAKE_PARECORD)
+    script.write_text(fake_parecord_module.SCRIPT)
     script.chmod(0o755)
     log = tmp_path / "parecord.log"
     monkeypatch.setenv("PATH", f"{bin_dir}:{os.environ['PATH']}")
-    monkeypatch.setenv("FAKE_PARECORD_AUDIO", str(audio))
+    monkeypatch.setenv("FAKE_PARECORD_AUDIO", str(fake_audio))
     monkeypatch.setenv("FAKE_PARECORD_LOG", str(log))
     # Named sources skip the @DEFAULT_MONITOR@ probe, which needs a sound server.
     monkeypatch.setenv("TAPEBACK_MONITOR_SOURCE", "fake.monitor")
     monkeypatch.setenv("TAPEBACK_MIC_SOURCE", "fake.mic")
-
-    def calls() -> list[ParecordCall]:
-        lines = log.read_text().splitlines() if log.exists() else []
-        return [
-            ParecordCall(int(pid), device, mode)
-            for pid, device, mode in (line.split() for line in lines)
-        ]
-
-    return calls
+    yield partial(fake_parecord_module.read_calls, log)
+    fake_parecord_module.kill_leftovers(fake_parecord_module.read_calls(log))
 
 
 @pytest.fixture
@@ -364,28 +338,63 @@ def cpu_only(monkeypatch):
     monkeypatch.setenv("TAPEBACK_GPU_TELEMETRY", "false")
 
 
-# How long the simulated meeting may take to get both recorders writing. Bounds a wait
-# for a state reached in milliseconds; never asserted on.
-_RECORDERS_START_SECONDS = 5.0
+@pytest.fixture
+def ctrl_c(monkeypatch, fake_parecord):
+    """The user presses Ctrl+C in `tapeback start`'s wait loop, armed before the command
+    runs: `ctrl_c(after_recorders=3, ends_recorders=True)`. It comes once that many
+    recorders have captured audio — a person stops a meeting that has been recorded —
+    and the loop polls until then. `ends_recorders`: the terminal's SIGINT ends the
+    recorders first, as in a real terminal. Only tapeback.cli's `time` is replaced."""
+
+    def arm(after_recorders: int = 2, *, ends_recorders: bool = False) -> None:
+        sleep = fake_parecord_module.interrupt(fake_parecord, after_recorders, ends_recorders)
+        monkeypatch.setattr(cli_module, "time", SimpleNamespace(sleep=sleep))
+
+    return arm
 
 
 @pytest.fixture
-def ctrl_c_while_recording(monkeypatch, fake_parecord):
-    """The user presses Ctrl+C while `tapeback start` waits for the meeting to end.
+def ctrl_c_while_recording(ctrl_c):
+    """Ctrl+C once both recorders have captured their audio; see `ctrl_c`."""
+    ctrl_c()
 
-    The interrupt arrives where the real one would — in the command's wait loop — and
-    only once both recorders have captured their audio: a person stops a meeting that
-    has been recorded, not one that has not started yet. Only tapeback.cli's `time` is
-    replaced; the recorder's own waits stay real."""
-    real_sleep = time.sleep
 
-    def _interrupt(_seconds: float) -> None:
-        deadline = time.monotonic() + _RECORDERS_START_SECONDS
-        while len(fake_parecord()) < 2 and time.monotonic() < deadline:
-            real_sleep(0.01)
-        raise KeyboardInterrupt
+@pytest.fixture
+def recorder_dies(fake_audio, monkeypatch):
+    """A 6 s meeting in which one channel's recorder dies after 2 s and its restarted
+    recorder records the last 2 s: `recorder_dies("fake.mic")`. The other channel speaks
+    in between. Returns what the merged recording must then hold, (mic, monitor): the
+    gap silent, each segment where it was recorded."""
 
-    monkeypatch.setattr(cli_module, "time", SimpleNamespace(sleep=_interrupt))
+    def arrange(device: str) -> tuple[np.ndarray, np.ndarray]:
+        survivor = "fake.monitor" if device == "fake.mic" else "fake.mic"
+        create_mono_wav_segments(fake_audio / f"{survivor}.wav", 48000, [(2, 0), (2, 0.8), (2, 0)])
+        create_mono_wav_segments(fake_audio / f"{device}.wav", 48000, [(2, 0.8)])
+        create_mono_wav_segments(fake_audio / f"{device}.1.wav", 48000, [(2, 0.4)])
+        monkeypatch.setenv("FAKE_PARECORD_DIE", f"{device}.0")
+        dying = np.concatenate(
+            [
+                wav_samples(fake_audio / f"{device}.wav"),
+                np.zeros(2 * 48000, dtype=np.int16),
+                wav_samples(fake_audio / f"{device}.1.wav"),
+            ]
+        )
+        surviving = wav_samples(fake_audio / f"{survivor}.wav")
+        return (dying, surviving) if device == "fake.mic" else (surviving, dying)
+
+    return arrange
+
+
+@pytest.fixture
+def recording_started(vault_env, fake_parecord):
+    """A recording begun as `tapeback start` begins one, with no command watching it;
+    `recording_started(name)` returns once its recorders are up and the dying ones gone."""
+
+    def begin(session_name: str) -> None:
+        Recorder().start(Settings(vault_path=vault_env), session_name=session_name)
+        fake_parecord_module.wait_for_deaths(fake_parecord)
+
+    return begin
 
 
 @pytest.fixture
@@ -601,6 +610,12 @@ def create_mono_wav_segments(path, sample_rate, segments_spec):
         wf.setsampwidth(2)
         wf.setframerate(sample_rate)
         wf.writeframes(samples.tobytes())
+
+
+def wav_samples(path) -> np.ndarray:
+    """A 16-bit WAV's samples, channels interleaved."""
+    with wave.open(str(path), "rb") as wf:
+        return np.frombuffer(wf.readframes(wf.getnframes()), dtype=np.int16)
 
 
 def create_stereo_wav_segments(path, sample_rate, segments_spec):
@@ -999,15 +1014,3 @@ def mock_whisper_by_channel(mic_segments, monitor_segments):
     model = MagicMock()
     model.transcribe.side_effect = transcribe
     return model
-
-
-def process_state(pid: int) -> str | None:
-    """The kernel's one-letter state for a process (R, S, Z, ...); None once it is gone,
-    reaped included. A zombie is "Z": exited, but its parent has not collected it."""
-    try:
-        stat_line = Path(f"/proc/{pid}/stat").read_text()
-    except (FileNotFoundError, ProcessLookupError):
-        # ProcessLookupError: reaped between opening the file and reading it.
-        return None
-    # The state follows the command name, which is parenthesised and may hold spaces.
-    return stat_line.rsplit(")", 1)[1].split()[0]
