@@ -1,5 +1,6 @@
 import contextlib
 import datetime
+import fcntl
 import json
 import os
 import re
@@ -8,9 +9,9 @@ import signal
 import stat
 import subprocess
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
-from typing import TypedDict
+from typing import NotRequired, TypedDict
 from zoneinfo import ZoneInfo
 
 from tapeback import const
@@ -28,6 +29,8 @@ class SessionData(TypedDict):
     monitor_path: str
     mic_path: str
     started_at: str
+    # The pid of the stop that claimed the session; a dead one's claim is void.
+    stopping: NotRequired[int]
 
 
 _SESSION_NAME_RE = re.compile(r"^[\w-]+$")
@@ -36,6 +39,8 @@ _SESSIONS_DIR_NAME = "sessions"
 # What each parecord writes to stderr, next to its WAV in the session directory.
 MONITOR_LOG = "monitor.log"
 MIC_LOG = "mic.log"
+# Held while a session is written or claimed, so a stop never races another writer.
+_SESSION_LOCK = "session.lock"
 
 
 def default_state_dir() -> Path:
@@ -300,6 +305,40 @@ def _spawn_recorder(command: list[str], log: Path) -> int:
         os.close(log_fd)
 
 
+@contextlib.contextmanager
+def _locked(lock_file: Path) -> Iterator[None]:
+    fd = os.open(lock_file, os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
+
+
+def _write_session(session_file: Path, session: SessionData) -> None:
+    """Replace session.json whole: a reader never sees half of it (ADR-022)."""
+    partial = session_file.with_name(f".{session_file.name}.partial")
+    fd = os.open(partial, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write(json.dumps(session, indent=2))
+    os.replace(partial, session_file)
+
+
+def _records_into(pid: int, wav: str) -> bool:
+    """Whether `pid` is still the recorder writing `wav`: a session can outlive its
+    recorders by days (ADR-022), and the pid they left may be another program's by then."""
+    try:
+        argv = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
+    except OSError:
+        return False
+    return os.fsencode(wav) in argv
+
+
+def _claimed(session: SessionData) -> bool:
+    claimant = session.get("stopping")
+    return claimant is not None and _process_running(claimant)
+
+
 def _terminate_process(pid: int) -> None:
     """Send SIGTERM to a single process, ignore if already dead."""
     with contextlib.suppress(ProcessLookupError):
@@ -331,6 +370,7 @@ class Recorder:
     ) -> None:
         self._state_dir = state_dir or default_state_dir()
         self._session_file = self._state_dir / const.FILE_SESSION
+        self._lock_file = self._state_dir / _SESSION_LOCK
         # The current instant; a test fixes it to name a session deterministically.
         self._clock = clock
 
@@ -384,9 +424,8 @@ class Recorder:
             tmp_dir / MIC_LOG,
         )
 
-        # Save session state
         self._state_dir.mkdir(parents=True, exist_ok=True)
-        session_data = {
+        session: SessionData = {
             "pid_monitor": monitor_pid,
             "pid_mic": mic_pid,
             "session_name": session_name,
@@ -394,54 +433,64 @@ class Recorder:
             "mic_path": str(mic_path),
             "started_at": started.isoformat(),
         }
-        self._session_file.write_text(json.dumps(session_data, indent=2))
+        with _locked(self._lock_file):
+            _write_session(self._session_file, session)
 
         return session_name
 
     def stop(self) -> tuple[Path, Path]:
-        """Stop both subprocesses (SIGTERM, then SIGKILL after 5 sec).
+        """Claim the session, stop its recorders (SIGTERM, then SIGKILL after 5 s) and
+        remove session.json: the only place that removes it (ADR-022).
 
-        Returns paths to (monitor.wav, mic.wav).
-        Removes session.json.
+        Returns paths to (monitor.wav, mic.wav). Raises NoActiveRecording when there is
+        no session or another stop has claimed it.
         """
+        # Checked before the lock too: the lock file needs the state directory.
         if not self._session_file.exists():
             raise NoActiveRecording("No recording in progress.")
+        with _locked(self._lock_file):
+            session = self._read_session()
+            if session is None:
+                raise NoActiveRecording("No recording in progress.")
+            if _claimed(session):
+                raise NoActiveRecording("The recording is already being stopped.")
+            session["stopping"] = os.getpid()
+            _write_session(self._session_file, session)
 
-        session: SessionData = json.loads(self._session_file.read_text())
-        pids = [session["pid_monitor"], session["pid_mic"]]
-
-        # Send SIGTERM to both
-        for pid in pids:
+        recorders = [
+            (session["pid_monitor"], session["monitor_path"]),
+            (session["pid_mic"], session["mic_path"]),
+        ]
+        live = [pid for pid, wav in recorders if _records_into(pid, wav)]
+        for pid in live:
             _terminate_process(pid)
+        _wait_and_kill(live)
+        for pid, _wav in recorders:
+            # One that died earlier may be our zombie: a zombie has no cmdline to match.
+            _reap(pid, os.WNOHANG)
 
-        # Wait, then force-kill survivors
-        _wait_and_kill(pids)
-
-        self._session_file.unlink()
+        with _locked(self._lock_file):
+            # A recording started after the claim is not this stop's to remove.
+            if self._read_session() == session:
+                self._session_file.unlink()
 
         return Path(session["monitor_path"]), Path(session["mic_path"])
 
-    def is_recording(self) -> bool:
-        """Check if recording is active (session.json exists and processes are alive)."""
-        if not self._session_file.exists():
-            return False
-
+    def _read_session(self) -> SessionData | None:
         try:
             session: SessionData = json.loads(self._session_file.read_text())
-        except (json.JSONDecodeError, KeyError):
-            return False
+        except (FileNotFoundError, json.JSONDecodeError):
+            return None
+        return session
 
-        for key in ("pid_monitor", "pid_mic"):
-            if not _process_running(session[key]):
-                # Process is dead — clean up stale session
-                self._session_file.unlink(missing_ok=True)
-                return False
-
-        return True
+    def is_recording(self) -> bool:
+        """Whether a recording is in progress: a session exists and no stop has claimed
+        it. Dead recorders do not end it, and asking never changes it (ADR-022)."""
+        return self.get_session_info() is not None
 
     def get_session_info(self) -> SessionData | None:
-        """Return session info dict if recording, else None."""
-        if not self.is_recording():
+        """The session in progress, or None."""
+        session = self._read_session()
+        if session is None or _claimed(session):
             return None
-        data: SessionData = json.loads(self._session_file.read_text())
-        return data
+        return session

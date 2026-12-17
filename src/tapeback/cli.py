@@ -123,9 +123,8 @@ def start(name: str | None, no_diarize: bool, no_summarize: bool, no_live: bool)
     except KeyboardInterrupt:
         pass
 
-    # `tapeback stop` from another terminal owns the pipeline and clears the
-    # session; do not call stop_and_process again or start crashes with
-    # "No recording in progress."
+    # `tapeback stop` from another terminal claimed the session and owns the pipeline;
+    # dead recorders alone never end it (ADR-022).
     if not recorder.is_recording():
         return
 

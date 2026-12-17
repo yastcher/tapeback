@@ -1,10 +1,8 @@
 import json
-import signal
 from unittest.mock import MagicMock, patch
 
 from tapeback.recorder import detect_devices
 from tapeback.settings import Settings
-from tests.fixtures import create_session_file
 
 
 def test_detect_devices_auto_dynamic(settings):
@@ -76,25 +74,3 @@ def test_start_creates_session_file(recorder, settings, session_file):
     assert "started_at" in data
     assert "monitor_path" in data
     assert "mic_path" in data
-
-
-def test_stop_sends_sigterm(recorder, session_file):
-    """stop() should send SIGTERM to both processes."""
-    create_session_file(session_file)
-
-    killed = []
-
-    def mock_kill(pid, sig):
-        killed.append((pid, sig))
-        if sig == 0:
-            raise ProcessLookupError
-        if sig == signal.SIGTERM:
-            return  # SIGTERM accepted
-
-    with patch("tapeback.recorder.os.kill", side_effect=mock_kill):
-        _monitor_path, _mic_path = recorder.stop()
-
-    # SIGTERM sent to both
-    assert (99998, signal.SIGTERM) in killed
-    assert (99999, signal.SIGTERM) in killed
-    assert not session_file.exists()

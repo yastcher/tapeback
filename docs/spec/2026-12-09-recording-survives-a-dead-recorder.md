@@ -1,6 +1,6 @@
 # A recording survives a dead recorder
 
-**Status:** decisions settled, 2026-12-09; waiting for the owner's "ok" on the spec and its texts. Next: the alignment measurement, then the red tests and the brief. Closes BACKLOG §12 and the stop race of §10.
+**Status:** decisions settled; alignment measured 2026-12-17; red tests in `tests/regressions/test_recording_survives_a_dead_recorder.py`. Next: the fix, by Order. Closes BACKLOG §12 and the stop race of §10.
 
 ## What the person gets
 
@@ -37,16 +37,17 @@
 
 - **A dead recorder is brought back up, aligned by the other channel's timestamp.** Owner, 09.12.
 - **When both die, both are brought back up by the same rule; only a stop ends a recording.** Owner, 09.12, replacing the earlier "both dead, the recording ends": a sound server restart ends both at once, and that is the common real case.
-- **The fix is implemented twice from one brief, by an Opus and a Sonnet subagent**, each in its own temporary worktree; the red tests and the brief are written first and are the same for both. Owner, 09.12.
+- **The fix is implemented once, in the main session, red tests first.** Owner, 17.12, replacing the 09.12 plan of two subagent runs to compare models.
 - **Gherkin scenarios are a separate task;** acceptance here is a flow test that names ADR-022. Owner, 09.12.
 - Defaults (agent, 09.12):
-  - A session lives until it is processed: only `stop()` removes `session.json`, and it claims the session under a lock before it signals the recorders; `session.json` is written atomically.
+  - Only a stop ends a session: `stop()` claims it under a lock (`stopping` holds its pid; a dead claimant's claim is void), signals only processes recording into the session's files, and removes `session.json` only if it is still the claimed one; `session.json` is written atomically, mode 0600.
   - Only the process that started the session watches and restarts (its pid is in `session.json`); a tray that adopts a session only shows it.
   - A restarted recorder writes a new segment with its own log (`mic.1.wav`, `mic.1.log`); an attempt that fails leaves no files.
   - Only deaths the watch sees while recording are gaps; recorders found dead at stop are not (every Ctrl+C ends them).
   - Restart attempts wait 1, 2, 4 … 30 s, until stop.
   - Both recorders run with `--latency-msec=100`: alignment needs a short buffer, and a kill then loses about 0.1 s.
   - Alignment: a channel's last segment ends where the other channel ends, since stop ends both together; earlier segments are placed by the wall clock of their start. Measured before the brief; the target is one gate window.
+  - When both died, the restarted pair ends together and is placed by the wall clock of the restart; a segment never starts before the previous one of its channel ends.
   - Merging pads gaps with silence instead of trimming; a segment's length comes from its data bytes, not its header; "no audio" only when both channels hold less than 1 s.
   - A failure while processing a recording is one line from `start` that says where the audio stays, not a traceback; a recording shorter than a second says so instead of blaming the devices.
   - The monitor-silence check ignores padded gaps.
@@ -68,16 +69,17 @@
 - **Texts, for approval:**
   - `Warning: the microphone recorder stopped at 10:12:05 (<last line of mic.log>). Restarting it.`
   - `The microphone is being recorded again from 10:12:08.`
-  - In the note: `> [!warning] The microphone was not recorded from 12:05 to 12:08: its recorder stopped and was restarted.`
+  - In the note, in the transcript's own time: `> [!warning] The microphone was not recorded from 00:12:05 to 00:12:08: its recorder stopped and was restarted.`
   - Tray tooltip: `Recording — restarting the microphone recorder`.
-  - `The recording is shorter than a second: nothing to transcribe. Its audio stays in <session directory>.`
-  - "the other side" replaces "the microphone" for the monitor channel.
+  - `The recording is shorter than a second: nothing to transcribe. Its audio stays in <session directory>.` From `start` and from `stop` alike, exit code 1.
+  - For the monitor channel, "the system audio", as the note's silence callout already says: `the system audio recorder`, `The system audio is being recorded again`, `The system audio was not recorded`.
 
 ## Checks and tests
 
 - Flow, first: `fake_parecord` learns to die (a device and a delay given by the test); `tapeback start` with one recorder dying gives a note with the callout and both channels' lines after the gap, the restarted channel's lines in their place.
 - Flow: a Ctrl+C that also ends both recorders gives a note without a callout.
-- Regressions: `tapeback status` leaves the session alone; a stop racing the watch gives one note and no live recorder; a tray that adopts a session does not restart its recorders.
+- Flow: both recorders die; both are restarted, and the note has a callout for each.
+- Regressions: `tapeback status` and the tray's status leave the session alone; a stop racing the watch gives one note and no live recorder; a tray that adopts a session does not restart its recorders; a recording under a second says so from `start` and from `stop`.
 - Units: merging segments with padding; the length of a killed recorder's WAV.
 - Rewritten, since they pin the old behaviour: `tests/regressions/test_stop_reaps_recorders.py:103-116`, `tests/regressions/test_start_peer_stop.py`, the start tests in `tests/test_cli.py` that mock `is_recording`.
 - Measurement: one signal played into a null sink, recorded by two recorders, one killed and restarted; the alignment error of each rule, by cross-correlation.
@@ -95,12 +97,11 @@
 
 1. This spec and ADR-022, "A recording session lasts until it is processed".
 2. The alignment measurement; numbers into this spec.
-3. Red tests and the brief, shared by both runs.
-4. Two runs, Opus and Sonnet; compared by tokens, time, gate and diff; the better one is taken.
-5. The fix, in commits: session lifecycle and lock; watch and restart; merge and note; live readers.
-6. CHANGELOG, README's recording section, BACKLOG §12 and §10 closed.
+3. Red tests.
+4. The fix, in commits: session lifecycle and lock; watch and restart; merge and note; live readers.
+5. CHANGELOG, README's recording section, BACKLOG §12 and §10 closed.
 
 ## Open
 
-- Nothing for the owner. The alignment rule waits for its measurement (Order, step 2).
+- Nothing for the owner.
 - Rejected with Q1 (owner, 09.12): ending the recording when both recorders die, and a variant with no restarts at all — after a sound server restart neither would record the rest of the meeting.
