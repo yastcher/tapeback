@@ -5,6 +5,7 @@ Mock only ML models (WhisperModel, pyannote Pipeline). Everything else
 """
 
 import shutil
+from functools import partial
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -18,11 +19,14 @@ from tapeback.settings import Settings
 from tests.fixtures import (
     SAMPLE_TRANSCRIPT_MD,
     VALID_LLM_RESPONSE_MINIMAL,
+    create_session_file,
     create_silent_wav,
     create_stereo_wav_segments,
     mock_pyannote_annotation,
     mock_whisper_transcribe,
 )
+
+_stopped = partial(create_session_file, rate=48000)  # what `stop()` hands the pipeline
 
 # --- process command ---
 
@@ -160,10 +164,6 @@ def test_status_command(runner, vault_env):
         session_info = {
             "session_name": "2026-03-20_10-00-00",
             "started_at": "2026-03-20T10:00:00",
-            "pid_monitor": 12345,
-            "pid_mic": 12346,
-            "monitor_path": "/run/user/1000/tapeback/test/monitor.wav",
-            "mic_path": "/run/user/1000/tapeback/test/mic.wav",
         }
         with patch("tapeback.recorder.Recorder.get_session_info", return_value=session_info):
             result = runner.invoke(cli, ["status"])
@@ -202,10 +202,10 @@ def test_status_says_when_no_key_is_set(runner, real_env_files):
 def test_stop_and_process_pipeline(tmp_vault, session_wavs):
     """_stop_and_process: full dual-channel pipeline with mocked ML models."""
     settings = Settings(vault_path=tmp_vault, hf_token=SecretStr("hf_fake"))
-    session_dir, monitor_wav, mic_wav = session_wavs("2026-03-20_10-00-00")
+    session_dir, _monitor_wav, _mic_wav = session_wavs("2026-03-20_10-00-00")
 
     mock_recorder = MagicMock()
-    mock_recorder.stop.return_value = (monitor_wav, mic_wav)
+    mock_recorder.stop.return_value = _stopped(session_dir / "s.json", wav_dir=session_dir)
 
     mock_model = mock_whisper_transcribe([(0.0, 1.0, "Hello."), (1.0, 2.0, "World.")])
     annotation = mock_pyannote_annotation([(0.0, 2.0, "SPEAKER_00")])
@@ -232,10 +232,10 @@ def test_stop_and_process_pipeline(tmp_vault, session_wavs):
 def test_stop_and_process_no_diarize(tmp_vault, session_wavs):
     """_stop_and_process with diarize=False skips pyannote entirely."""
     settings = Settings(vault_path=tmp_vault)
-    _session_dir, monitor_wav, mic_wav = session_wavs("2026-03-20_11-00-00")
+    session_dir, _monitor_wav, _mic_wav = session_wavs("2026-03-20_11-00-00")
 
     mock_recorder = MagicMock()
-    mock_recorder.stop.return_value = (monitor_wav, mic_wav)
+    mock_recorder.stop.return_value = _stopped(session_dir / "s.json", wav_dir=session_dir)
     mock_model = mock_whisper_transcribe([(0.0, 5.0, "No diarize.")])
 
     with (
@@ -404,10 +404,10 @@ def test_process_no_summarize_flag(runner, tmp_path, monkeypatch, vault_env):
 def test_stop_and_process_summarization_failure(tmp_vault, session_wavs):
     """LLM fails → warning printed, transcript still saved."""
     settings = Settings(vault_path=tmp_vault, llm_api_key=SecretStr("sk-test"))
-    _session_dir, monitor_wav, mic_wav = session_wavs("2026-03-20_12-00-00")
+    session_dir, _monitor_wav, _mic_wav = session_wavs("2026-03-20_12-00-00")
 
     mock_recorder = MagicMock()
-    mock_recorder.stop.return_value = (monitor_wav, mic_wav)
+    mock_recorder.stop.return_value = _stopped(session_dir / "s.json", wav_dir=session_dir)
     mock_model = mock_whisper_transcribe([(0.0, 5.0, "Important content.")])
 
     with (

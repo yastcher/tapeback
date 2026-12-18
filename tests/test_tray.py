@@ -3,7 +3,7 @@
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
-from tests.fixtures import requires_dbus_next
+from tests.fixtures import create_session_file, requires_dbus_next
 
 pytestmark = requires_dbus_next
 
@@ -170,11 +170,13 @@ def test_do_stop_and_process_failure_returns_to_idle(tray_app):
 # --- Quit ---
 
 
-def test_quit_during_recording_stops_recorder(tray_app, caplog):
+def test_quit_during_recording_stops_recorder(tray_app, caplog, tmp_path):
     tray_app._state = TrayState.RECORDING
     tray_app._loop = MagicMock()
     session = Path("/home/u/.local/state/tapeback/sessions/meeting")
-    tray_app._recorder.stop.return_value = (session / "monitor.wav", session / "mic.wav")
+    tray_app._recorder.stop.return_value = create_session_file(
+        tmp_path / "session.json", wav_dir=session
+    )
     import asyncio  # noqa: PLC0415
 
     tray_app._stopped = asyncio.Event()

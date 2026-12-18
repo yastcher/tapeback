@@ -9,13 +9,13 @@ from enum import Enum, auto
 from dbus_next import BusType
 from dbus_next.aio import MessageBus
 
-from tapeback import const
+from tapeback import _session, const
 from tapeback._dbusmenu import MENU_OBJECT_PATH, DBusMenu, MenuItem
 from tapeback._recorder_watch import RecorderWatch
 from tapeback._sni import SNI_OBJECT_PATH, StatusNotifierItem, register_with_watcher
 from tapeback._tray_env import TrayEnv, detect_tray_env
 from tapeback.pipeline import stop_and_process
-from tapeback.recorder import Recorder, detect_devices
+from tapeback.recorder import Recorder, RecordingTooShort, detect_devices
 from tapeback.settings import Settings, get_settings
 
 logger = logging.getLogger(__name__)
@@ -234,6 +234,8 @@ class TrayApp:
                 on_status=lambda msg: logger.info(msg),
             )
             logger.info("Saved: %s", md_path)
+        except RecordingTooShort as short:
+            logger.warning("%s", short)
         except Exception:
             logger.exception("Processing failed")
         finally:
@@ -256,10 +258,10 @@ class TrayApp:
         with self._lock:
             if self._state == TrayState.RECORDING:
                 try:
-                    monitor_path, _ = self._recorder.stop()
+                    session = self._recorder.stop()
                     logger.info(
                         "Recording stopped on quit, files preserved in %s/",
-                        monitor_path.parent,
+                        _session.directory(session),
                     )
                 except Exception:
                     logger.exception("Error stopping recording on quit")

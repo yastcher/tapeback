@@ -18,6 +18,8 @@ FILE_MONITOR = "monitor.wav"
 FILE_SESSION = "session.json"
 # How often `tapeback start` and the tray look at the recorders while recording.
 RECORDER_POLL_SECONDS = 1.0
+# Each channel as the person reads about it: a dead recorder, a gap in the note.
+CHANNEL_NAMES = {"mic": "the microphone", "monitor": "the system audio"}
 
 # Where in-progress recordings live is not a constant: it depends on settings and
 # XDG_STATE_HOME, and is verified to be private before use. See recorder.session_root().
@@ -86,9 +88,6 @@ PYANNOTE_MODEL = "pyannote/speaker-diarization-3.1"
 PA_DEFAULT_MONITOR = "@DEFAULT_MONITOR@"
 PA_DEFAULT_SOURCE = "@DEFAULT_SOURCE@"
 PA_MONITOR_SUFFIX = ".monitor"
-
-# Duration warning threshold (seconds)
-CHANNEL_DURATION_DIFF_WARN = 2.0
 
 # Minimum segment duration for output (seconds)
 MIN_SEGMENT_DURATION = 1.0

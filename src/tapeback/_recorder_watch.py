@@ -8,7 +8,7 @@ import datetime
 import os
 from pathlib import Path
 
-from tapeback import _session
+from tapeback import _session, const
 from tapeback.recorder import Recorder, meeting_time
 from tapeback.settings import Settings
 
@@ -17,9 +17,9 @@ _FIRST_DELAY_SECONDS = 1.0
 _MAX_DELAY_SECONDS = 30.0
 
 # How the person reads about each channel: its recorder, and the channel itself.
-_NAMES: dict[_session.Channel, tuple[str, str]] = {
-    "mic": ("the microphone recorder", "The microphone"),
-    "monitor": ("the system audio recorder", "The system audio"),
+_NAMES = {
+    channel: (f"{const.CHANNEL_NAMES[channel]} recorder", const.CHANNEL_NAMES[channel].capitalize())
+    for channel in _session.CHANNELS
 }
 
 
@@ -60,6 +60,7 @@ class RecorderWatch:
         self, channel: _session.Channel, session: _session.SessionData, take: _session.Take
     ) -> str:
         now = self._recorder.now()
+        self._recorder.mark_ended(channel)
         self._wait(channel, ran=now - session["clock"] - take["start"])
         reason = _last_line(_session.log_path(take["path"]))
         because = f" ({reason})" if reason else ""

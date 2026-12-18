@@ -19,6 +19,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import numpy as np
 import pytest
 
 from tapeback import cli as cli_module
@@ -29,6 +30,7 @@ from tests.fixtures import (
     create_mono_wav_segments,
     mock_whisper_by_channel,
     requires_dbus_next,
+    wav_samples,
 )
 
 pytestmark = pytest.mark.usefixtures("cpu_only")
@@ -72,6 +74,10 @@ DEAD_TOGETHER = [
     ("the microphone recorder", "The microphone"),
     ("the system audio recorder", "The system audio"),
 ]
+
+
+def _sessions_root() -> Path:
+    return Path(os.environ["XDG_STATE_HOME"]) / "tapeback" / "sessions"
 
 
 def _session_file() -> Path:
@@ -124,6 +130,29 @@ def test_a_recorder_that_dies_mid_meeting_is_restarted(
     assert not _session_file().exists()
 
 
+@pytest.mark.parametrize("death", DEATHS.values(), ids=DEATHS.keys())
+def test_the_note_of_a_meeting_whose_recorder_died_names_the_gap(
+    runner, vault_env, recorder_dies, ctrl_c, death
+):
+    _result, mic, monitor = _meeting_where_a_recorder_dies(runner, recorder_dies, ctrl_c, death)
+
+    # The vault's audio keeps the whole meeting: the gap is silence where the channel was
+    # down, and the restarted take sits where it was recorded, not after the first.
+    stereo = wav_samples(vault_env / "attachments" / "audio" / f"{SESSION}.wav").reshape(-1, 2)
+    assert np.array_equal(stereo[:, 0], mic)
+    assert np.array_equal(stereo[:, 1], monitor)
+
+    # The note covers the meeting and says where the channel is missing and why.
+    note = (vault_env / "meetings" / f"{SESSION}.md").read_text()
+    assert 'duration: "00:00:06"\n' in note
+    assert (
+        f"\n> [!warning] {death.channel} was not recorded from 00:00:02 to "
+        "00:00:04: its recorder stopped and was restarted.\n"
+    ) in note
+    assert note.endswith("\n\n".join(death.lines) + "\n")
+    assert list(_sessions_root().iterdir()) == []
+
+
 def test_a_ctrl_c_that_ends_the_recorders_first_still_gives_the_note(
     runner, vault_env, fake_parecord, ctrl_c
 ):
@@ -150,9 +179,10 @@ def test_a_ctrl_c_that_ends_the_recorders_first_still_gives_the_note(
 
 
 def _meeting_where_both_recorders_die(runner, fake_audio, ctrl_c, monkeypatch):
-    """Both recorders die after 2 s, and their replacements record 2 s each."""
+    """Both recorders die after half a second, sooner than the restart's wait, and their
+    replacements record 2 s each."""
     for device in ("fake.mic", "fake.monitor"):
-        create_mono_wav_segments(fake_audio / f"{device}.wav", RATE, [(2, 0.8)])
+        create_mono_wav_segments(fake_audio / f"{device}.wav", RATE, [(0.5, 0.8)])
         create_mono_wav_segments(fake_audio / f"{device}.1.wav", RATE, [(2, 0.4)])
     monkeypatch.setenv("FAKE_PARECORD_DIE", "fake.mic.0 fake.monitor.0")
     ctrl_c(after_recorders=4)
@@ -186,6 +216,29 @@ def test_when_both_recorders_die_both_are_restarted(
         "fake.monitor",
     ]
     assert [process_state(call.pid) for call in recorders] == [None, None, None, None]
+
+
+def test_when_both_recorders_die_the_note_names_both_gaps(
+    runner, vault_env, fake_audio, ctrl_c, monkeypatch
+):
+    _meeting_where_both_recorders_die(runner, fake_audio, ctrl_c, monkeypatch)
+
+    # Both channels start with their first take and end with their restarted one. Where
+    # the restarted pair starts is the wall clock's, read by the real watch a second or
+    # so after the start, so the gap's end is not asserted.
+    stereo = wav_samples(vault_env / "attachments" / "audio" / f"{SESSION}.wav").reshape(-1, 2)
+    for column, device in enumerate(("fake.mic", "fake.monitor")):
+        first = wav_samples(fake_audio / f"{device}.wav")
+        assert np.array_equal(stereo[: RATE // 2, column], first)
+        assert np.array_equal(
+            stereo[-2 * RATE :, column], wav_samples(fake_audio / f"{device}.1.wav")
+        )
+    note = _masked_clock((vault_env / "meetings" / f"{SESSION}.md").read_text())
+    for _recorder, channel in DEAD_TOGETHER:
+        assert (
+            f"> [!warning] {channel} was not recorded from HH:MM:SS to HH:MM:SS: "
+            "its recorder stopped and was restarted."
+        ) in note
 
 
 def test_status_leaves_a_recording_with_a_dead_recorder_alone(
@@ -272,3 +325,41 @@ def test_a_stop_from_another_terminal_while_a_recorder_is_down_gives_one_note(
     assert sorted(call.device for call in recorders) == ["fake.mic", "fake.monitor"]
     assert [process_state(call.pid) for call in recorders] == [None, None]
     assert not _session_file().exists()
+
+
+def _says_it_is_too_short(result) -> None:
+    session = _sessions_root() / SESSION
+    assert result.exit_code == 1
+    assert isinstance(result.exception, SystemExit)
+    assert result.output.splitlines()[-1] == (
+        "The recording is shorter than a second: nothing to transcribe. "
+        f"Its audio stays in {session}."
+    )
+    assert sorted(p.name for p in session.iterdir() if p.suffix == ".wav") == [
+        "mic.wav",
+        "monitor.wav",
+    ]
+
+
+def test_a_recording_stopped_within_its_first_second_says_so(
+    runner, vault_env, fake_audio, fake_parecord, ctrl_c_while_recording
+):
+    """It failed with a traceback blaming the devices: the recorders had written less
+    than a second, which is what a stop that early leaves."""
+    for device in ("fake.mic", "fake.monitor"):
+        create_mono_wav_segments(fake_audio / f"{device}.wav", RATE, [(0.5, 0.8)])
+
+    result = runner.invoke(cli, START)
+
+    _says_it_is_too_short(result)
+
+
+def test_a_stop_within_the_first_second_says_so_too(runner, fake_audio, recording_started):
+    """`tapeback stop` processes the recording itself, so it must say the same."""
+    for device in ("fake.mic", "fake.monitor"):
+        create_mono_wav_segments(fake_audio / f"{device}.wav", RATE, [(0.5, 0.8)])
+    recording_started(SESSION)
+
+    result = runner.invoke(cli, ["stop"])
+
+    _says_it_is_too_short(result)

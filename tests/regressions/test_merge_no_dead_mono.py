@@ -24,7 +24,7 @@ def test_merge_channels_returns_only_stereo_and_skips_mono_mix(tmp_path):
     create_silent_wav(monitor)
     create_silent_wav(mic)
 
-    result = merge_channels(monitor, mic, output_dir)
+    result = merge_channels(monitor, mic, output_dir, 48000)
 
     # Returns a single stereo Path, not a (stereo, mono) tuple.
     assert isinstance(result, Path)

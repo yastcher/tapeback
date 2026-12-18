@@ -3,7 +3,7 @@ from dataclasses import dataclass, replace
 
 from tapeback import const
 from tapeback._quality import has_speech, strip_hallucinations
-from tapeback.models import Segment
+from tapeback.models import Gap, Segment
 
 # Words with probability below this are marked as uncertain (italic in markdown).
 # 0.35 is tuned for multilingual speech: English loanwords inside Russian sentences
@@ -193,6 +193,7 @@ class TranscriptMeta:
     # True when the system audio held no sound for the whole recording: the note then
     # carries the user's side only, which nothing else in it would say.
     monitor_silent: bool = False
+    gaps: tuple[Gap, ...] = ()
 
 
 def _session_date_time(session_name: str) -> tuple[str, str]:
@@ -248,6 +249,14 @@ def format_markdown(segments: list[Segment], meta: TranscriptMeta) -> str:
             "> [!warning] The system audio was silent for the whole recording, so only your "
             "side is here: if others spoke, the meeting app played to an output tapeback "
             "did not record."
+        )
+        lines.append("")
+    for gap in meta.gaps:
+        name = const.CHANNEL_NAMES[gap.channel].capitalize()
+        span = f"{_format_duration_hms(gap.start)} to {_format_duration_hms(gap.end)}"
+        then = "was restarted" if gap.restarted else "could not be restarted"
+        lines.append(
+            f"> [!warning] {name} was not recorded from {span}: its recorder stopped and {then}."
         )
         lines.append("")
     lines += ["---", ""]

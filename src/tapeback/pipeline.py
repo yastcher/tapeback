@@ -12,17 +12,17 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from tapeback.live import LiveTranscriber
 
-from tapeback import const
+from tapeback import _session, const
 from tapeback._gpu import free_gpu_memory, sample_gpu
 from tapeback._lazy import load_transcriber
 from tapeback._runlog import run_log
 from tapeback._stt_caps import allows_local_diarize
+from tapeback._takes import merge_takes
 from tapeback._timing import stage_timer
 from tapeback.audio import (
     convert_to_mono16k,
     gate_wav_inactive,
     get_channel_count,
-    merge_channels,
     split_channels_16k,
 )
 from tapeback.channel import (
@@ -81,15 +81,14 @@ def stop_and_process(
         live_transcriber.stop()
 
     on_status("Stopping recording...")
-    monitor_path, mic_path = recorder.stop()
-
-    session_name = monitor_path.parent.name
+    session = recorder.stop()
+    output_dir = _session.directory(session)
+    session_name = output_dir.name
 
     with run_log(session_name, settings, on_status) as report:
         report("Merging audio channels...")
-        output_dir = monitor_path.parent
         with stage_timer("merge", report):
-            stereo_path = merge_channels(monitor_path, mic_path, output_dir)
+            stereo_path, gaps = merge_takes(session, output_dir, settings.sample_rate)
 
         audio_dest = save_audio_to_vault(stereo_path, settings, session_name)
         report(f"Audio saved: {audio_dest}")
@@ -109,6 +108,7 @@ def stop_and_process(
                 language=str(info.get("language", settings.language)),
                 partial=bool(info.get("partial")),
                 monitor_silent=bool(info.get("monitor_silent")),
+                gaps=tuple(gaps),
             ),
         )
 
@@ -121,7 +121,7 @@ def stop_and_process(
         if do_summarize:
             _maybe_summarize(md_path, settings, report)
 
-    shutil.rmtree(monitor_path.parent, ignore_errors=True)
+    shutil.rmtree(output_dir, ignore_errors=True)
     return md_path
 
 

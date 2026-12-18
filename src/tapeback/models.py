@@ -64,6 +64,17 @@ class VoiceProfile:
     samples: tuple[VoiceSample, ...]
 
 
+@dataclass(frozen=True)
+class Gap:
+    """A stretch of a channel nothing recorded: its recorder died, and either a restarted
+    one took over or none could (ADR-022). Seconds from the start of the recording."""
+
+    channel: str
+    start: float
+    end: float
+    restarted: bool
+
+
 @dataclass
 class ActionItem:
     assignee: str

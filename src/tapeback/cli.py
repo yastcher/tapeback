@@ -15,7 +15,13 @@ from tapeback._monitor_watch import MonitorWatch
 from tapeback._recorder_watch import RecorderWatch
 from tapeback._stt_caps import allows_local_diarize, openai_capabilities_for
 from tapeback.cli_voices import voices
-from tapeback.recorder import NoActiveRecording, Recorder, detect_devices, session_dir
+from tapeback.recorder import (
+    NoActiveRecording,
+    Recorder,
+    RecordingTooShort,
+    detect_devices,
+    session_dir,
+)
 from tapeback.settings import LLMProvider, Settings, get_settings
 
 
@@ -147,6 +153,9 @@ def start(name: str | None, no_diarize: bool, no_summarize: bool, no_live: bool)
     except NoActiveRecording:
         # Peer `tapeback stop` won the race between is_recording() and stop().
         return
+    except RecordingTooShort as short:
+        click.echo(str(short), err=True)
+        sys.exit(1)
     except KeyboardInterrupt:
         click.echo(
             f"\nAborted during processing. Audio files kept in {session_path}/",
@@ -168,7 +177,11 @@ def stop() -> None:
 
     from tapeback.pipeline import stop_and_process
 
-    stop_and_process(recorder, settings, on_status=_echo_status)
+    try:
+        stop_and_process(recorder, settings, on_status=_echo_status)
+    except RecordingTooShort as short:
+        click.echo(str(short), err=True)
+        sys.exit(1)
 
 
 @cli.command()

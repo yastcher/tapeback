@@ -19,6 +19,16 @@ class NoActiveRecording(RuntimeError):
     """Raised when stop() is called with no session in progress."""
 
 
+class RecordingTooShort(RuntimeError):
+    """Neither channel holds a second of audio: a stop came that soon."""
+
+    def __init__(self, directory: Path) -> None:
+        super().__init__(
+            "The recording is shorter than a second: nothing to transcribe. "
+            f"Its audio stays in {directory}."
+        )
+
+
 _SESSION_NAME_RE = re.compile(r"^[\w-]+$")
 
 _SESSIONS_DIR_NAME = "sessions"
@@ -290,12 +300,12 @@ class Recorder:
 
         return session_name
 
-    def stop(self) -> tuple[Path, Path]:
+    def stop(self) -> SessionData:
         """Claim the session, stop its recorders (SIGTERM, then SIGKILL after 5 s) and
         remove session.json: the only place that removes it (ADR-022).
 
-        Returns paths to (monitor.wav, mic.wav). Raises NoActiveRecording when there is
-        no session or another stop has claimed it.
+        Returns the session it stopped. Raises NoActiveRecording when there is no
+        session or another stop has claimed it.
         """
         # Checked before the lock too: the lock file needs the state directory.
         if not self._session_file.exists():
@@ -323,8 +333,7 @@ class Recorder:
             if _session.read_session(self._session_file) == session:
                 self._session_file.unlink()
 
-        first = {channel: Path(takes[0]["path"]) for channel, takes in session["takes"].items()}
-        return first["monitor"], first["mic"]
+        return session
 
     def restart(self, channel: _session.Channel) -> _session.Take | None:
         """Start a new recorder for `channel`, recording into its next take; None once a
@@ -345,6 +354,15 @@ class Recorder:
             takes.append(take)
             _session.write_session(self._session_file, session)
         return take
+
+    def mark_ended(self, channel: _session.Channel) -> None:
+        """Note that the channel's last take died before the stop (ADR-022)."""
+        with _session.locked(self._lock_file):
+            session = _session.read_session(self._session_file)
+            if session is None or _session.claimed(session):
+                return
+            session["takes"][channel][-1]["ended"] = True
+            _session.write_session(self._session_file, session)
 
     def is_recording(self) -> bool:
         """Whether a recording is in progress: a session exists and no stop has claimed

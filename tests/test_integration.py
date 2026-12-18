@@ -216,7 +216,7 @@ def test_merge_channels_produces_stereo(tmp_path):
     create_mono_wav(monitor, duration=2.0, sample_rate=48000, amplitude=0.5)
     create_mono_wav(mic, duration=2.0, sample_rate=48000, amplitude=0.5)
 
-    stereo_path = merge_channels(monitor, mic, tmp_path / "output")
+    stereo_path = merge_channels(monitor, mic, tmp_path / "output", 96000)
 
     # Stereo: 2 channels
     with wave.open(str(stereo_path), "rb") as wf:

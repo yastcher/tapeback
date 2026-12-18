@@ -1,6 +1,6 @@
 # A recording survives a dead recorder
 
-**Status:** decisions settled; alignment measured 2026-12-17; red tests in `tests/regressions/test_recording_survives_a_dead_recorder.py`. Next: the fix, by Order. Closes BACKLOG §12 and the stop race of §10.
+**Status:** in progress: session lifecycle, the watch and restart, and the merge with the note's gaps are done; left: the live readers following the current take, then CHANGELOG, README and BACKLOG. Closes BACKLOG §12 and the stop race of §10.
 
 ## What the person gets
 
@@ -46,7 +46,7 @@
   - Only deaths the watch sees while recording are gaps; recorders found dead at stop are not (every Ctrl+C ends them).
   - Restart attempts wait 1, 2, 4 … 30 s, until stop.
   - Both recorders run with `--latency-msec=100`: alignment needs a short buffer, and a kill then loses about 0.1 s.
-  - Alignment: a channel's last take ends where the other channel ends, since stop ends both together; earlier takes are placed by the wall clock of their start. Measured before the brief; the target is one gate window.
+  - Alignment: a take that was recording at the stop ends where every other such take ends, since stop ends them together; a take the watch saw die (marked `ended` in `session.json`) and every earlier take start where the clock saw them start. Measured before the brief; the target is one gate window.
   - When both died, the restarted pair ends together and is placed by the wall clock of the restart; a take never starts before the previous one of its channel ends.
   - Merging pads gaps with silence instead of trimming; a take's length comes from its data bytes, not its header; "no audio" only when both channels hold less than 1 s.
   - A failure while processing a recording is one line from `start` that says where the audio stays, not a traceback; a recording shorter than a second says so instead of blaming the devices.
@@ -71,6 +71,7 @@
   - `The microphone is being recorded again from 10:12:08.`
   - `Warning: the microphone recorder could not be restarted (<the error>). Retrying.` — a restart that fails to start, retried after the doubled wait.
   - In the note, in the transcript's own time: `> [!warning] The microphone was not recorded from 00:12:05 to 00:12:08: its recorder stopped and was restarted.`
+  - In the note, for a channel whose recorder could not be restarted until the stop: `> [!warning] The microphone was not recorded from 00:40:00 to 01:00:00: its recorder stopped and could not be restarted.` Restarts that recorded nothing make one gap, and a gap of no length none.
   - Tray tooltip: `Recording (<name>) — restarting the microphone recorder`.
   - `The recording is shorter than a second: nothing to transcribe. Its audio stays in <session directory>.` From `start` and from `stop` alike, exit code 1.
   - For the monitor channel, "the system audio", as the note's silence callout already says: `the system audio recorder`, `The system audio is being recorded again`, `The system audio was not recorded`.

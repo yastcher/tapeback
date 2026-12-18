@@ -5,33 +5,40 @@ from unittest.mock import patch
 import numpy as np
 import pytest
 
+from tapeback._takes import merge_takes
 from tapeback.audio import (
     convert_to_mono16k,
     gate_wav_inactive,
     merge_channels,
     split_channels_16k,
 )
-from tests.fixtures import create_silent_wav, create_stereo_wav
+from tapeback.recorder import RecordingTooShort
+from tests.fixtures import (
+    create_mono_wav_segments,
+    create_session_file,
+    create_silent_wav,
+    create_stereo_wav,
+    wav_samples,
+)
 
 
 @pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg required")
-def test_merge_channels(tmp_path):
-    """Merge two mono WAVs into a stereo archive WAV."""
-
+def test_merge_channels_pads_the_shorter_channel_instead_of_cutting_the_longer(tmp_path):
+    """The mic, left, has a second; the system audio, right, half of one. Cutting to the
+    shorter channel lost the end of the meeting (ADR-022)."""
     monitor = tmp_path / "monitor.wav"
     mic = tmp_path / "mic.wav"
-    output_dir = tmp_path / "output"
+    create_mono_wav_segments(monitor, 48000, [(0.5, 0.8)])
+    create_mono_wav_segments(mic, 48000, [(1.0, 0.4)])
 
-    create_silent_wav(monitor)
-    create_silent_wav(mic)
+    stereo_path = merge_channels(monitor, mic, tmp_path / "output", 48000)
 
-    stereo_path = merge_channels(monitor, mic, output_dir)
-
-    assert stereo_path.exists()
-
-    # Verify stereo is 2 channels
     with wave.open(str(stereo_path), "rb") as wf:
-        assert wf.getnchannels() == 2
+        assert (wf.getnchannels(), wf.getnframes()) == (2, 48000)
+    stereo = wav_samples(stereo_path).reshape(-1, 2)
+    assert np.array_equal(stereo[:, 0], wav_samples(mic))
+    assert np.array_equal(stereo[:24000, 1], wav_samples(monitor))
+    assert not stereo[24000:, 1].any()
 
 
 @pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg required")
@@ -101,19 +108,20 @@ def test_gate_wav_inactive_silences_listening_region(tmp_path):
     assert np.all(out[sr_16k:] == 0)
 
 
-def test_empty_file_raises(tmp_path):
-    """Empty WAV file should raise RuntimeError."""
+def test_takes_that_recorded_nothing_are_too_short_to_merge(tmp_path):
+    """Recorders that died before writing a header leave empty files: neither channel
+    holds a second, so there is nothing to transcribe."""
+    for name in ("monitor.wav", "mic.wav"):
+        (tmp_path / name).write_bytes(b"")
+    session = create_session_file(tmp_path / "session.json", wav_dir=tmp_path) | {"rate": 48000}
 
-    monitor = tmp_path / "monitor.wav"
-    mic = tmp_path / "mic.wav"
-    monitor.write_bytes(b"")
-    mic.write_bytes(b"")
+    with pytest.raises(RecordingTooShort) as raised:
+        merge_takes(session, tmp_path, 48000)
 
-    with (
-        patch("tapeback.audio.shutil.which", return_value="/usr/bin/ffmpeg"),
-        pytest.raises(RuntimeError, match="No audio recorded"),
-    ):
-        merge_channels(monitor, mic, tmp_path / "output")
+    assert str(raised.value) == (
+        "The recording is shorter than a second: nothing to transcribe. "
+        f"Its audio stays in {tmp_path}."
+    )
 
 
 def test_ffmpeg_not_found(tmp_path):
@@ -128,4 +136,4 @@ def test_ffmpeg_not_found(tmp_path):
         patch("tapeback.audio.shutil.which", return_value=None),
         pytest.raises(RuntimeError, match="ffmpeg not found"),
     ):
-        merge_channels(monitor, mic, tmp_path / "output")
+        merge_channels(monitor, mic, tmp_path / "output", 48000)

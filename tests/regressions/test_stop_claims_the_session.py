@@ -74,7 +74,11 @@ def test_a_claim_left_by_a_dead_stop_is_taken_over(tmp_path):
     _claim(recorder, _dead_pid())
 
     assert recorder.is_recording() is True
-    assert recorder.stop() == (tmp_path / "monitor.wav", tmp_path / "mic.wav")
+    stopped = recorder.stop()["takes"]
+    assert [stopped[ch][0]["path"] for ch in ("monitor", "mic")] == [
+        str(tmp_path / "monitor.wav"),
+        str(tmp_path / "mic.wav"),
+    ]
     assert [process_state(pid) for pid in pids] == [None, None]
     assert not recorder.session_file.exists()
 

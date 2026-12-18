@@ -36,6 +36,8 @@ class Take(TypedDict):
     pid: int
     # Seconds after the session's `clock`, read when the recorder was spawned.
     start: float
+    # Set when the watch saw its recorder die: it did not run until the stop.
+    ended: NotRequired[bool]
 
 
 class SessionData(TypedDict):
@@ -82,6 +84,11 @@ def take_path(directory: Path, channel: Channel, index: int) -> Path:
     """`mic.wav` for a channel's first recorder, `mic.1.wav` for its first restart."""
     first = directory / _FIRST_TAKE[channel]
     return first if index == 0 else first.with_suffix(f".{index}.wav")
+
+
+def directory(session: SessionData) -> Path:
+    """The session's directory, where its takes and everything made of them are."""
+    return Path(session["takes"]["monitor"][0]["path"]).parent
 
 
 def log_path(wav: str | Path) -> Path:

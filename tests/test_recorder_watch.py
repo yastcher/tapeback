@@ -84,6 +84,9 @@ def test_a_restart_waits_a_second_then_twice_as_long_while_restarts_die(watched,
 
     assert _masked(it.watch.poll()) == [DIED]
     assert it.watch.restarting == ["the microphone recorder"]
+    # Marked for the merge: this take did not run until the stop.
+    takes = json.loads(it.recorder.session_file.read_text())["takes"]
+    assert (takes["mic"][0].get("ended"), takes["monitor"][0].get("ended")) == (True, None)
     _restarts_after(it, fake_parecord, 1.0)
     assert it.watch.restarting == []
 
