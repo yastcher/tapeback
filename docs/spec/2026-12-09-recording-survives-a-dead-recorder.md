@@ -1,6 +1,6 @@
 # A recording survives a dead recorder
 
-**Status:** in progress: session lifecycle, the watch and restart, and the merge with the note's gaps are done; left: the live readers following the current take, then CHANGELOG, README and BACKLOG. Closes BACKLOG §12 and the stop race of §10.
+**Status:** done 2026-12-17, by Order; closed BACKLOG §12 and the stop race of §10. Open: the texts, and a processing failure as one line (below).
 
 ## What the person gets
 
@@ -105,5 +105,6 @@
 
 ## Open
 
-- Nothing for the owner.
+- The owner's word on the texts above (`the system audio`, the transcript's own time in the note, exit code 1 for a recording under a second).
+- Not done: "a failure while processing a recording is one line from `start`" (Decisions). Only the under-a-second case is; any other failure still ends `start` with its traceback, which `tests/test_recording_flow.py::test_failed_processing_keeps_the_recording_for_recovery` pins. Needs the owner's call.
 - Rejected with Q1 (owner, 09.12): ending the recording when both recorders die, and a variant with no restarts at all — after a sound server restart neither would record the rest of the meeting.

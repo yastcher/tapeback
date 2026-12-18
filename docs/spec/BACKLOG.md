@@ -309,11 +309,6 @@ the recording. A check made before a stage cannot see a clamp that latches durin
   leaves the machine is added. Since then remote STT uploads audio, `openai_compatible`
   sends the transcript to an address the user gives, and `local` downloads its model
   from Hugging Face.
-- **A second stop at the same moment dies with a raw error.** The tray and `tapeback
-  stop` both read `session.json` (`recorder.py:410`); the first removes it after up to
-  5 s of waiting for the recorders (`recorder.py:420`), and the second then fails with
-  `FileNotFoundError` instead of "No recording in progress". Read from the code, not
-  reproduced: no second note should come of it.
 
 ## 11. Found 2026-10-28: two of the three remote STT models shut down on 2027-02-26
 
@@ -330,14 +325,6 @@ the recording. A check made before a stage cannot see a clamp that latches durin
 
 ## 12. Found 2026-10-28, while turning warnings into errors
 
-- **A recorder that dies mid-meeting ends the recording silently.** When one parecord
-  exits (a source vanished), `Recorder.is_recording()` removes `session.json`
-  (`recorder.py`, `is_recording`), and `tapeback start` takes it for a stop from another
-  terminal and returns with exit code 0 (`cli.py`, `start`): no error, no processing,
-  no note, and the other parecord keeps recording. Read from the code, not reproduced. Needs a
-  decision: process what both channels hold so far, or stop the survivor and fail
-  with the tail of the dead recorder's log (`monitor.log`/`mic.log` in the session
-  directory).
 - **The python-dotenv leak is filtered, not fixed.** Up to 1.2.4, `set_key` leaves the
   `.env` open when it cannot create its temporary file; fixed upstream in 6a49d6d8,
   unreleased. When a release carries it, raise the bound in `pyproject.toml` and drop

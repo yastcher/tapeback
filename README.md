@@ -21,6 +21,7 @@ Works with any video call platform: Google Meet, Zoom, Teams, Telegram, Discord,
 - **Known voices by name**: a speaker whose voice matches a voice profile is named in the note, and your own side can carry your name instead of "You" ([details](#speaker-names))
 - **Stereo channel separation**: your mic (left) vs. others (right) for accurate "You" attribution
 - **Says when the other side is not recorded**: while you record, it names a meeting app that plays to an output tapeback does not record, with the command that moves it ([details](#the-other-side-is-missing-from-the-note))
+- **Survives a recorder that dies**: a recorder that stops mid-meeting is restarted, and the note says where a channel was not recorded ([details](#a-recorder-stopped-during-the-meeting))
 - **Obsidian-native output**: Markdown with YAML frontmatter, wikilinks to audio files
 - **LLM summarization**: Anthropic, OpenAI, Groq, Gemini, DeepSeek, OpenRouter, Qwen (with automatic provider fallback), any OpenAI-compatible API, or a model on this machine (`TAPEBACK_LLM_PROVIDER=local`, no key needed); the summary comes in the meeting's language
 - **System tray**: start/stop recording from the tray icon, no terminal needed
@@ -662,7 +663,31 @@ settings are an explicit allow-list. Disable with `TAPEBACK_RUN_LOG=false`.
 
 A recording that failed to process stays in `~/.local/state/tapeback/sessions/<name>/`,
 next to `monitor.log` and `mic.log`: what each `parecord` said while it recorded, a
-missing or busy device for one.
+missing or busy device for one. A restarted recorder logs to `mic.1.log`, `mic.2.log`…
+
+### A recorder stopped during the meeting
+
+Each channel is recorded by its own `parecord`. One that exits mid-meeting (the sound
+server restarted, the process was killed) is restarted after 1 s, then 2, 4… up to 30 s
+while restarts keep failing, and the terminal says so:
+
+```
+Warning: the microphone recorder stopped at 10:12:05 (Stream error: Connection terminated). Restarting it.
+The microphone is being recorded again from 10:12:08.
+```
+
+A restarted recorder writes a new file next to the first (`mic.1.wav`). The note places
+every file where it was recorded, fills the stretch nothing recorded with silence, and
+says so above the transcript:
+
+```
+> [!warning] The microphone was not recorded from 00:12:05 to 00:12:08: its recorder stopped and was restarted.
+```
+
+Only a stop ends a recording: Ctrl+C, `tapeback stop` or the tray. When both recorders
+stop at once, both are restarted. The tray shows `restarting the microphone recorder`
+in its tooltip; a tray that finds a recording another process started leaves its
+recorders to that process.
 
 ### Transcription is suddenly very slow, and the GPU is not even hot
 
