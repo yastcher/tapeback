@@ -101,15 +101,22 @@ def wait_until(condition: Callable[[], bool], sleep: Callable[[float], None] = t
     return condition()
 
 
-def interrupt(calls: Calls, after_recorders: int, ends_recorders: bool) -> Callable[[float], None]:
+def interrupt(
+    calls: Calls, after_recorders: int, *, ends_recorders: bool = False, polls_after: int = 0
+) -> Callable[[float], None]:
     """A `time.sleep` for `tapeback start`'s wait loop that raises Ctrl+C's
-    KeyboardInterrupt once `after_recorders` recorders are logged, and polls until then."""
+    KeyboardInterrupt once `after_recorders` recorders are logged, and polls until then.
+    `polls_after` more polls first: the loop then reads what the last recorder wrote."""
     real_sleep = time.sleep
     deadline = time.monotonic() + WAIT_SECONDS
+    polls_left = [polls_after]
 
     def _sleep(_seconds: float) -> None:
         if len(calls()) < after_recorders and time.monotonic() < deadline:
             real_sleep(0.01)
+            return
+        if polls_left[0]:
+            polls_left[0] -= 1
             return
         if ends_recorders:
             pids = [call.pid for call in calls()]

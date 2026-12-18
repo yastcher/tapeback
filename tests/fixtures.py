@@ -344,8 +344,8 @@ def ctrl_c(monkeypatch, fake_parecord):
     and the loop polls until then. `ends_recorders`: the terminal's SIGINT ends the
     recorders first, as in a real terminal. Only tapeback.cli's `time` is replaced."""
 
-    def arm(after_recorders: int = 2, *, ends_recorders: bool = False) -> None:
-        sleep = fake_parecord_module.interrupt(fake_parecord, after_recorders, ends_recorders)
+    def arm(after_recorders: int = 2, **options) -> None:
+        sleep = fake_parecord_module.interrupt(fake_parecord, after_recorders, **options)
         monkeypatch.setattr(cli_module, "time", SimpleNamespace(sleep=sleep))
 
     return arm

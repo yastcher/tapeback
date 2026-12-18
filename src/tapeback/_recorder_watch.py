@@ -30,6 +30,12 @@ class RecorderWatch:
         # A dead channel's next restart attempt, in epoch seconds by the recorder's clock.
         self._retry_at: dict[_session.Channel, float] = {}
         self._delays: dict[_session.Channel, float] = {}
+        self._takes: dict[_session.Channel, list[_session.Take]] = {}
+
+    @property
+    def takes(self) -> dict[_session.Channel, list[_session.Take]]:
+        """Each channel's takes in order as of the last poll, the last one recording."""
+        return {channel: list(row) for channel, row in self._takes.items()}
 
     @property
     def restarting(self) -> list[str]:
@@ -43,6 +49,7 @@ class RecorderWatch:
             # Stopped, from here or elsewhere: nothing is waiting for a restart any more.
             self._retry_at.clear()
             return []
+        self._takes = session["takes"]
         if session["owner"] != os.getpid():
             return []
         lines = []
@@ -78,6 +85,7 @@ class RecorderWatch:
         del self._retry_at[channel]
         if take is None:
             return []
+        self._takes.setdefault(channel, []).append(take)
         at = self._clock_time(session["clock"] + take["start"])
         return [f"{_NAMES[channel][1]} is being recorded again from {at}."]
 

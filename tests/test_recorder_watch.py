@@ -11,6 +11,7 @@ import os
 import re
 import signal
 import time
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -89,6 +90,10 @@ def test_a_restart_waits_a_second_then_twice_as_long_while_restarts_die(watched,
     assert (takes["mic"][0].get("ended"), takes["monitor"][0].get("ended")) == (True, None)
     _restarts_after(it, fake_parecord, 1.0)
     assert it.watch.restarting == []
+    assert {ch: [Path(t["path"]).name for t in row] for ch, row in it.watch.takes.items()} == {
+        "monitor": ["monitor.wav"],
+        "mic": ["mic.wav", "mic.1.wav"],
+    }
 
     # The restarted recorder dies at once too: the next wait is twice as long.
     assert wait_until(lambda: gone(_last_mic(fake_parecord).pid))

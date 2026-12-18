@@ -164,6 +164,24 @@ def test_silence_alone_warns_only_after_the_longer_wait(tmp_path, settings, stre
         assert watch.poll() == SILENT
 
 
+def test_a_silence_goes_on_across_a_restarted_monitor_recorder(tmp_path, settings):
+    """A restarted recorder records the same output into a new file and names its stream
+    after it (ADR-022): the watch reads that file past its header, counts its silence on
+    from the first take's, and asks the sound server about the new stream."""
+    with _sound_server(tmp_path, ALL_ON_ANALOG) as server:
+        watch, path = _watch(tmp_path, settings, warn=5.0)
+        _record(path, 3.0)
+        assert watch.poll() is None
+
+        restarted = tmp_path / "monitor.1.wav"
+        restarted.write_bytes(HEADER + bytes(20) + b"data" + bytes(4))
+        server.recording = restarted
+        watch.follow(restarted)
+        assert watch.poll() is None
+        _record(restarted, 2.0)
+        assert watch.poll() == SILENT
+
+
 def test_an_app_that_goes_elsewhere_later_is_still_named(tmp_path, settings):
     """A call often starts after the recording: the cautious warning comes first."""
     with _sound_server(tmp_path, ALL_ON_ANALOG) as server:

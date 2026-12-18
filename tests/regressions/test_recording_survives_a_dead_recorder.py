@@ -16,6 +16,7 @@ import signal
 import threading
 import time
 from pathlib import Path
+from shutil import which
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -239,6 +240,33 @@ def test_when_both_recorders_die_the_note_names_both_gaps(
             f"> [!warning] {channel} was not recorded from HH:MM:SS to HH:MM:SS: "
             "its recorder stopped and was restarted."
         ) in note
+
+
+def test_the_silence_warning_reads_the_take_a_restarted_monitor_recorder_writes(
+    runner, vault_env, fake_audio, ctrl_c, monkeypatch
+):
+    """The first monitor take had sound; the restarted recorder records silence. Watching
+    the first file only, `tapeback start` would never have warned."""
+    create_mono_wav_segments(fake_audio / "fake.monitor.wav", RATE, [(2, 0.8)])
+    create_mono_wav_segments(fake_audio / "fake.monitor.1.wav", RATE, [(2, 0)])
+    monkeypatch.setenv("FAKE_PARECORD_DIE", "fake.monitor.0")
+    monkeypatch.setenv("TAPEBACK_MONITOR_SILENCE_CHECK_SECONDS", "0")
+    monkeypatch.setenv("TAPEBACK_MONITOR_SILENCE_WARN_SECONDS", "1.5")
+    ctrl_c(after_recorders=3, polls_after=1)
+    model = mock_whisper_by_channel(mic_segments=[(0.0, 2.0, "Hello?")], monitor_segments=[])
+
+    with (
+        patch("tapeback.transcriber.WhisperModel", return_value=model),
+        # No pactl to ask which output is recorded: the warning names none.
+        patch("shutil.which", lambda name: None if name == "pactl" else which(name)),
+    ):
+        result = runner.invoke(cli, START)
+
+    assert result.exit_code == 0, result.output + repr(result.exception)
+    assert (
+        "Warning: the monitor has recorded nothing for 0 min. If the other side is talking, "
+        "the meeting app plays to an output tapeback does not record."
+    ) in result.output.splitlines()
 
 
 def test_status_leaves_a_recording_with_a_dead_recorder_alone(

@@ -126,6 +126,10 @@ def start(name: str | None, no_diarize: bool, no_summarize: bool, no_live: bool)
         while recorder.is_recording():
             for line in recorders.poll():
                 click.echo(line, err=True)
+            if takes := recorders.takes:
+                if live_transcriber is not None:
+                    live_transcriber.follow(takes)
+                watch.follow(Path(takes["monitor"][-1]["path"]))
             warning = watch.poll()
             if warning:
                 click.echo(warning, err=True)
