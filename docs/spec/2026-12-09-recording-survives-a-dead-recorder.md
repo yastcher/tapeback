@@ -1,6 +1,6 @@
 # A recording survives a dead recorder
 
-**Status:** done 2026-12-17, by Order; closed BACKLOG §12 and the stop race of §10. Open: the texts, and a processing failure as one line (below).
+**Status:** done 2026-12-17, by Order; closed BACKLOG §12 and the stop race of §10. The owner approved the texts on 2026-12-18.
 
 ## What the person gets
 
@@ -66,7 +66,7 @@
 - **Stop.** Claims the session (lock, then a marker the watch respects), signals and reaps every live take, removes `session.json` last.
 - **Merge.** Builds each channel from its takes, places them on the session's timeline, pads the gaps with silence, and merges the two channels without trimming.
 - **Note.** `TranscriptMeta` gains the gaps; the formatter adds one callout per gap next to `partial` and `monitor_silent` (`src/tapeback/formatter.py:240-252`).
-- **Texts, for approval:**
+- **Texts** (approved by the owner, 18.12):
   - `Warning: the microphone recorder stopped at 10:12:05 (<last line of mic.log>). Restarting it.`
   - `The microphone is being recorded again from 10:12:08.`
   - `Warning: the microphone recorder could not be restarted (<the error>). Retrying.` — a restart that fails to start, retried after the doubled wait.
@@ -74,6 +74,7 @@
   - In the note, for a channel whose recorder could not be restarted until the stop: `> [!warning] The microphone was not recorded from 00:40:00 to 01:00:00: its recorder stopped and could not be restarted.` Restarts that recorded nothing make one gap, and a gap of no length none.
   - Tray tooltip: `Recording (<name>) — restarting the microphone recorder`.
   - `The recording is shorter than a second: nothing to transcribe. Its audio stays in <session directory>.` From `start` and from `stop` alike, exit code 1.
+  - Any other failure once the recording has stopped: `Processing failed: <the error>. Its audio stays in <session directory>.` Same exit code; the run log keeps the error.
   - For the monitor channel, "the system audio", as the note's silence callout already says: `the system audio recorder`, `The system audio is being recorded again`, `The system audio was not recorded`.
 
 ## Checks and tests
@@ -105,6 +106,5 @@
 
 ## Open
 
-- The owner's word on the texts above (`the system audio`, the transcript's own time in the note, exit code 1 for a recording under a second).
-- Not done: "a failure while processing a recording is one line from `start`" (Decisions). Only the under-a-second case is; any other failure still ends `start` with its traceback, which `tests/test_recording_flow.py::test_failed_processing_keeps_the_recording_for_recovery` pins. Needs the owner's call.
+- Nothing for the owner.
 - Rejected with Q1 (owner, 09.12): ending the recording when both recorders die, and a variant with no restarts at all — after a sound server restart neither would record the rest of the meeting.

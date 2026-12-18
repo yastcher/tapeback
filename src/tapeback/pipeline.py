@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import contextlib
 import shutil
 import tempfile
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -41,7 +42,12 @@ from tapeback.diarizer import (
 )
 from tapeback.formatter import TranscriptMeta, format_markdown
 from tapeback.models import Diarization, DiarizationSegment, Segment
-from tapeback.recorder import Recorder, validate_session_name
+from tapeback.recorder import (
+    ProcessingFailed,
+    Recorder,
+    RecordingTooShort,
+    validate_session_name,
+)
 from tapeback.settings import Settings
 from tapeback.speaker_merge import merge_speakers_by_voice
 from tapeback.summarizer import maybe_summarize
@@ -58,6 +64,18 @@ def _noop_status(msg: str) -> None:
 def _gpu_telemetry_enabled(settings: Settings) -> bool:
     """GPU sampling is only meaningful for a run that actually asked for the GPU."""
     return settings.gpu_telemetry and settings.device == "cuda"
+
+
+@contextlib.contextmanager
+def _says_where_the_audio_stays(directory: Path) -> Iterator[None]:
+    """A failure once the recording has stopped becomes one line naming where its audio
+    stays (ADR-022); the run log keeps the error itself."""
+    try:
+        yield
+    except RecordingTooShort:
+        raise
+    except Exception as error:
+        raise ProcessingFailed(directory, error) from error
 
 
 def stop_and_process(
@@ -85,7 +103,10 @@ def stop_and_process(
     output_dir = _session.directory(session)
     session_name = output_dir.name
 
-    with run_log(session_name, settings, on_status) as report:
+    with (
+        _says_where_the_audio_stays(output_dir),
+        run_log(session_name, settings, on_status) as report,
+    ):
         report("Merging audio channels...")
         with stage_timer("merge", report):
             stereo_path, gaps = merge_takes(session, output_dir, settings.sample_rate)

@@ -17,6 +17,7 @@ from tapeback._stt_caps import allows_local_diarize, openai_capabilities_for
 from tapeback.cli_voices import voices
 from tapeback.recorder import (
     NoActiveRecording,
+    ProcessingFailed,
     Recorder,
     RecordingTooShort,
     detect_devices,
@@ -157,8 +158,8 @@ def start(name: str | None, no_diarize: bool, no_summarize: bool, no_live: bool)
     except NoActiveRecording:
         # Peer `tapeback stop` won the race between is_recording() and stop().
         return
-    except RecordingTooShort as short:
-        click.echo(str(short), err=True)
+    except (RecordingTooShort, ProcessingFailed) as failed:
+        click.echo(str(failed), err=True)
         sys.exit(1)
     except KeyboardInterrupt:
         click.echo(
@@ -183,8 +184,8 @@ def stop() -> None:
 
     try:
         stop_and_process(recorder, settings, on_status=_echo_status)
-    except RecordingTooShort as short:
-        click.echo(str(short), err=True)
+    except (RecordingTooShort, ProcessingFailed) as failed:
+        click.echo(str(failed), err=True)
         sys.exit(1)
 
 

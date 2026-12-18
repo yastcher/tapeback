@@ -19,6 +19,14 @@ class NoActiveRecording(RuntimeError):
     """Raised when stop() is called with no session in progress."""
 
 
+class ProcessingFailed(RuntimeError):
+    """A stopped recording whose processing failed; its audio stays for another try."""
+
+    def __init__(self, directory: Path, error: Exception) -> None:
+        reason = str(error) or type(error).__name__
+        super().__init__(f"Processing failed: {reason}. Its audio stays in {directory}.")
+
+
 class RecordingTooShort(RuntimeError):
     """Neither channel holds a second of audio: a stop came that soon."""
 

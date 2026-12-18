@@ -18,7 +18,7 @@ import time
 from pathlib import Path
 from shutil import which
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import numpy as np
 import pytest
@@ -391,3 +391,18 @@ def test_a_stop_within_the_first_second_says_so_too(runner, fake_audio, recordin
     result = runner.invoke(cli, ["stop"])
 
     _says_it_is_too_short(result)
+
+
+def test_a_stop_whose_processing_fails_says_where_the_audio_stays(runner, recording_started):
+    recording_started(SESSION)
+    model = MagicMock()
+    model.transcribe.side_effect = RuntimeError("decoder exploded")
+
+    with patch("tapeback.transcriber.WhisperModel", return_value=model):
+        result = runner.invoke(cli, ["stop"])
+
+    assert result.exit_code == 1
+    assert isinstance(result.exception, SystemExit)
+    assert result.output.splitlines()[-1] == (
+        f"Processing failed: decoder exploded. Its audio stays in {_sessions_root() / SESSION}."
+    )
