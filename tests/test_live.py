@@ -7,6 +7,7 @@ from unittest.mock import MagicMock, patch
 import numpy as np
 import pytest
 
+from tapeback._session import Take
 from tapeback.live import (
     LiveTranscriber,
     adjust_timestamps,
@@ -325,3 +326,37 @@ def test_the_live_note_gives_the_mic_side_your_name(tmp_path, tmp_vault):
         live._process_chunk()
 
     assert {s.speaker for s in live._segments} == {"Mira", "Other"}
+
+
+def test_the_live_note_reads_every_take_of_a_restarted_recorder_where_it_starts(
+    tmp_path, tmp_vault
+):
+    """The mic recorder died twice between two live chunks (ADR-022): what was left of
+    mic.wav, too little for a chunk of its own, and all of mic.1.wav and mic.2.wav are
+    read, each placed where its take starts."""
+    settings = Settings(
+        vault_path=tmp_vault, live_min_chunk=2.0, live_overlap=0.0, sample_rate=48000
+    )
+    mic, monitor = tmp_path / "mic.wav", tmp_path / "monitor.wav"
+    create_mono_wav(mic, duration=1.0, sample_rate=48000)
+    create_mono_wav(monitor, duration=3.0, sample_rate=48000)
+    model = mock_whisper_transcribe([(0.0, 1.0, "Hello world.")])
+
+    with patch("tapeback.transcriber.WhisperModel", return_value=model):
+        live = LiveTranscriber(settings, "restart-test", mic, monitor)
+        live._process_chunk()
+        assert [(s.speaker, s.start) for s in live._segments] == [("Other", 0.0)]
+
+        takes = [Take(path=str(mic), pid=1, start=0.0)]
+        for name, start, seconds in (("mic.1.wav", 5.0, 1.0), ("mic.2.wav", 10.0, 3.0)):
+            create_mono_wav(tmp_path / name, duration=seconds, sample_rate=48000)
+            takes.append(Take(path=str(tmp_path / name), pid=1, start=start))
+        live.follow({"mic": takes, "monitor": [Take(path=str(monitor), pid=1, start=0.0)]})
+        live._process_chunk()
+
+    assert [(s.speaker, s.start) for s in live._segments] == [
+        ("Other", 0.0),
+        ("You", 0.0),
+        ("You", 5.0),
+        ("You", 10.0),
+    ]

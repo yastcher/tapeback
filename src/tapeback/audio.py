@@ -1,6 +1,5 @@
 import shutil
 import subprocess
-import sys
 import wave
 from pathlib import Path
 
@@ -16,32 +15,9 @@ def _check_ffmpeg() -> None:
         raise RuntimeError("ffmpeg not found. Install: sudo apt install ffmpeg")
 
 
-def _check_audio_file(path: Path) -> None:
-    """Raise RuntimeError if audio file is empty or too short."""
-    if not path.exists() or path.stat().st_size == 0:
-        raise RuntimeError(f"No audio recorded in {path.name}. Check your audio devices.")
-
-    try:
-        with wave.open(str(path), "rb") as wf:
-            duration = wf.getnframes() / wf.getframerate()
-            if duration < 1.0:
-                raise RuntimeError(f"No audio recorded in {path.name}. Check your audio devices.")
-    except wave.Error:
-        # Not a valid WAV or corrupted header — let ffmpeg handle it
-        pass
-
-
-def _get_wav_duration(path: Path) -> float | None:
-    """Return WAV duration in seconds, or None if not readable."""
-    try:
-        with wave.open(str(path), "rb") as wf:
-            return wf.getnframes() / wf.getframerate()
-    except wave.Error:
-        return None
-
-
-def merge_channels(monitor_wav: Path, mic_wav: Path, output_dir: Path) -> Path:
-    """Merge two mono WAVs into a stereo WAV (left=mic, right=monitor).
+def merge_channels(monitor_wav: Path, mic_wav: Path, output_dir: Path, frames: int) -> Path:
+    """Merge two mono WAVs into a stereo WAV (left=mic, right=monitor), `frames` long: a
+    shorter channel is padded with silence, never a longer one cut (ADR-022).
 
     The stereo file is the vault archive and the source for per-channel RMS
     analysis. The dual-channel pipeline derives its 16 kHz Whisper inputs
@@ -50,27 +26,8 @@ def merge_channels(monitor_wav: Path, mic_wav: Path, output_dir: Path) -> Path:
     Returns the stereo WAV path.
     """
     _check_ffmpeg()
-    _check_audio_file(monitor_wav)
-    _check_audio_file(mic_wav)
-
-    # Check duration difference and determine trim target
-    monitor_dur = _get_wav_duration(monitor_wav)
-    mic_dur = _get_wav_duration(mic_wav)
-    trim_duration: float | None = None
-
-    if monitor_dur is not None and mic_dur is not None:
-        diff = abs(monitor_dur - mic_dur)
-        if diff > const.CHANNEL_DURATION_DIFF_WARN:
-            print(
-                f"Warning: audio channels differ by {diff:.1f}s, trimming to shorter",
-                file=sys.stderr,
-            )
-        trim_duration = min(monitor_dur, mic_dur)
-
     output_dir.mkdir(parents=True, exist_ok=True)
     stereo_path = output_dir / const.FILE_STEREO
-
-    # Merge to stereo (left=mic, right=monitor)
     merge_cmd = [
         "ffmpeg",
         "-y",
@@ -79,16 +36,13 @@ def merge_channels(monitor_wav: Path, mic_wav: Path, output_dir: Path) -> Path:
         "-i",
         str(monitor_wav),
         "-filter_complex",
-        "[0:a][1:a]amerge=inputs=2[stereo]",
+        f"[0:a]apad=whole_len={frames}[mic];[1:a]apad=whole_len={frames}[monitor];"
+        "[mic][monitor]amerge=inputs=2[stereo]",
         "-map",
         "[stereo]",
+        str(stereo_path),
     ]
-    if trim_duration is not None:
-        merge_cmd.extend(["-t", f"{trim_duration:.3f}"])
-    merge_cmd.append(str(stereo_path))
-
     subprocess.run(merge_cmd, capture_output=True, check=True)
-
     return stereo_path
 
 

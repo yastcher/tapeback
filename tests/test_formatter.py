@@ -12,7 +12,7 @@ from tapeback.formatter import (
     format_live_markdown,
     format_markdown,
 )
-from tapeback.models import Segment, Word
+from tapeback.models import Gap, Segment, Word
 from tapeback.vault import remove_live_markdown, save_live_markdown, save_to_vault
 
 
@@ -184,6 +184,39 @@ def test_format_markdown_writes_one_transcript_without_a_heading():
     assert "## Transcript" not in result
     assert "## Diarized Transcript" not in result
     assert "**You:** Hello." in result
+
+
+def test_the_note_names_each_gap_and_whether_its_recorder_came_back():
+    """A gap a restart closed and one that lasted to the stop read differently (ADR-022)."""
+    gaps = (
+        Gap("mic", 2.0, 5.0, restarted=True),
+        Gap("monitor", 8.0, 60.0, restarted=False),
+    )
+
+    result = format_markdown(
+        segments=[Segment(start=0.0, end=2.0, text="Hello.", speaker="You")],
+        meta=TranscriptMeta(
+            session_name="2026-12-14_15-16-23",
+            audio_rel_path="audio.wav",
+            duration_seconds=60.0,
+            language="en",
+            gaps=gaps,
+        ),
+    )
+
+    assert result.endswith(
+        "**Duration:** 1m 0s | **Language:** en\n"
+        "\n"
+        "> [!warning] The microphone was not recorded from 00:00:02 to 00:00:05: "
+        "its recorder stopped and was restarted.\n"
+        "\n"
+        "> [!warning] The system audio was not recorded from 00:00:08 to 00:01:00: "
+        "its recorder stopped and could not be restarted.\n"
+        "\n"
+        "---\n"
+        "\n"
+        "[00:00:00] **You:** Hello.\n"
+    )
 
 
 def test_save_to_vault_pipeline(settings, tmp_vault, tmp_path):

@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import contextlib
 import shutil
 import tempfile
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -12,17 +13,17 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from tapeback.live import LiveTranscriber
 
-from tapeback import const
+from tapeback import _session, const
 from tapeback._gpu import free_gpu_memory, sample_gpu
 from tapeback._lazy import load_transcriber
 from tapeback._runlog import run_log
 from tapeback._stt_caps import allows_local_diarize
+from tapeback._takes import merge_takes
 from tapeback._timing import stage_timer
 from tapeback.audio import (
     convert_to_mono16k,
     gate_wav_inactive,
     get_channel_count,
-    merge_channels,
     split_channels_16k,
 )
 from tapeback.channel import (
@@ -41,7 +42,12 @@ from tapeback.diarizer import (
 )
 from tapeback.formatter import TranscriptMeta, format_markdown
 from tapeback.models import Diarization, DiarizationSegment, Segment
-from tapeback.recorder import Recorder, validate_session_name
+from tapeback.recorder import (
+    ProcessingFailed,
+    Recorder,
+    RecordingTooShort,
+    validate_session_name,
+)
 from tapeback.settings import Settings
 from tapeback.speaker_merge import merge_speakers_by_voice
 from tapeback.summarizer import maybe_summarize
@@ -58,6 +64,18 @@ def _noop_status(msg: str) -> None:
 def _gpu_telemetry_enabled(settings: Settings) -> bool:
     """GPU sampling is only meaningful for a run that actually asked for the GPU."""
     return settings.gpu_telemetry and settings.device == "cuda"
+
+
+@contextlib.contextmanager
+def _says_where_the_audio_stays(directory: Path) -> Iterator[None]:
+    """A failure once the recording has stopped becomes one line naming where its audio
+    stays (ADR-022); the run log keeps the error itself."""
+    try:
+        yield
+    except RecordingTooShort:
+        raise
+    except Exception as error:
+        raise ProcessingFailed(directory, error) from error
 
 
 def stop_and_process(
@@ -81,15 +99,17 @@ def stop_and_process(
         live_transcriber.stop()
 
     on_status("Stopping recording...")
-    monitor_path, mic_path = recorder.stop()
+    session = recorder.stop()
+    output_dir = _session.directory(session)
+    session_name = output_dir.name
 
-    session_name = monitor_path.parent.name
-
-    with run_log(session_name, settings, on_status) as report:
+    with (
+        _says_where_the_audio_stays(output_dir),
+        run_log(session_name, settings, on_status) as report,
+    ):
         report("Merging audio channels...")
-        output_dir = monitor_path.parent
         with stage_timer("merge", report):
-            stereo_path = merge_channels(monitor_path, mic_path, output_dir)
+            stereo_path, gaps = merge_takes(session, output_dir, settings.sample_rate)
 
         audio_dest = save_audio_to_vault(stereo_path, settings, session_name)
         report(f"Audio saved: {audio_dest}")
@@ -109,6 +129,7 @@ def stop_and_process(
                 language=str(info.get("language", settings.language)),
                 partial=bool(info.get("partial")),
                 monitor_silent=bool(info.get("monitor_silent")),
+                gaps=tuple(gaps),
             ),
         )
 
@@ -121,7 +142,7 @@ def stop_and_process(
         if do_summarize:
             _maybe_summarize(md_path, settings, report)
 
-    shutil.rmtree(monitor_path.parent, ignore_errors=True)
+    shutil.rmtree(output_dir, ignore_errors=True)
     return md_path
 
 

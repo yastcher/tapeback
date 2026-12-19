@@ -12,9 +12,17 @@ from tapeback import _user_env, const
 from tapeback._llama_server import find_binary, model_name
 from tapeback._llm import ENDPOINT, LOCAL, endpoint_address, has_api_key
 from tapeback._monitor_watch import MonitorWatch
+from tapeback._recorder_watch import RecorderWatch
 from tapeback._stt_caps import allows_local_diarize, openai_capabilities_for
 from tapeback.cli_voices import voices
-from tapeback.recorder import NoActiveRecording, Recorder, detect_devices, session_dir
+from tapeback.recorder import (
+    NoActiveRecording,
+    ProcessingFailed,
+    Recorder,
+    RecordingTooShort,
+    detect_devices,
+    session_dir,
+)
 from tapeback.settings import LLMProvider, Settings, get_settings
 
 
@@ -113,19 +121,25 @@ def start(name: str | None, no_diarize: bool, no_summarize: bool, no_live: bool)
     click.echo("Run 'tapeback stop' to finish and transcribe.", err=True)
     click.echo("Or press Ctrl+C to stop and transcribe now.", err=True)
 
+    recorders = RecorderWatch(recorder, settings)
     watch = MonitorWatch(session_path / const.FILE_MONITOR, settings)
     try:
         while recorder.is_recording():
+            for line in recorders.poll():
+                click.echo(line, err=True)
+            if takes := recorders.takes:
+                if live_transcriber is not None:
+                    live_transcriber.follow(takes)
+                watch.follow(Path(takes["monitor"][-1]["path"]))
             warning = watch.poll()
             if warning:
                 click.echo(warning, err=True)
-            time.sleep(1)
+            time.sleep(const.RECORDER_POLL_SECONDS)
     except KeyboardInterrupt:
         pass
 
-    # `tapeback stop` from another terminal owns the pipeline and clears the
-    # session; do not call stop_and_process again or start crashes with
-    # "No recording in progress."
+    # `tapeback stop` from another terminal claimed the session and owns the pipeline;
+    # dead recorders alone never end it (ADR-022).
     if not recorder.is_recording():
         return
 
@@ -144,6 +158,9 @@ def start(name: str | None, no_diarize: bool, no_summarize: bool, no_live: bool)
     except NoActiveRecording:
         # Peer `tapeback stop` won the race between is_recording() and stop().
         return
+    except (RecordingTooShort, ProcessingFailed) as failed:
+        click.echo(str(failed), err=True)
+        sys.exit(1)
     except KeyboardInterrupt:
         click.echo(
             f"\nAborted during processing. Audio files kept in {session_path}/",
@@ -165,7 +182,11 @@ def stop() -> None:
 
     from tapeback.pipeline import stop_and_process
 
-    stop_and_process(recorder, settings, on_status=_echo_status)
+    try:
+        stop_and_process(recorder, settings, on_status=_echo_status)
+    except (RecordingTooShort, ProcessingFailed) as failed:
+        click.echo(str(failed), err=True)
+        sys.exit(1)
 
 
 @cli.command()

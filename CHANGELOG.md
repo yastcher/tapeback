@@ -10,6 +10,16 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 <!-- New entries go HERE, via scripts/changelog_add.py — never under a dated release. -->
 <!-- Subsections in order: Security / Added / Changed / Fixed / Removed / Docs. -->
 
+### Changed
+- **The merged recording keeps the longer channel whole:** the shorter one is padded with silence instead of the longer one being cut.
+
+### Fixed
+- **A recorder that dies mid-meeting no longer ends the recording silently.** The terminal names the channel, the time and the reason, the recorder is restarted, and the note marks the stretch that was not recorded. When both die at once, both are restarted; only a stop ends a recording.
+- **Ctrl+C always gives a note.** A Ctrl+C that ended the recorders a moment before tapeback looked made it exit without one.
+- **`tapeback status` and the tray no longer end a recording** whose recorder had died, and a stop from another terminal no longer races the one in progress.
+- **A recording stopped within its first second says so in one line** instead of a traceback blaming the devices.
+- **A recording whose processing fails says so in one line** with where its audio stays, instead of a traceback; the run log keeps the error.
+
 ## [0.11.0] — 2026-11-25
 
 ### Added

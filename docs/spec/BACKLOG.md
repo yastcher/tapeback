@@ -309,11 +309,6 @@ the recording. A check made before a stage cannot see a clamp that latches durin
   leaves the machine is added. Since then remote STT uploads audio, `openai_compatible`
   sends the transcript to an address the user gives, and `local` downloads its model
   from Hugging Face.
-- **A second stop at the same moment dies with a raw error.** The tray and `tapeback
-  stop` both read `session.json` (`recorder.py:410`); the first removes it after up to
-  5 s of waiting for the recorders (`recorder.py:420`), and the second then fails with
-  `FileNotFoundError` instead of "No recording in progress". Read from the code, not
-  reproduced: no second note should come of it.
 
 ## 11. Found 2026-10-28: two of the three remote STT models shut down on 2027-02-26
 
@@ -330,14 +325,6 @@ the recording. A check made before a stage cannot see a clamp that latches durin
 
 ## 12. Found 2026-10-28, while turning warnings into errors
 
-- **A recorder that dies mid-meeting ends the recording silently.** When one parecord
-  exits (a source vanished), `Recorder.is_recording()` removes `session.json`
-  (`recorder.py`, `is_recording`), and `tapeback start` takes it for a stop from another
-  terminal and returns with exit code 0 (`cli.py`, `start`): no error, no processing,
-  no note, and the other parecord keeps recording. Read from the code, not reproduced. Needs a
-  decision: process what both channels hold so far, or stop the survivor and fail
-  with the tail of the dead recorder's log (`monitor.log`/`mic.log` in the session
-  directory).
 - **The python-dotenv leak is filtered, not fixed.** Up to 1.2.4, `set_key` leaves the
   `.env` open when it cannot create its temporary file; fixed upstream in 6a49d6d8,
   unreleased. When a release carries it, raise the bound in `pyproject.toml` and drop
@@ -480,3 +467,17 @@ the recording. A check made before a stage cannot see a clamp that latches durin
   other side lands above that side's line. Cutting a line at a long gap between its words
   would restore the order; the threshold wants measuring, since the 1 s pause cut already
   splits some sentences.
+
+## 20. Found 2026-12-09, removing the source a recorder records
+
+- **A recorder whose source disappears keeps running and records another source.** On
+  PulseAudio 17 a `parecord` recording a null sink's monitor by name did not exit when the
+  sink was unloaded: its stream moved to the default source, the microphone
+  (`pactl load-module module-null-sink`, `parecord --device=<sink>.monitor`, `pactl
+  unload-module`, then `pactl list short source-outputs`). In a meeting, a headset or an
+  HDMI or Bluetooth output that goes away would put the user's own voice into the monitor
+  channel, and nothing in the note would say so. Not measured on PipeWire. Owed: notice
+  the move (the stream's source against the device the recorder was given) and decide
+  whether that channel stops or warns.
+- So a recorder dies when it is killed or the sound server restarts, not when a device
+  goes away: a fix for a dead recorder does not cover this case.

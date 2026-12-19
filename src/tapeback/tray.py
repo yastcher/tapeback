@@ -9,11 +9,13 @@ from enum import Enum, auto
 from dbus_next import BusType
 from dbus_next.aio import MessageBus
 
+from tapeback import _session, const
 from tapeback._dbusmenu import MENU_OBJECT_PATH, DBusMenu, MenuItem
+from tapeback._recorder_watch import RecorderWatch
 from tapeback._sni import SNI_OBJECT_PATH, StatusNotifierItem, register_with_watcher
 from tapeback._tray_env import TrayEnv, detect_tray_env
 from tapeback.pipeline import stop_and_process
-from tapeback.recorder import Recorder, detect_devices
+from tapeback.recorder import Recorder, RecordingTooShort, detect_devices
 from tapeback.settings import Settings, get_settings
 
 logger = logging.getLogger(__name__)
@@ -87,6 +89,8 @@ class TrayApp:
         self._sni: StatusNotifierItem | None = None
         self._menu: DBusMenu | None = None
         self._bus: MessageBus | None = None
+        # Made for the recording in progress; on one the tray adopted it restarts nothing.
+        self._watch: RecorderWatch | None = None
 
     def run(self) -> None:
         """Blocking entry point — runs the asyncio loop until Quit fires."""
@@ -128,7 +132,9 @@ class TrayApp:
                 "gnome-shell-extension-appindicator and re-login."
             )
 
+        watching = asyncio.create_task(self._watch_recorders())
         await self._stopped.wait()
+        watching.cancel()
         self._bus.disconnect()
 
     # --- menu / state ---------------------------------------------------------
@@ -146,10 +152,30 @@ class TrayApp:
         if self._state == TrayState.RECORDING:
             session = self._recorder.get_session_info()
             name = session["session_name"] if session else "unknown"
+            restarting = self._watch.restarting if self._watch else []
+            if restarting:
+                return f"Recording ({name}) — restarting {' and '.join(restarting)}"
             return f"Recording ({name})"
         if self._state == TrayState.PROCESSING:
             return "Processing..."
         return "Idle"
+
+    async def _watch_recorders(self) -> None:
+        while True:
+            await asyncio.sleep(const.RECORDER_POLL_SECONDS)
+            self._poll_recorders()
+
+    def _poll_recorders(self) -> None:
+        """Bring back a recorder of this recording that died (ADR-022)."""
+        if self._state != TrayState.RECORDING:
+            return
+        if self._watch is None:
+            self._watch = RecorderWatch(self._recorder, self._settings)
+        before = self._watch.restarting
+        for line in self._watch.poll():
+            logger.warning("%s", line)
+        if self._watch.restarting != before and self._sni is not None:
+            self._sni.set_tooltip("tapeback", self._tooltip_text())
 
     def _update_state(self, new_state: TrayState) -> None:
         """Called from the loop thread — updates SNI + menu in place."""
@@ -180,6 +206,7 @@ class TrayApp:
         with self._lock:
             if self._state != TrayState.IDLE:
                 return
+            self._watch = None
             self._update_state(TrayState.RECORDING)
         threading.Thread(target=self._do_start, daemon=True).start()
 
@@ -207,6 +234,8 @@ class TrayApp:
                 on_status=lambda msg: logger.info(msg),
             )
             logger.info("Saved: %s", md_path)
+        except RecordingTooShort as short:
+            logger.warning("%s", short)
         except Exception:
             logger.exception("Processing failed")
         finally:
@@ -229,10 +258,10 @@ class TrayApp:
         with self._lock:
             if self._state == TrayState.RECORDING:
                 try:
-                    monitor_path, _ = self._recorder.stop()
+                    session = self._recorder.stop()
                     logger.info(
                         "Recording stopped on quit, files preserved in %s/",
-                        monitor_path.parent,
+                        _session.directory(session),
                     )
                 except Exception:
                     logger.exception("Error stopping recording on quit")

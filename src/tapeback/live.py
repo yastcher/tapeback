@@ -6,11 +6,12 @@ import struct
 import sys
 import threading
 import wave
+from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
 
-from tapeback import const
+from tapeback import _session, const
 from tapeback._gpu import free_gpu_memory
 from tapeback._lazy import TranscriberLike, load_transcriber
 from tapeback.formatter import format_live_markdown
@@ -121,6 +122,17 @@ def deduplicate_overlap(
     return kept
 
 
+@dataclass
+class _Reader:
+    """One channel's take as the live transcript reads it."""
+
+    path: Path
+    # Where the take starts on the recording's timeline: a restarted one later (ADR-022).
+    start: float = 0.0
+    data_offset: int | None = None  # parsed lazily on the first read
+    byte_offset: int = 0  # bytes of PCM data already transcribed
+
+
 class LiveTranscriber:
     """Background transcription thread that runs during recording.
 
@@ -138,13 +150,14 @@ class LiveTranscriber:
     ) -> None:
         self._settings = settings
         self._session_name = session_name
-        self._mic_path = mic_path
-        self._monitor_path = monitor_path
-
-        self._mic_data_offset: int | None = None  # parsed lazily on first read
-        self._monitor_data_offset: int | None = None
-        self._mic_byte_offset = 0  # bytes of PCM data already processed
-        self._monitor_byte_offset = 0
+        # Each channel's takes in order; all but the last have stopped growing (ADR-022).
+        self._readers: dict[_session.Channel, list[_Reader]] = {
+            "mic": [_Reader(mic_path)],
+            "monitor": [_Reader(monitor_path)],
+        }
+        # The takes as the recording loop last saw them; read by this thread.
+        self._takes: dict[_session.Channel, list[_session.Take]] = {}
+        self._takes_lock = threading.Lock()
         self._segments: list[Segment] = []
 
         self._stop_event = threading.Event()
@@ -167,6 +180,11 @@ class LiveTranscriber:
     @property
     def live_md_path(self) -> Path:
         return self._live_md_path
+
+    def follow(self, takes: dict[_session.Channel, list[_session.Take]]) -> None:
+        """Read each channel's takes in order: a restarted recorder adds one."""
+        with self._takes_lock:
+            self._takes = takes
 
     def start(self) -> None:
         """Start the background transcription thread."""
@@ -218,51 +236,35 @@ class LiveTranscriber:
 
     def _process_chunk(self) -> None:
         """Read new audio from both channels, transcribe, update markdown."""
-        min_bytes = int(
-            self._settings.live_min_chunk * self._settings.sample_rate * const.BYTES_PER_SAMPLE
-        )
-        overlap_bytes = int(
-            self._settings.live_overlap * self._settings.sample_rate * const.BYTES_PER_SAMPLE
-        )
+        bytes_per_second = self._settings.sample_rate * const.BYTES_PER_SAMPLE
+        min_bytes = int(self._settings.live_min_chunk * bytes_per_second)
+        overlap_bytes = int(self._settings.live_overlap * bytes_per_second)
 
-        mic_pcm, mic_new_offset = self._read_new_pcm(
-            self._mic_path,
-            self._mic_byte_offset,
-            min_bytes,
-            overlap_bytes,
-            is_mic=True,
-        )
-        monitor_pcm, monitor_new_offset = self._read_new_pcm(
-            self._monitor_path,
-            self._monitor_byte_offset,
-            min_bytes,
-            overlap_bytes,
-            is_mic=False,
-        )
+        with self._takes_lock:
+            for channel, takes in self._takes.items():
+                readers = self._readers[channel]
+                readers += [_Reader(Path(t["path"]), t["start"]) for t in takes[len(readers) :]]
 
-        if mic_pcm is None and monitor_pcm is None:
+        chunks = []
+        for channel, readers in self._readers.items():
+            for reader in readers:
+                # A take a restart has replaced is read to its end, however little is left.
+                least = min_bytes if reader is readers[-1] else const.BYTES_PER_SAMPLE
+                chunks.append((channel, reader, *self._read_new_pcm(reader, least, overlap_bytes)))
+        if all(pcm is None for _channel, _reader, pcm, _offset in chunks):
             return
 
         transcriber = self._ensure_transcriber()
         new_segments: list[Segment] = []
-
-        if mic_pcm is not None:
-            mic_segs = self._transcribe_chunk(
-                transcriber, mic_pcm, self._mic_byte_offset, overlap_bytes, is_mic=True
+        for channel, reader, pcm, new_offset in chunks:
+            if pcm is None:
+                continue
+            new_segments.extend(
+                self._transcribe_chunk(
+                    transcriber, pcm, reader, overlap_bytes, is_mic=channel == "mic"
+                )
             )
-            new_segments.extend(mic_segs)
-            self._mic_byte_offset = mic_new_offset
-
-        if monitor_pcm is not None:
-            monitor_segs = self._transcribe_chunk(
-                transcriber,
-                monitor_pcm,
-                self._monitor_byte_offset,
-                overlap_bytes,
-                is_mic=False,
-            )
-            new_segments.extend(monitor_segs)
-            self._monitor_byte_offset = monitor_new_offset
+            reader.byte_offset = new_offset
 
         if new_segments:
             self._segments.extend(new_segments)
@@ -271,59 +273,44 @@ class LiveTranscriber:
         self._write_live_markdown()
 
     def _read_new_pcm(
-        self,
-        wav_path: Path,
-        byte_offset: int,
-        min_bytes: int,
-        overlap_bytes: int,
-        *,
-        is_mic: bool,
+        self, reader: _Reader, min_bytes: int, overlap_bytes: int
     ) -> tuple[bytes | None, int]:
         """Read new raw PCM bytes from a growing WAV file.
 
         Returns (pcm_bytes_including_overlap, new_byte_offset) or (None, byte_offset)
         if not enough new data.
         """
-        if not wav_path.exists():
-            return None, byte_offset
+        if not reader.path.exists():
+            return None, reader.byte_offset
 
-        # Parse data offset lazily (once per file)
-        if is_mic:
-            if self._mic_data_offset is None:
-                self._mic_data_offset = find_data_offset(wav_path)
-            data_offset = self._mic_data_offset
-        else:
-            if self._monitor_data_offset is None:
-                self._monitor_data_offset = find_data_offset(wav_path)
-            data_offset = self._monitor_data_offset
+        if reader.data_offset is None:
+            data_offset = find_data_offset(reader.path)
+            # A take just spawned may have no header yet: its offset is not known.
+            if reader.path.stat().st_size <= data_offset:
+                return None, reader.byte_offset
+            reader.data_offset = data_offset
 
-        file_size = wav_path.stat().st_size
-        available_pcm = file_size - data_offset
-        new_bytes = available_pcm - byte_offset
-
-        if new_bytes < min_bytes:
-            return None, byte_offset
+        available_pcm = reader.path.stat().st_size - reader.data_offset
+        if available_pcm - reader.byte_offset < min_bytes:
+            return None, reader.byte_offset
 
         # Include overlap from previous chunk
-        read_start = max(0, byte_offset - overlap_bytes)
-        read_length = available_pcm - read_start
-
-        with open(wav_path, "rb") as f:
-            f.seek(data_offset + read_start)
-            pcm_bytes = f.read(read_length)
+        read_start = max(0, reader.byte_offset - overlap_bytes)
+        with open(reader.path, "rb") as f:
+            f.seek(reader.data_offset + read_start)
+            pcm_bytes = f.read(available_pcm - read_start)
 
         # Ensure even number of bytes (s16le = 2 bytes per sample)
         if len(pcm_bytes) % const.BYTES_PER_SAMPLE != 0:
             pcm_bytes = pcm_bytes[: len(pcm_bytes) - (len(pcm_bytes) % const.BYTES_PER_SAMPLE)]
 
-        new_offset = available_pcm
-        return pcm_bytes, new_offset
+        return pcm_bytes, available_pcm
 
     def _transcribe_chunk(
         self,
         transcriber: TranscriberLike,
         pcm_bytes: bytes,
-        byte_offset: int,
+        reader: _Reader,
         overlap_bytes: int,
         *,
         is_mic: bool,
@@ -335,7 +322,7 @@ class LiveTranscriber:
 
         # Write temp WAV for faster-whisper
         suffix = "mic" if is_mic else "monitor"
-        chunk_path = self._mic_path.parent / f"chunk_{suffix}.wav"
+        chunk_path = reader.path.parent / f"chunk_{suffix}.wav"
         self._write_chunk_wav(samples_16k, chunk_path)
 
         # Transcribe
@@ -345,11 +332,9 @@ class LiveTranscriber:
         chunk_path.unlink(missing_ok=True)
 
         # Calculate absolute time offset
-        read_start = max(0, byte_offset - overlap_bytes)
-        chunk_start_seconds = read_start / (self._settings.sample_rate * const.BYTES_PER_SAMPLE)
-
-        # Adjust timestamps to absolute
-        segments = adjust_timestamps(segments, chunk_start_seconds)
+        bytes_per_second = self._settings.sample_rate * const.BYTES_PER_SAMPLE
+        read_start = max(0, reader.byte_offset - overlap_bytes)
+        segments = adjust_timestamps(segments, reader.start + read_start / bytes_per_second)
 
         # Assign speaker
         speaker = self._settings.your_name if is_mic else const.SPEAKER_OTHER
@@ -364,11 +349,10 @@ class LiveTranscriber:
             for s in segments
         ]
 
-        # Deduplicate overlap with existing segments
-        overlap_boundary = byte_offset / (self._settings.sample_rate * const.BYTES_PER_SAMPLE)
-        segments = deduplicate_overlap(self._segments, segments, overlap_boundary)
-
-        return segments
+        if not reader.byte_offset:
+            return segments  # the take's first chunk: no overlap was read
+        overlap_boundary = reader.start + reader.byte_offset / bytes_per_second
+        return deduplicate_overlap(self._segments, segments, overlap_boundary)
 
     @staticmethod
     def _write_chunk_wav(samples_16k: np.ndarray, path: Path) -> None:

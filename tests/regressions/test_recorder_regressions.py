@@ -51,8 +51,7 @@ def test_start_while_recording_raises(recorder, settings, session_file):
     """
     create_session_file(
         session_file,
-        pid_monitor=os.getpid(),
-        pid_mic=os.getpid(),
+        pids=(os.getpid(), os.getpid()),
         session_name="existing",
     )
 

@@ -38,8 +38,12 @@ if [ $# -gt 0 ]; then
     exit 1
   fi
   echo "mutation: the tests killed every selected mutant"
+  rm -rf mutants
   exit 0
 fi
 # Survivors and untested mutants only come down.
 uv run python scripts/mutation_ratchet.py mutants/mutmut-cicd-stats.json \
   --survived-max 22 --no-tests-max 0
+# A passed run leaves nothing to read, and mutants/ holds a copy of the tree per run; a
+# failed one keeps it, since its survivors are read from there (AGENTS.md, Testing).
+rm -rf mutants

@@ -9,6 +9,8 @@
 - 2026-11-23. The same batch imported tapeback while the fix it was measuring changed tapeback: every new call died on an import. What a long run needs from the code under change is frozen beside the probe before the code changes.
 - 2026-10-16. The default LLM model ids had gone stale unnoticed: vendors had retired most of them or closed them to new keys, and no check can see that, since no test reaches a live vendor and the e2e suite runs with `--no-summarize`. A new default also changed the reply's shape: the current Claude model opens with a thinking block, which the transport read as the text. Touching the LLM path means reading each vendor's deprecation page and its reply format.
 - 2026-10-09. The Arch stand was presented as covering AUR packaging, but it builds only the base package. The first real `yay` upgrade showed what it could not see: the extras' pip rewrote files pacman owns, and `tapeback-cuda` had never been published. A packaging stand should install what users install (base plus extras) and end with `pacman -Qk`.
+- `os.posix_spawnp` looks the program up on the calling process's PATH, not on the `env` it is handed: a probe with a fake PATH in `env` started the real `/usr/bin/parecord`. A test that wants "parecord is missing" sets PATH with monkeypatch (2026-12-17).
+- ffmpeg reads a WAV whose header says data size 0 to its end, so a test of "length from bytes, not header" passes through ffmpeg either way; aim it at what tapeback itself decides from the length (the too-short check, the layout), and prove it by switching the byte count off (2026-12-17).
 
 ## What worked (patterns worth keeping)
 
@@ -20,6 +22,7 @@
 - 2026-10-15. "The raw transcript duplicates the diarized one" was measured before it was deleted: word counts of the two sections over real notes found a few words in a thousand only in the raw one. Replaying one recording once and formatting the same segments under the old and the new rule proved the fix (the loss went to zero) without a second transcription.
 - 2026-10-15. Filters written for one stage's output change meaning when a later change cuts or merges segments before them: the 1 s VAD-artifact rule and the bleed check both ended up judging pieces, and the fix for one nearly made the silence check judge a whole 10-minute chunk. When a change alters what a filter sees, list every filter after it and ask what each was written for.
 - 2026-10-16. A pytest plugin under `tmp/probes/` (`PYTHONPATH=tmp/probes uv run pytest -p off_x -k ...`) switches one protection off without touching the repo. The orphan reaping, the lock, the PID start-time check, the server's working directory and diarization's clamp policy each failed their own test once disabled, which is what "a protection is proven by switching it off" asks.
+- `tests/fixtures.py` and `tests/test_cli.py` sit at their line caps: new fakes go to `tests/fake_*.py` modules (helpers, not fixtures), and a changed mock is written to keep the line count, e.g. a `partial` of an existing helper (2026-12-17).
 
 ## Doubts (not sure this should become a rule)
 

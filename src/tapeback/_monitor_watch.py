@@ -22,6 +22,8 @@ from typing import Any
 from tapeback import const
 from tapeback.settings import Settings
 
+# "data" and the chunk's size: where a restarted take's samples begin.
+_DATA_CHUNK_HEADER_BYTES = 8
 # A pactl that hangs must not stall the recording loop that asks it.
 PACTL_TIMEOUT_SECONDS = 2.0
 
@@ -130,13 +132,21 @@ class MonitorWatch:
         self._bytes_per_second = settings.sample_rate * const.BYTES_PER_SAMPLE
         self._check_after = settings.monitor_silence_check_seconds
         self._warn_after = settings.monitor_silence_warn_seconds
-        self._read = 0
+        # Bytes read so far; None for a take whose header is still to be skipped.
+        self._read: int | None = 0
         # Bytes of digital silence since the last sound. The file's WAV header counts as
         # sound, so the first run starts right after it.
         self._silent = 0
         self._next_check = self._check_after
         self._warned_elsewhere = False
         self._warned_silent = False
+
+    def follow(self, path: Path) -> None:
+        """Watch the take a restarted recorder writes (ADR-022). It records the same output,
+        so a silence goes on across it, and its header is not sound."""
+        if path != self._path:
+            self._path = path
+            self._read = None
 
     def poll(self) -> str | None:
         """A warning when the monitor's silence calls for one, each kind once a silence.
@@ -196,6 +206,11 @@ class MonitorWatch:
     def _new_bytes(self) -> bytes:
         try:
             with self._path.open("rb") as f:
+                if self._read is None:
+                    data = f.read().find(b"data")
+                    if data < 0:
+                        return b""  # the header is not all written yet
+                    self._read = data + _DATA_CHUNK_HEADER_BYTES
                 f.seek(self._read)
                 chunk = f.read()
         except OSError:

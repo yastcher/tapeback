@@ -170,16 +170,20 @@ def test_failed_processing_keeps_the_recording_for_recovery(
     runner, vault_env, fake_parecord, ctrl_c_while_recording
 ):
     """Sessions outlive a reboot so that a meeting whose processing failed can still be
-    processed. That promise is only worth something if a failure leaves the audio."""
+    processed. That promise is only worth something if a failure leaves the audio, and
+    says where it is: one line, not a traceback (ADR-022)."""
     model = MagicMock()
     model.transcribe.side_effect = RuntimeError("decoder exploded")
 
     with patch("tapeback.transcriber.WhisperModel", return_value=model):
         result = runner.invoke(cli, START)
 
-    assert result.exit_code == 1
-    assert str(result.exception) == "decoder exploded"
     session = _sessions_root() / SESSION
+    assert result.exit_code == 1
+    assert isinstance(result.exception, SystemExit)
+    assert result.output.splitlines()[-1] == (
+        f"Processing failed: decoder exploded. Its audio stays in {session}."
+    )
     assert sorted(p.name for p in session.iterdir() if p.name.endswith(".wav")) == [
         "mic.wav",
         "mic_16k.wav",
