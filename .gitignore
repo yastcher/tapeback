@@ -42,3 +42,4 @@ packaging/tapeback-0*
 /dist/
 docs/local
 tmp
+report/
