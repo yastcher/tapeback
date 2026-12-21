@@ -10,6 +10,9 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 <!-- New entries go HERE, via scripts/changelog_add.py — never under a dated release. -->
 <!-- Subsections in order: Security / Added / Changed / Fixed / Removed / Docs. -->
 
+### Added
+- Pick a summary template for standups, customer calls, or project updates. You can also give tapeback a text file with your own instructions. The note keeps the same sections.
+
 ### Changed
 - **The merged recording keeps the longer channel whole:** the shorter one is padded with silence instead of the longer one being cut.
 

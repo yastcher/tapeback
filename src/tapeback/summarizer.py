@@ -11,7 +11,7 @@ from tapeback._mask import Masker
 from tapeback._speaker_name import speaker_name_problem
 from tapeback.formatter import SPEAKER_LINE
 from tapeback.models import ActionItem, Summary
-from tapeback.settings import Settings
+from tapeback.settings import Settings, SummaryTemplate
 
 _SYSTEM_PROMPT = """\
 You analyze meeting transcripts and extract structured information.
@@ -52,6 +52,12 @@ Rules:
 _RETRY_PROMPT = "Respond with valid JSON only. No other text."
 # Where the prompt names the person who recorded: their label as the transcript sent has it.
 _RECORDER = "<recorder>"
+_TEMPLATE_FOCUS: dict[SummaryTemplate, str] = {
+    "standup": "Focus on completed work, planned work, and blockers.",
+    "customer-sync": "Focus on customer needs, open questions, and next steps.",
+    "project-update": "Focus on progress, upcoming milestones, and risks.",
+}
+_MAX_TEMPLATE_BYTES = 8 * 1024
 
 # "The same language as the transcript" was not enough: a 4B local model followed the
 # language of these English instructions and summarised a Russian meeting in English.
@@ -140,7 +146,7 @@ def _unmask_summary(summary: Summary, masker: Masker) -> Summary:
 
 
 def masked_preview(transcript: str, settings: Settings) -> tuple[str, dict[str, int]]:
-    """The exact text `summarize` would send, and how many distinct values were masked.
+    """The transcript `summarize` would send, and how many distinct values were masked.
 
     Nothing is sent and no API key is needed. Exists because the built-in rules match
     nothing on a typical spoken transcript, so "masking is on" is otherwise unfalsifiable
@@ -160,29 +166,70 @@ def _masker(transcript: str, settings: Settings) -> Masker:
     return Masker(enabled=settings.mask_pii, terms=terms)
 
 
+def _read_template(filename: str) -> str:
+    if not filename:
+        raise click.ClickException("Set TAPEBACK_SUMMARY_TEMPLATE_FILE or pass --template-file.")
+    try:
+        path = Path(filename).expanduser().resolve(strict=True)
+        if (
+            path.suffix.lower() not in {".md", ".txt"}
+            or path.name.startswith(".env")
+            or not path.is_file()
+        ):
+            raise click.ClickException("Use a regular .md or .txt file for the summary template.")
+        with path.open("rb") as source:
+            content = source.read(_MAX_TEMPLATE_BYTES + 1)
+        if len(content) > _MAX_TEMPLATE_BYTES:
+            raise click.ClickException(
+                f"The summary template must be at most {_MAX_TEMPLATE_BYTES} bytes."
+            )
+        text = content.decode("utf-8").strip()
+    except (OSError, RuntimeError, ValueError):
+        raise click.ClickException(
+            "Could not read the summary template as UTF-8. Check the template file path."
+        ) from None
+    if not text or "\0" in text:
+        raise click.ClickException("The summary template must contain text.")
+    return text
+
+
+def _template_instructions(settings: Settings, masker: Masker) -> str:
+    if settings.summary_template == "custom":
+        focus = masker.mask(_read_template(settings.summary_template_file))
+    else:
+        focus = _TEMPLATE_FOCUS.get(settings.summary_template, "")
+    if not focus:
+        return ""
+    return (
+        "\n\nTemplate for the brief only. Keep the JSON schema and language rule. "
+        f"Do not add headings or sections.\n{focus}"
+    )
+
+
 def summarize(transcript: str, settings: Settings, *, language: str | None = None) -> Summary:
     """Send transcript to LLM, parse structured response, return Summary.
 
-    With `mask_pii` on, the transcript is masked once and every provider in the fallback
-    chain — and the JSON retry — receives that same masked text; the real values are
-    restored in the returned Summary. The system prompt names the person who recorded by
-    the label the masked transcript gives them; besides, it holds only the note's
-    language code when it has one.
+    With `mask_pii` on, the transcript and custom instructions use the same masking
+    map. Every provider in the fallback chain and the JSON retry receive the masked
+    text. The real values are restored only in the parsed summary.
     """
     masker = _masker(transcript, settings)
     masked = masker.mask(transcript)
     prompt = _SYSTEM_PROMPT.replace(_RECORDER, masker.mask(settings.your_name))
+    instructions = _template_instructions(settings, masker)
     rule = "\n" + _LANGUAGE_RULE.format(language=language) if language else ""
     with _llm.connected(settings) as ask:
         try:
-            raw = ask(prompt + rule, masked)
+            raw = ask(prompt + instructions + rule, masked)
             summary = _parse_response(raw)
         except (json.JSONDecodeError, KeyError):
-            # Retry once with shorter prompt
-            raw = ask(_RETRY_PROMPT + rule, masked)
+            retry_prompt = f"{_RETRY_PROMPT}\n{prompt}" if instructions else _RETRY_PROMPT
+            raw = ask(retry_prompt + instructions + rule, masked)
             try:
                 summary = _parse_response(raw)
             except (json.JSONDecodeError, KeyError) as exc:
+                if settings.summary_template == "custom":
+                    raise RuntimeError("Failed to parse LLM response after retry.") from None
                 raise RuntimeError(
                     f"Failed to parse LLM response after retry: {raw[:500]}"
                 ) from exc

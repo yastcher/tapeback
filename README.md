@@ -23,7 +23,7 @@ Works with any video call platform: Google Meet, Zoom, Teams, Telegram, Discord,
 - **Says when the other side is not recorded**: while you record, it names a meeting app that plays to an output tapeback does not record, with the command that moves it ([details](#the-other-side-is-missing-from-the-note))
 - **Survives a recorder that dies**: a recorder that stops mid-meeting is restarted, and the note says where a channel was not recorded ([details](#a-recorder-stopped-during-the-meeting))
 - **Obsidian-native output**: Markdown with YAML frontmatter, wikilinks to audio files
-- **LLM summarization**: Anthropic, OpenAI, Groq, Gemini, DeepSeek, OpenRouter, Qwen (with automatic provider fallback), any OpenAI-compatible API, or a model on this machine (`TAPEBACK_LLM_PROVIDER=local`, no key needed); the summary comes in the meeting's language
+- **LLM summarization**: Anthropic, OpenAI, Groq, Gemini, DeepSeek, OpenRouter, Qwen (with automatic provider fallback), any OpenAI-compatible API, or a model on this machine (`TAPEBACK_LLM_PROVIDER=local`, no key needed). Choose a [template](#summary-templates); the summary stays in the meeting's language
 - **System tray**: start/stop recording from the tray icon, no terminal needed
 - **CLI-first**: `tapeback start`, Ctrl+C to stop, done
 
@@ -288,6 +288,34 @@ The `openrouter` default is a free model. Free models may keep or train on what 
 receive, and a meeting is personal data: check the model's data policy first, or set
 `TAPEBACK_LLM_MODEL` to a paid one.
 
+### Summary templates
+
+Templates guide the brief. The note keeps the same sections and still lists only
+actual commitments and agreed decisions.
+
+| Template | Focus |
+|---|---|
+| `default` | The usual summary |
+| `standup` | Completed work, planned work, and blockers |
+| `customer-sync` | Customer needs, open questions, and next steps |
+| `project-update` | Progress, upcoming milestones, and risks |
+
+```bash
+tapeback summarize notes.md --template standup
+tapeback summarize notes.md --template-file ~/notes/recap.md
+```
+
+Set `TAPEBACK_SUMMARY_TEMPLATE` for automatic and manual summaries. To use your
+own instructions by default, set it to `custom` and put the file path in
+`TAPEBACK_SUMMARY_TEMPLATE_FILE`. Either CLI option overrides that choice for one
+note; use only one at a time.
+
+A custom template is a nonempty UTF-8 `.md` or `.txt` file, up to 8 KiB. Write
+what to focus on (e.g. "Prioritize unresolved design decisions"). It is not
+copied into the note. The provider receives the instructions with the transcript;
+[PII masking](#pii-masking) covers both when enabled. Keep secrets out of the
+template. Use the local provider to keep both on your machine.
+
 ### Local summaries
 
 `TAPEBACK_LLM_PROVIDER=local` writes the summary on this machine, so the transcript
@@ -377,13 +405,13 @@ does not guess them, because guessing would silently rewrite unrelated words.
 `TAPEBACK_MASK_PII=true` is a floor, not a guarantee that the provider sees nothing
 personal.
 
-**Check it before you trust it.** `--show-masked` prints exactly what would be sent
-and stops there — no request, no API key needed:
+**Check it before you trust it.** `--show-masked` prints the transcript as it would
+be sent, without the prompt. It needs no API key and sends nothing:
 
 ```bash
 tapeback summarize notes.md --show-masked
 # stderr: Masked: EMAIL 1, TERM 4
-# stdout: the text that would go to the provider
+# stdout: the transcript that would go to the provider (without template instructions)
 ```
 
 The tally counts distinct values, not occurrences. The payload goes to stdout and
@@ -396,7 +424,7 @@ tapeback start [NAME]              Start recording (Ctrl+C to stop)
 tapeback stop                      Stop recording from another terminal
 tapeback tray                      System tray icon
 tapeback process <FILE> [--name N] Transcribe an existing audio file
-tapeback summarize <FILE>          Add LLM summary to transcript
+tapeback summarize <FILE>          Add or replace the LLM summary; see --template and --template-file
 tapeback status                    Show recording status, settings and which keys are set
 tapeback setup                     Turn diarization and the summary on or off
 tapeback voices learn <NOTE> [L=N] Learn the voices of the people a note names
@@ -411,7 +439,7 @@ tapeback start --no-summarize      # skip LLM summary
 tapeback process meeting.mp3 --name "weekly-standup"
 tapeback summarize notes.md --provider anthropic --model claude-opus-5-5
 tapeback summarize notes.md --provider local   # a model on this machine, no key
-tapeback summarize notes.md --show-masked   # print what would be sent, send nothing
+tapeback summarize notes.md --show-masked   # print the transcript, send nothing
 tapeback setup                     # in a terminal, asks; then says where each setting comes from
 tapeback setup --no-diarize --summarize     # writes ~/.config/tapeback/.env, other lines kept
 tapeback voices learn meetings/2026-11-26_20-00-00.md "Speaker 2=Anna" "Speaker 3=Boris"
@@ -558,6 +586,8 @@ setting may start with `~`, your home directory.
 | Variable | Default | Description |
 |---|---|---|
 | `TAPEBACK_SUMMARIZE` | `true` | Enable LLM summarization |
+| `TAPEBACK_SUMMARY_TEMPLATE` | `default` | Default [summary template](#summary-templates) for automatic and manual summaries |
+| `TAPEBACK_SUMMARY_TEMPLATE_FILE` | *(empty)* | Path to the text instructions when the summary template is `custom` |
 | `TAPEBACK_MASK_PII` | `false` | Mask emails and phone numbers before sending ([details](#pii-masking)) |
 | `TAPEBACK_MASK_TERMS` | *(empty)* | Comma-separated names/terms to mask too (needs `MASK_PII`) |
 | `TAPEBACK_LLM_PROVIDER` | `anthropic` | Primary provider ([list](#llm-summarization)), `local` for [a model on this machine](#local-summaries), or `openai_compatible` for [any OpenAI-compatible API](#any-openai-compatible-api) |

@@ -23,7 +23,7 @@ from tapeback.recorder import (
     detect_devices,
     session_dir,
 )
-from tapeback.settings import LLMProvider, Settings, get_settings
+from tapeback.settings import LLMProvider, Settings, SummaryTemplate, get_settings
 
 
 def _echo_status(msg: str) -> None:
@@ -240,11 +240,20 @@ def process(audio_file: str, name: str | None, no_diarize: bool, no_summarize: b
     help="Override LLM model; with --provider local, TAPEBACK_LLM_LOCAL_MODEL names it",
 )
 @click.option(
-    "--show-masked",
-    is_flag=True,
-    help="Print what would be sent to the provider and exit, without sending it",
+    "--template",
+    type=click.Choice([name for name in get_args(SummaryTemplate.__value__) if name != "custom"]),
+    help="Set summary focus",
 )
-def summarize(file: str, provider: str | None, model: str | None, show_masked: bool) -> None:
+@click.option("--template-file", help="Use a UTF-8 .md or .txt file as summary instructions")
+@click.option("--show-masked", is_flag=True, help="Print only the transcript without sending it")
+def summarize(
+    file: str,
+    provider: str | None,
+    model: str | None,
+    template: SummaryTemplate | None,
+    template_file: str | None,
+    show_masked: bool,
+) -> None:
     """Summarize an existing transcript markdown file.
 
     Sends the transcript to an LLM and adds a summary section with
@@ -263,6 +272,8 @@ def summarize(file: str, provider: str | None, model: str | None, show_masked: b
       tapeback summarize transcript.md --provider gemini
       tapeback summarize transcript.md --show-masked   # check TAPEBACK_MASK_PII
     """
+    if template is not None and template_file is not None:
+        raise click.UsageError("Use --template or --template-file, not both.")
     settings = get_settings()
 
     overrides: dict[str, str] = {}
@@ -270,6 +281,10 @@ def summarize(file: str, provider: str | None, model: str | None, show_masked: b
         overrides["llm_provider"] = provider
     if model:
         overrides["llm_model"] = model
+    if template_file is not None:
+        overrides.update(summary_template="custom", summary_template_file=template_file)
+    elif template is not None:
+        overrides["summary_template"] = template
     if overrides:
         settings = settings.model_copy(update=overrides)
 
