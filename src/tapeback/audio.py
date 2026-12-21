@@ -1,3 +1,4 @@
+import os
 import shutil
 import subprocess
 import wave
@@ -7,6 +8,8 @@ import numpy as np
 
 from tapeback import const
 from tapeback.channel import gate_inactive_regions
+
+_MAX_MERGE_ERROR_CHARS = 500
 
 
 def _check_ffmpeg() -> None:
@@ -30,6 +33,9 @@ def merge_channels(monitor_wav: Path, mic_wav: Path, output_dir: Path, frames: i
     stereo_path = output_dir / const.FILE_STEREO
     merge_cmd = [
         "ffmpeg",
+        "-hide_banner",
+        "-loglevel",
+        "error",
         "-y",
         "-i",
         str(mic_wav),
@@ -42,7 +48,25 @@ def merge_channels(monitor_wav: Path, mic_wav: Path, output_dir: Path, frames: i
         "[stereo]",
         str(stereo_path),
     ]
-    subprocess.run(merge_cmd, capture_output=True, check=True)
+    try:
+        subprocess.run(merge_cmd, capture_output=True, check=True)
+    except subprocess.CalledProcessError as exc:
+        # The run log is shareable. Keep one error line, not ffmpeg's command or metadata.
+        stderr = exc.stderr or b""
+        for path, label in (
+            (mic_wav, b"microphone input"),
+            (monitor_wav, b"system audio input"),
+            (stereo_path, b"stereo output"),
+        ):
+            stderr = stderr.replace(os.fsencode(path.absolute()), label)
+            stderr = stderr.replace(os.fsencode(path), label)
+        first = next((line for line in stderr.splitlines() if line.strip()), b"")
+        printable = "".join(
+            ch if ch.isprintable() else " " for ch in first.decode(errors="replace")
+        )
+        detail = " ".join(printable.split())[:_MAX_MERGE_ERROR_CHARS].rstrip()
+        message = f"ffmpeg failed to merge audio (exit {exc.returncode})"
+        raise RuntimeError(f"{message}: {detail}" if detail else message) from None
     return stereo_path
 
 
