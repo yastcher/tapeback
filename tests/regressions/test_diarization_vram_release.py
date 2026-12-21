@@ -42,7 +42,7 @@ class _FakePipeline:
 
 @requires_pyannote
 @pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg required")
-@pytest.mark.parametrize("source", ["stereo", "mono"])
+@pytest.mark.parametrize("source", ["stereo", "mono", "hybrid"])
 def test_diarization_gives_its_vram_back(tmp_path, source):
     pipelines: list[weakref.ref] = []
     # At each empty_cache: how many pipelines were built so far, and are all of them gone.
@@ -56,11 +56,16 @@ def test_diarization_gives_its_vram_back(tmp_path, source):
     def empty_cache():
         cache_emptied.append((len(pipelines), all(ref() is None for ref in pipelines)))
 
-    settings = Settings(vault_path=tmp_path, hf_token=SecretStr("hf_fake"), device="cpu")
+    settings = Settings(
+        vault_path=tmp_path,
+        hf_token=SecretStr("hf_fake"),
+        device="cpu",
+        diarize_mic=source == "hybrid",
+    )
     output_dir = tmp_path / "output"
     output_dir.mkdir()
     audio = tmp_path / f"{source}.wav"
-    if source == "stereo":
+    if source != "mono":
         create_stereo_wav_segments(audio, 48000, [(1.0, 0.8, 0.003), (1.0, 0.003, 0.8)])
     else:
         create_mono_wav(audio, duration=2.0)
@@ -74,8 +79,11 @@ def test_diarization_gives_its_vram_back(tmp_path, source):
         patch("torch.cuda.is_available", return_value=True),
         patch("torch.cuda.empty_cache", side_effect=empty_cache),
     ):
-        process = process_stereo_file if source == "stereo" else process_mono_file
+        process = process_mono_file if source == "mono" else process_stereo_file
         process(audio, output_dir, settings, diarize=True)
 
-    assert len(pipelines) == 1
-    assert (1, True) in cache_emptied
+    expected_passes = 2 if source == "hybrid" else 1
+    assert len(pipelines) == expected_passes
+    assert [n for n, released in cache_emptied if n and released] == list(
+        range(1, expected_passes + 1)
+    )
