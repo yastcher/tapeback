@@ -11,12 +11,14 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 <!-- Subsections in order: Security / Added / Changed / Fixed / Removed / Docs. -->
 
 ### Added
+- Add `--diarize-mic` to tell room speakers apart in stereo recordings.
 - Pick a summary template for standups, customer calls, or project updates. You can also give tapeback a text file with your own instructions. The note keeps the same sections.
 
 ### Changed
 - **The merged recording keeps the longer channel whole:** the shorter one is padded with silence instead of the longer one being cut.
 
 ### Fixed
+- Keep `--no-diarize` when another terminal stops a recording.
 - **A recorder that dies mid-meeting no longer ends the recording silently.** The terminal names the channel, the time and the reason, the recorder is restarted, and the note marks the stretch that was not recorded. When both die at once, both are restarted; only a stop ends a recording.
 - **Ctrl+C always gives a note.** A Ctrl+C that ended the recorders a moment before tapeback looked made it exit without one.
 - **`tapeback status` and the tray no longer end a recording** whose recorder had died, and a stop from another terminal no longer races the one in progress.

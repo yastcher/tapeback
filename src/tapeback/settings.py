@@ -212,6 +212,7 @@ class Settings(BaseSettings):
 
     # Diarization
     diarize: bool = True
+    diarize_mic: bool = False
     max_speakers: int | None = None
     clustering_threshold: float | None = Field(default=None, ge=0.0, le=1.0)
     # The mic side's label in notes and summaries: the user's own name in place of "You".

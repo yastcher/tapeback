@@ -4,33 +4,31 @@ import json
 import re
 from collections.abc import Callable
 from pathlib import Path
+from string import Template
 
 import click
 
 from tapeback import _llm, const
 from tapeback._mask import Masker
-from tapeback._speaker_name import speaker_name_problem
-from tapeback.formatter import SPEAKER_LINE
+from tapeback._speaker_name import is_room_label, speaker_name_problem
+from tapeback.formatter import ROOM_SPEAKERS_FIELD, SPEAKER_LINE
 from tapeback.models import ActionItem, Summary
 from tapeback.settings import Settings, SummaryTemplate
 
-_SYSTEM_PROMPT = """\
+_SYSTEM_PROMPT = Template("""\
 You analyze meeting transcripts and extract structured information.
 
 You MUST respond with valid JSON only. No markdown, no explanation, no preamble.
 
-Each transcript line is a timecode, a speaker label and what was said. "<recorder>" is \
-the person who recorded the meeting. The others go by name where their voices are \
-known, otherwise "Speaker 1", "Speaker 2" and so on, or "Other" when their voices were \
-not told apart. These labels come from audio analysis and may be wrong where voices \
-overlap.
+Each transcript line is a timecode, a speaker label and what was said. $speaker_context \
+These labels come from audio analysis and may be wrong where voices overlap.
 
 JSON schema:
 {
   "brief": "2-3 sentence summary of the meeting",
   "action_items": [
     {
-      "assignee": "exact speaker label from transcript (e.g. '<recorder>', 'Speaker 1')",
+      "assignee": "$assignee_format",
       "action": "what was promised or assigned",
       "deadline": "deadline if mentioned, null otherwise"
     }
@@ -40,7 +38,7 @@ JSON schema:
 }
 
 Rules:
-- Use EXACT speaker labels from the transcript (e.g. "<recorder>", "Speaker 1")
+- $assignee_rule
 - action_items: only explicit commitments. "I'll send the report by Friday" = action item. \
 "We should think about it" = NOT an action item.
 - key_decisions: only decisions that were agreed upon, not suggestions or open questions
@@ -48,11 +46,10 @@ Rules:
 (small talk, tech issues, scheduling only)
 - If is_trivial is true, brief should say so. action_items and key_decisions should be empty.
 - Write in the same language as the transcript
-- Keep brief concise — 2-3 sentences max, no filler"""
+- Keep brief concise — 2-3 sentences max, no filler""")
 
 _RETRY_PROMPT = "Respond with valid JSON only. No other text."
-# Where the prompt names the person who recorded: their label as the transcript sent has it.
-_RECORDER = "<recorder>"
+_UNKNOWN_ASSIGNEE = "Unknown"
 _TEMPLATE_FOCUS: dict[SummaryTemplate, str] = {
     "standup": "Focus on completed work, planned work, and blockers.",
     "customer-sync": "Focus on customer needs, open questions, and next steps.",
@@ -158,26 +155,30 @@ def _unmask_summary(summary: Summary, masker: Masker) -> Summary:
     return summary
 
 
-def masked_preview(transcript: str, settings: Settings) -> tuple[str, dict[str, int]]:
+def masked_preview(
+    transcript: str, settings: Settings, *, room_speakers: bool = False
+) -> tuple[str, dict[str, int]]:
     """The transcript and custom instructions `summarize` would send, with mask counts.
 
     Nothing is sent and no API key is needed. Exists because the built-in rules match
     nothing on a typical spoken transcript, so "masking is on" is otherwise unfalsifiable
     from the outside.
     """
-    masker = _masker(transcript, settings)
+    masker = _masker(transcript, settings, room_speakers=room_speakers)
     masked = masker.mask(transcript)
     if settings.summary_template == "custom":
-        _, custom = _masked_prompt_and_custom_template(settings, masker)
+        _, custom = _masked_prompt_and_custom_template(
+            settings, masker, room_speakers=room_speakers
+        )
         masked += f"\nCustom template instructions:\n{custom}"
     return masked, masker.counts
 
 
-def _masker(transcript: str, settings: Settings) -> Masker:
-    """The call's masker: the user's terms, and the names tapeback itself wrote in as
-    speakers, the user's own and the known voices'. Masking that left them out would send
-    in the clear the names tapeback added."""
-    names = {settings.your_name, *(line[3] for line in SPEAKER_LINE.findall(transcript))}
+def _masker(transcript: str, settings: Settings, *, room_speakers: bool) -> Masker:
+    """Mask actual speaker names, including configured names and user-supplied terms."""
+    labels = (line[3] for line in SPEAKER_LINE.findall(transcript))
+    names = {n for n in labels if not (room_speakers and is_room_label(n))}
+    names.add(settings.your_name)
     names = {n for n in names if speaker_name_problem(n, reserved=[const.SPEAKER_YOU]) is None}
     terms = ",".join([settings.mask_terms, *sorted(names)])
     return Masker(enabled=settings.mask_pii, terms=terms)
@@ -210,8 +211,37 @@ def _read_template(filename: str) -> str:
     return text
 
 
-def _masked_prompt_and_custom_template(settings: Settings, masker: Masker) -> tuple[str, str]:
-    prompt = _SYSTEM_PROMPT.replace(_RECORDER, masker.mask(settings.your_name))
+def _masked_prompt_and_custom_template(
+    settings: Settings, masker: Masker, *, room_speakers: bool
+) -> tuple[str, str]:
+    if room_speakers:
+        first, second = (masker.mask(const.SPEAKER_ROOM_LABEL_FMT.format(n)) for n in (1, 2))
+        anonymous = masker.mask(const.SPEAKER_ROOM)
+        unknown = masker.mask(_UNKNOWN_ASSIGNEE)
+        context = (
+            f'"{first}" and "{second}" label speakers on the microphone. The recorder may be '
+            f'one of them; do not guess which. "{anonymous}" is speech with no matched speaker. '
+            "Labels on the system-audio side still refer to remote speakers."
+        )
+        assignee_format = f"exact speaker label from transcript or '{unknown}'"
+        assignee_rule = (
+            f'Use exact speaker labels. If "{anonymous}" makes a commitment with no named '
+            f'assignee, use "{unknown}". Do not guess who made it.'
+        )
+    else:
+        recorder = masker.mask(settings.your_name)
+        context = (
+            f'"{recorder}" is the person who recorded the meeting. The others go by name where '
+            'their voices are known, otherwise "Speaker 1", "Speaker 2" and so on, '
+            'or "Other" when their voices were not told apart.'
+        )
+        assignee_format = f"exact speaker label from transcript (e.g. '{recorder}', 'Speaker 1')"
+        assignee_rule = (
+            f'Use EXACT speaker labels from the transcript (e.g. "{recorder}", "Speaker 1")'
+        )
+    prompt = _SYSTEM_PROMPT.substitute(
+        speaker_context=context, assignee_format=assignee_format, assignee_rule=assignee_rule
+    )
     custom = ""
     if settings.summary_template == "custom":
         custom = masker.mask(_read_template(settings.summary_template_file))
@@ -227,27 +257,40 @@ def _template_instructions(focus: str) -> str:
     )
 
 
-def summarize(transcript: str, settings: Settings, *, language: str | None = None) -> Summary:
+def summarize(
+    transcript: str, settings: Settings, *, language: str | None = None, room_speakers: bool = False
+) -> Summary:
     """Send transcript to LLM, parse structured response, return Summary.
 
     With `mask_pii` on, the transcript and custom instructions use the same masking
     map. Every provider in the fallback chain and the JSON retry receive the masked
     text. The real values are restored only in the parsed summary.
     """
-    masker = _masker(transcript, settings)
+    masker = _masker(transcript, settings, room_speakers=room_speakers)
     masked = masker.mask(transcript)
-    prompt, custom = _masked_prompt_and_custom_template(settings, masker)
+    prompt, custom = _masked_prompt_and_custom_template(
+        settings, masker, room_speakers=room_speakers
+    )
     focus = custom or _TEMPLATE_FOCUS.get(settings.summary_template, "")
     instructions = _template_instructions(focus)
     rule = "\n" + _LANGUAGE_RULE.format(language=language) if language else ""
     with _llm.connected(settings) as ask:
         summary, reply_length = _ask_summary(ask, prompt + instructions + rule, masked)
         if summary is None:
-            retry_prompt = f"{_RETRY_PROMPT}\n{prompt}" if instructions else _RETRY_PROMPT
+            retry_prompt = (
+                f"{_RETRY_PROMPT}\n{prompt}" if instructions or room_speakers else _RETRY_PROMPT
+            )
             summary, reply_length = _ask_summary(ask, retry_prompt + instructions + rule, masked)
     if summary is None:
         raise RuntimeError(f"Failed to parse LLM response after retry ({reply_length} characters).")
-    return _unmask_summary(summary, masker)
+    summary = _unmask_summary(summary, masker)
+    if room_speakers:
+        for item in summary.action_items:
+            if isinstance(item.assignee, str) and item.assignee.strip().casefold() == (
+                const.SPEAKER_ROOM.casefold()
+            ):
+                item.assignee = _UNKNOWN_ASSIGNEE
+    return summary
 
 
 def format_summary_markdown(summary: Summary) -> str:
@@ -279,6 +322,21 @@ def note_language(md_content: str) -> str | None:
         return None
     code = _LANGUAGE_CODE.search(frontmatter.group(1))
     return code.group(1) if code else None
+
+
+def note_has_room_speakers(md_content: str) -> bool:
+    """Recognize generated Room labels only in notes that record their origin."""
+    frontmatter = _FRONTMATTER.match(md_content)
+    return frontmatter is not None and ROOM_SPEAKERS_FIELD in frontmatter.group(1).splitlines()
+
+
+def summarize_note(md_content: str, transcript: str, settings: Settings) -> Summary:
+    return summarize(
+        transcript,
+        settings,
+        language=note_language(md_content),
+        room_speakers=note_has_room_speakers(md_content),
+    )
 
 
 def extract_transcript_from_markdown(md_content: str) -> str:
@@ -352,7 +410,7 @@ def maybe_summarize(md_path: Path | str | None, settings: Settings) -> None:
 
         # No "Summarizing..." here: the pipeline reports the stage through its status
         # callback, which is what reaches the run record; printing it again doubled it.
-        summary = summarize(transcript, settings, language=note_language(md_content))
+        summary = summarize_note(md_content, transcript, settings)
         summary_md = format_summary_markdown(summary)
         new_content = inject_summary_into_markdown(md_content, summary_md)
         path.write_text(new_content)

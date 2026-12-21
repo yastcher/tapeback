@@ -9,7 +9,7 @@ from pathlib import Path
 import click
 
 from tapeback import const
-from tapeback._speaker_name import speaker_name_problem
+from tapeback._speaker_name import is_room_label, speaker_name_problem
 from tapeback.settings import get_settings
 
 
@@ -117,7 +117,7 @@ def learn(note: Path, renames: tuple[str, ...]) -> None:
     named = {
         label: spans
         for label, spans in note_speakers(renamed, end).items()
-        if speaker_name_problem(label, reserved=own) is None
+        if not is_room_label(label) and speaker_name_problem(label, reserved=own) is None
     }
     found, missed = voices_for_names(named, turns, diarization.voices)
     samples = {
@@ -144,6 +144,8 @@ def _renames(pairs: tuple[str, ...], markdown: str, own: list[str]) -> dict[str,
         label, sep, name = (part.strip() for part in pair.partition("="))
         if not sep or not label or not name:
             raise click.ClickException(f"{pair!r} is not LABEL=NAME, as 'Speaker 2=Anna'.")
+        if is_room_label(label):
+            raise click.ClickException("Room labels cannot be learned: only remote voices can.")
         if label in own:
             raise click.ClickException(
                 f"{label!r} is your side of the call, which is not learned: set "
@@ -152,6 +154,8 @@ def _renames(pairs: tuple[str, ...], markdown: str, own: list[str]) -> dict[str,
         if f"**{label}:**" not in markdown:
             raise click.ClickException(f"{label!r} speaks nowhere in the note.")
         problem = speaker_name_problem(name, reserved=own)
+        if is_room_label(name):
+            problem = "it is a room label"
         if problem:
             raise click.ClickException(f"{name!r} cannot name a speaker: {problem}.")
         renames[label] = name

@@ -51,6 +51,8 @@ class SessionData(TypedDict):
     rate: int
     devices: dict[Channel, str]
     takes: dict[Channel, list[Take]]
+    diarize: NotRequired[bool]  # old sessions use the settings at stop
+    diarize_mic: NotRequired[bool]  # remember the opt-in across processes
     # The pid of the stop that claimed the session; a dead one's claim is void.
     stopping: NotRequired[int]
 

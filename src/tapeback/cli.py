@@ -71,29 +71,27 @@ def cli() -> None:
 
 @cli.command()
 @click.argument("name", required=False)
+@click.option("--diarize-mic", is_flag=True, help="Tell microphone speakers apart")
 @click.option("--no-diarize", is_flag=True, help="Skip speaker diarization")
 @click.option("--no-summarize", is_flag=True, help="Skip LLM summarization")
 @click.option(
     "--no-live", is_flag=True, help="Disable live transcription (overrides TAPEBACK_LIVE)"
 )
-def start(name: str | None, no_diarize: bool, no_summarize: bool, no_live: bool) -> None:
-    """Start recording monitor source + microphone.
+def start(
+    name: str | None, no_diarize: bool, no_summarize: bool, no_live: bool, diarize_mic: bool
+) -> None:
+    """Record the microphone and system audio into a stereo WAV.
 
-    Records system audio (what you hear) and microphone (what you say)
-    into a stereo WAV file. Runs in foreground — press Ctrl+C to stop,
-    transcribe, and save to vault.
-
-    \b
-    Transcription runs after recording stops. Set TAPEBACK_LIVE=true to also
-    transcribe in the background during recording (mid-meeting markdown).
-    Live mode is off by default because it competes with the post-recording
-    pipeline for GPU memory on small cards.
+    Press Ctrl+C to stop, transcribe, and save the note.
+    TAPEBACK_LIVE=true also writes a draft during recording.
+    It is off by default to leave GPU memory free for processing.
 
     \b
-    Optionally provide a NAME for the output file:
-      tapeback start "weekly-standup"
+    Name a recording: tapeback start "weekly-standup"
     """
     settings = get_settings()
+    settings.diarize = settings.diarize and not no_diarize
+    settings.diarize_mic = settings.diarize_mic or diarize_mic
 
     recorder = Recorder()
 
@@ -192,9 +190,12 @@ def stop() -> None:
 @cli.command()
 @click.argument("audio_file", type=click.Path(exists=True))
 @click.option("--name", default=None, help="Session name for output file")
+@click.option("--diarize-mic", is_flag=True, help="Tell microphone speakers apart in stereo WAVs")
 @click.option("--no-diarize", is_flag=True, help="Skip speaker diarization")
 @click.option("--no-summarize", is_flag=True, help="Skip LLM summarization")
-def process(audio_file: str, name: str | None, no_diarize: bool, no_summarize: bool) -> None:
+def process(
+    audio_file: str, name: str | None, no_diarize: bool, no_summarize: bool, diarize_mic: bool
+) -> None:
     """Process an existing audio file (mp3, m4a, ogg, wav).
 
     Transcribes the file, identifies speakers, generates an LLM summary,
@@ -211,7 +212,7 @@ def process(audio_file: str, name: str | None, no_diarize: bool, no_summarize: b
       tapeback process call.wav --name "client-call" --no-diarize
     """
     settings = get_settings()
-
+    settings.diarize_mic = settings.diarize_mic or diarize_mic
     _echo_remote_stt_notice(settings)
 
     from tapeback.pipeline import process_file
@@ -297,9 +298,9 @@ def summarize(
         format_summary_markdown,
         inject_summary_into_markdown,
         masked_preview,
-        note_language,
+        note_has_room_speakers,
+        summarize_note,
     )
-    from tapeback.summarizer import summarize as do_summarize
 
     path = Path(file)
     md_content = path.read_text()
@@ -311,7 +312,9 @@ def summarize(
 
     if show_masked:
         # Report to stderr and the payload to stdout, so it can be piped or diffed.
-        masked, counts = masked_preview(transcript, settings)
+        masked, counts = masked_preview(
+            transcript, settings, room_speakers=note_has_room_speakers(md_content)
+        )
         if not settings.mask_pii:
             click.echo("Masking is off (TAPEBACK_MASK_PII) — sent verbatim:", err=True)
         else:
@@ -321,7 +324,7 @@ def summarize(
         return
 
     click.echo("Summarizing...", err=True)
-    summary = do_summarize(transcript, settings, language=note_language(md_content))
+    summary = summarize_note(md_content, transcript, settings)
     summary_md = format_summary_markdown(summary)
     new_content = inject_summary_into_markdown(md_content, summary_md)
     path.write_text(new_content)

@@ -11,6 +11,7 @@ from tapeback.models import Gap, Segment
 WORD_LOW_CONFIDENCE = 0.35
 # A transcript line as _format_segments_block writes it, `[01:02:03] **Name:** text`:
 # its hours, minutes, seconds and speaker, for the code that reads a note back.
+ROOM_SPEAKERS_FIELD = "room_speakers: true"
 SPEAKER_LINE = re.compile(r"^\[(\d{2}):(\d{2}):(\d{2})\] \*\*([^*\n]+):\*\* ", re.MULTILINE)
 
 
@@ -194,6 +195,7 @@ class TranscriptMeta:
     # carries the user's side only, which nothing else in it would say.
     monitor_silent: bool = False
     gaps: tuple[Gap, ...] = ()
+    room_speakers: bool = False
 
 
 def _session_date_time(session_name: str) -> tuple[str, str]:
@@ -230,6 +232,8 @@ def format_markdown(segments: list[Segment], meta: TranscriptMeta) -> str:
         # worse than no transcript, because nothing prompts you to re-run it.
         lines.append("  - partial")
         lines.append("partial: true")
+    if meta.room_speakers:
+        lines.append(ROOM_SPEAKERS_FIELD)
     lines += [
         "---",
         "",

@@ -51,3 +51,8 @@ whose voices were far apart, and a note showed one remote speaker where there we
   out as pyannote gave them, fragments included.
 - ADR-016 stands: one model for transcript and speakers remains the target; this
   decision is about what tapeback does with pyannote's clusters.
+
+**Now (2026-12-21).** [Room speakers](../spec/2026-12-21-mic-diarization.md) use a
+separate mic pass after the usual filter. Room labels are numbered independently,
+without profile matching. Each pass releases VRAM before the next starts, and a silent
+channel needs no pass. See the CLI flow in `tests/test_mic_diarization.py`.
