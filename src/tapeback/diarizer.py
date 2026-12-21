@@ -4,6 +4,7 @@ import wave
 from collections.abc import Callable, Mapping
 from dataclasses import replace
 from importlib.metadata import version
+from itertools import groupby
 from pathlib import Path
 from typing import Any
 
@@ -312,12 +313,7 @@ def _resegment_by_words(
     *,
     nearest: bool = True,
 ) -> list[tuple[Segment, str | None]]:
-    """Split a segment into sub-segments at diarization speaker boundaries.
-
-    Each word is assigned to its pyannote speaker, and consecutive words from the
-    same speaker form a run; a run shorter than a second joins the speech around it
-    (`_fold_short_runs`). Returns list of (sub_segment, pyannote_speaker) tuples.
-    """
+    """Split at speaker changes, leaving unmatched mic speech in its own run."""
     if not segment.words:
         speaker = _find_speaker_for_time(
             segment.start, segment.end, diarization_segments, nearest=nearest
@@ -335,9 +331,14 @@ def _resegment_by_words(
             runs.append((speaker, [word]))
 
     result: list[tuple[Segment, str | None]] = []
-    # Do not fold unmatched room speech into the nearest numbered speaker.
-    if nearest or all(speaker is not None for speaker, _ in runs):
+    if nearest:
         runs = _fold_short_runs(runs)
+    else:
+        runs = [
+            run
+            for unmatched, group in groupby(runs, key=lambda run: run[0] is None)
+            for run in (list(group) if unmatched else _fold_short_runs(list(group)))
+        ]
     for speaker, words in runs:
         text = "".join(w.word for w in words).strip()
         if text:
