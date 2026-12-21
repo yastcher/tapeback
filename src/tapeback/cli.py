@@ -84,6 +84,7 @@ def start(
 
     Press Ctrl+C to stop, transcribe, and save the note.
     TAPEBACK_LIVE=true also writes a draft during recording.
+    It is off by default to leave GPU memory free for processing.
 
     \b
     Name a recording: tapeback start "weekly-standup"
@@ -297,9 +298,9 @@ def summarize(
         format_summary_markdown,
         inject_summary_into_markdown,
         masked_preview,
-        note_language,
+        note_has_room_speakers,
+        summarize_note,
     )
-    from tapeback.summarizer import summarize as do_summarize
 
     path = Path(file)
     md_content = path.read_text()
@@ -311,7 +312,9 @@ def summarize(
 
     if show_masked:
         # Report to stderr and the payload to stdout, so it can be piped or diffed.
-        masked, counts = masked_preview(transcript, settings)
+        masked, counts = masked_preview(
+            transcript, settings, room_speakers=note_has_room_speakers(md_content)
+        )
         if not settings.mask_pii:
             click.echo("Masking is off (TAPEBACK_MASK_PII) — sent verbatim:", err=True)
         else:
@@ -321,7 +324,7 @@ def summarize(
         return
 
     click.echo("Summarizing...", err=True)
-    summary = do_summarize(transcript, settings, language=note_language(md_content))
+    summary = summarize_note(md_content, transcript, settings)
     summary_md = format_summary_markdown(summary)
     new_content = inject_summary_into_markdown(md_content, summary_md)
     path.write_text(new_content)

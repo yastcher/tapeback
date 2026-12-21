@@ -46,3 +46,24 @@ Use synthetic WAVs and fake only the recording and model boundaries. Exercise th
 CLI and Markdown path, ordinary and forced-off modes, mono, missing setup and existing
 voice profiles. Test selection and release of one pyannote stage before the next. A real
 call is needed to measure accuracy and time on a small GPU, not to prove these contracts.
+
+## Review follow-up
+
+The note records when tapeback assigned the room labels. A summary can recognize these
+labels without treating a legacy voice profile named "Room 1" as an anonymous speaker.
+
+```gherkin
+Scenario: A masked summary keeps generated labels and ordinary words
+  Given a note identifies Room 1 and Room as generated labels
+  When I preview or send its summary with masking on
+  Then the label Room 1 and the words "book the room" are unchanged
+  And configured names and explicit mask terms are still masked
+  And an action by an unidentified room speaker has assignee Unknown
+  But the same Room 1 label without room metadata is treated as a possible real name
+
+Scenario: A gap in speaker matching does not break the rest of a room turn
+  Given a short speaker switch between two stretches of the same matched voice
+  And an unmatched word nearby
+  When I read the transcript
+  Then the matched words stay together and the unmatched word is labeled Room
+```

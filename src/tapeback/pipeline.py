@@ -88,13 +88,7 @@ def stop_and_process(
     do_summarize: bool = True,
     on_status: StatusCallback = _noop_status,
 ) -> Path:
-    """Stop recording and run the full dual-channel processing pipeline.
-
-    If a live_transcriber is active, stops it first to free GPU memory
-    before the full pipeline creates its own Whisper model.
-
-    Returns path to the saved markdown file.
-    """
+    """Stop recording and free any live model's memory before processing the note."""
     if live_transcriber is not None:
         on_status("Stopping live transcription...")
         live_transcriber.stop()
@@ -134,6 +128,7 @@ def stop_and_process(
                 partial=bool(info.get("partial")),
                 monitor_silent=bool(info.get("monitor_silent")),
                 gaps=tuple(gaps),
+                room_speakers=bool(info.get("room_speakers")),
             ),
         )
 
@@ -191,6 +186,7 @@ def process_file(
                 language=str(info.get("language", settings.language)),
                 partial=bool(info.get("partial")),
                 monitor_silent=bool(info.get("monitor_silent")),
+                room_speakers=bool(info.get("room_speakers")),
             ),
         )
 
@@ -290,6 +286,7 @@ def process_stereo_file(
                 room_turns = merge_speakers_by_voice(_diarize(settings, mic_16k, on_status))
     if room:
         mic_segments = assign_speakers(mic_segments, room_turns, room=True)
+        info["room_speakers"] = True
 
     # Remote diarize already set speaker labels; channel fallback only when unset.
     if not diarized and monitor_segments and monitor_segments[0].speaker is None:
@@ -313,7 +310,8 @@ def _can_diarize_stereo(
     settings: Settings, room: bool, monitor_silent: bool, on_status: StatusCallback
 ) -> bool:
     if monitor_silent:
-        on_status("Skipping diarization: the system audio is silent.")
+        scope = "system-audio " if room else ""
+        on_status(f"Skipping {scope}diarization: the system audio is silent.")
         if not room:
             return False
     if not allows_local_diarize(settings.stt_backend, settings.stt_model):

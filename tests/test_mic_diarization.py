@@ -107,6 +107,9 @@ def test_stereo_room_mode_is_opt_in(mode, runner, vault_env, tmp_path, monkeypat
         _run(runner, *args)
     calls = [Path(c.args[0]).name for c in diarize.call_args_list]
     assert load.call_count == len(calls)
+    assert ("room_speakers: true\n" in _note(vault_env).read_text()) == (
+        mode in {"flag", "setting"}
+    )
     if mode in {"flag", "setting"}:
         assert calls == ["monitor_16k.wav", "mic_16k.wav"]
         assert _transcript(vault_env) == [ROOM_1, OTHER, ROOM_2, UNMATCHED]
@@ -131,11 +134,13 @@ def test_one_side_does_not_require_the_other(side, runner, vault_env, tmp_path, 
     }
     audio, diarize = _stereo(tmp_path, amplitudes[side]), Mock(wraps=_model)
     with _local_models(diarize):
-        _run(runner, "process", str(audio), "--diarize-mic", "--no-summarize")
+        result = _run(runner, "process", str(audio), "--diarize-mic", "--no-summarize")
     assert [Path(c.args[0]).name for c in diarize.call_args_list] == [
         "mic_16k.wav" if side == "mic" else "monitor_16k.wav"
     ]
     assert _transcript(vault_env) == ([ROOM_1, ROOM_2, UNMATCHED] if side == "mic" else [OTHER])
+    if side == "mic":
+        assert "Skipping system-audio diarization: the system audio is silent." in result.output
 
 
 @requires_pyannote
@@ -180,6 +185,7 @@ def test_a_different_terminal_keeps_the_start_choice(
             with _local_models() as load:
                 _run(runner, "stop")
             assert load.call_count == (0 if mode == "disabled" else 2)
+            assert ("room_speakers: true\n" in _note(vault_env).read_text()) == (mode != "disabled")
             if mode != "disabled":
                 assert _transcript(vault_env) == [ROOM_1, OTHER, ROOM_2, UNMATCHED]
             else:
