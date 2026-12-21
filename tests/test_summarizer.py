@@ -278,13 +278,15 @@ def test_a_reply_is_read_into_a_whole_summary(summarize_settings, reply, summary
         assert summarize("transcript", summarize_settings) == summary
 
 
-@pytest.mark.parametrize(("length", "quoted"), [(499, 499), (500, 500), (501, 500)])
-def test_an_unparsable_reply_is_quoted_up_to_500_characters(summarize_settings, length, quoted):
+@pytest.mark.parametrize("length", [499, 500, 501])
+def test_an_unparsable_reply_reports_only_its_length(summarize_settings, length):
     with patch("anthropic.Anthropic") as mock_cls, pytest.raises(RuntimeError) as raised:
         mock_cls.return_value.messages.create.return_value = mock_anthropic_response("x" * length)
         summarize("transcript", summarize_settings)
 
-    assert str(raised.value) == "Failed to parse LLM response after retry: " + "x" * quoted
+    assert str(raised.value) == f"Failed to parse LLM response after retry ({length} characters)."
+    assert raised.value.__cause__ is None
+    assert raised.value.__context__ is None
 
 
 def test_summarize_resilience_flow(summarize_settings):

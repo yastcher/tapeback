@@ -32,6 +32,8 @@ type LLMProvider = Literal[
 # Remote STT uploads meeting audio off-machine — opt-in only.
 type SttBackend = Literal["local", "openai"]
 
+type SummaryTemplate = Literal["default", "standup", "customer-sync", "project-update", "custom"]
+
 DEFAULT_LOCAL_STT_MODEL = "large-v3-turbo"
 # OpenAI remote default: whisper-1 keeps timestamps so local pyannote still works.
 # Switch to gpt-transcribe or gpt-4o-transcribe-diarize via TAPEBACK_STT_MODEL.
@@ -232,6 +234,8 @@ class Settings(BaseSettings):
 
     # Summarization
     summarize: bool = True
+    summary_template: SummaryTemplate = "default"
+    summary_template_file: str = ""
     # Replace emails and phone numbers with placeholders in the transcript before it is
     # sent to an LLM provider, and restore the real values in the summary written to the
     # vault. Off by default. Only has any effect while summarization runs — masking does
