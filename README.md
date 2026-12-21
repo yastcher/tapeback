@@ -715,6 +715,8 @@ settings are an explicit allow-list. Disable with `TAPEBACK_RUN_LOG=false`.
 A recording that failed to process stays in `~/.local/state/tapeback/sessions/<name>/`,
 next to `monitor.log` and `mic.log`: what each `parecord` said while it recorded, a
 missing or busy device for one. A restarted recorder logs to `mic.1.log`, `mic.2.log`…
+If FFmpeg fails to merge the channels, the terminal and run record include its first
+error line when available, rather than just the exit code.
 
 ### A recorder stopped during the meeting
 
