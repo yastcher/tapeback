@@ -2,6 +2,7 @@
 
 import json
 import re
+from collections.abc import Callable
 from pathlib import Path
 
 import click
@@ -108,6 +109,18 @@ def _parse_response(raw: str) -> Summary:
     )
 
 
+def _ask_summary(
+    ask: Callable[[str, str], str], prompt: str, transcript: str
+) -> tuple[Summary | None, int]:
+    """Leave an invalid reply and its parsing exception out of the reported failure."""
+    raw = ask(prompt, transcript)
+    try:
+        summary = _parse_response(raw)
+    except (AttributeError, KeyError, TypeError, ValueError):
+        summary = None
+    return summary, len(raw)
+
+
 def _summary_texts(summary: Summary) -> list[str]:
     """Every free-text field of a Summary, for scanning."""
     texts = [summary.brief, *summary.key_decisions]
@@ -146,14 +159,18 @@ def _unmask_summary(summary: Summary, masker: Masker) -> Summary:
 
 
 def masked_preview(transcript: str, settings: Settings) -> tuple[str, dict[str, int]]:
-    """The transcript `summarize` would send, and how many distinct values were masked.
+    """The transcript and custom instructions `summarize` would send, with mask counts.
 
     Nothing is sent and no API key is needed. Exists because the built-in rules match
     nothing on a typical spoken transcript, so "masking is on" is otherwise unfalsifiable
     from the outside.
     """
     masker = _masker(transcript, settings)
-    return masker.mask(transcript), masker.counts
+    masked = masker.mask(transcript)
+    if settings.summary_template == "custom":
+        _, custom = _masked_prompt_and_custom_template(settings, masker)
+        masked += f"\nCustom template instructions:\n{custom}"
+    return masked, masker.counts
 
 
 def _masker(transcript: str, settings: Settings) -> Masker:
@@ -193,11 +210,15 @@ def _read_template(filename: str) -> str:
     return text
 
 
-def _template_instructions(settings: Settings, masker: Masker) -> str:
+def _masked_prompt_and_custom_template(settings: Settings, masker: Masker) -> tuple[str, str]:
+    prompt = _SYSTEM_PROMPT.replace(_RECORDER, masker.mask(settings.your_name))
+    custom = ""
     if settings.summary_template == "custom":
-        focus = masker.mask(_read_template(settings.summary_template_file))
-    else:
-        focus = _TEMPLATE_FOCUS.get(settings.summary_template, "")
+        custom = masker.mask(_read_template(settings.summary_template_file))
+    return prompt, custom
+
+
+def _template_instructions(focus: str) -> str:
     if not focus:
         return ""
     return (
@@ -215,24 +236,17 @@ def summarize(transcript: str, settings: Settings, *, language: str | None = Non
     """
     masker = _masker(transcript, settings)
     masked = masker.mask(transcript)
-    prompt = _SYSTEM_PROMPT.replace(_RECORDER, masker.mask(settings.your_name))
-    instructions = _template_instructions(settings, masker)
+    prompt, custom = _masked_prompt_and_custom_template(settings, masker)
+    focus = custom or _TEMPLATE_FOCUS.get(settings.summary_template, "")
+    instructions = _template_instructions(focus)
     rule = "\n" + _LANGUAGE_RULE.format(language=language) if language else ""
     with _llm.connected(settings) as ask:
-        try:
-            raw = ask(prompt + instructions + rule, masked)
-            summary = _parse_response(raw)
-        except (json.JSONDecodeError, KeyError):
+        summary, reply_length = _ask_summary(ask, prompt + instructions + rule, masked)
+        if summary is None:
             retry_prompt = f"{_RETRY_PROMPT}\n{prompt}" if instructions else _RETRY_PROMPT
-            raw = ask(retry_prompt + instructions + rule, masked)
-            try:
-                summary = _parse_response(raw)
-            except (json.JSONDecodeError, KeyError) as exc:
-                if settings.summary_template == "custom":
-                    raise RuntimeError("Failed to parse LLM response after retry.") from None
-                raise RuntimeError(
-                    f"Failed to parse LLM response after retry: {raw[:500]}"
-                ) from exc
+            summary, reply_length = _ask_summary(ask, retry_prompt + instructions + rule, masked)
+    if summary is None:
+        raise RuntimeError(f"Failed to parse LLM response after retry ({reply_length} characters).")
     return _unmask_summary(summary, masker)
 
 

@@ -245,7 +245,11 @@ def process(audio_file: str, name: str | None, no_diarize: bool, no_summarize: b
     help="Set summary focus",
 )
 @click.option("--template-file", help="Use a UTF-8 .md or .txt file as summary instructions")
-@click.option("--show-masked", is_flag=True, help="Print only the transcript without sending it")
+@click.option(
+    "--show-masked",
+    is_flag=True,
+    help="Print what would be sent to the provider and exit, without sending it",
+)
 def summarize(
     file: str,
     provider: str | None,

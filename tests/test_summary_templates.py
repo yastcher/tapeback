@@ -251,7 +251,7 @@ def test_template_options_reject_invalid_choices(
     assert note.read_text() == _NOTE
 
 
-def test_masked_preview_does_not_read_the_custom_file_or_send_a_request(
+def test_default_masked_preview_keeps_stdout_to_the_transcript(
     runner, tmp_path, monkeypatch, llm_endpoint
 ):
     _use_endpoint(monkeypatch, llm_endpoint)
@@ -259,14 +259,71 @@ def test_masked_preview_does_not_read_the_custom_file_or_send_a_request(
     note.write_text(_NOTE.replace("Hello there.", "Email release@example.test."))
     monkeypatch.setenv("TAPEBACK_MASK_PII", "true")
 
-    result = runner.invoke(
-        cli, ["summarize", str(note), "--template-file", "missing.md", "--show-masked"]
-    )
+    result = runner.invoke(cli, ["summarize", str(note), "--show-masked"])
 
     assert result.exit_code == 0, result.output
-    assert "Email [EMAIL_1]." in result.stdout
-    assert "release@example.test" not in result.output
+    assert result.stdout == _TRANSCRIPT.replace("Hello there.", "Email [EMAIL_1].") + "\n"
+    assert result.stderr == "Masked: EMAIL 1\n"
     assert llm_endpoint.requests == []
+
+
+def test_custom_masked_preview_matches_the_actual_request(
+    runner, tmp_path, monkeypatch, llm_endpoint
+):
+    _use_endpoint(monkeypatch, llm_endpoint)
+    note = tmp_path / "meeting.md"
+    original = _NOTE.replace("Hello there.", "Email release@example.test.")
+    note.write_text(original)
+    instructions = tmp_path / "recap.md"
+    instructions.write_text("Cover Acme and release@example.test.")
+    monkeypatch.setenv("TAPEBACK_MASK_PII", "true")
+    monkeypatch.setenv("TAPEBACK_MASK_TERMS", "Acme")
+    monkeypatch.setenv("TAPEBACK_YOUR_NAME", "Casey Stone")
+    command = ["summarize", str(note), "--template-file", str(instructions)]
+    masked_transcript = _TRANSCRIPT.replace("Hello there.", "Email [EMAIL_1].")
+    masked_custom = "Cover [TERM_2] and [EMAIL_1]."
+
+    result = runner.invoke(cli, [*command, "--show-masked"])
+
+    assert result.exit_code == 0, result.output
+    assert result.stdout == (
+        f"{masked_transcript}\nCustom template instructions:\n{masked_custom}\n"
+    )
+    assert result.stderr == "Masked: EMAIL 1, TERM 2\n"
+    assert llm_endpoint.requests == []
+    assert note.read_text() == original
+
+    result = runner.invoke(cli, command)
+
+    assert result.exit_code == 0, result.output
+    [request] = llm_endpoint.requests
+    system, user = json.loads(request.body)["messages"]
+    assert masked_custom in system["content"].splitlines()
+    assert user["content"] == masked_transcript
+    for value in (b"Casey Stone", b"Acme", b"release@example.test"):
+        assert value not in request.body
+
+
+@pytest.mark.parametrize("contents", [None, b"\xff"])
+def test_masked_preview_refuses_a_custom_file_it_cannot_read(
+    contents, runner, tmp_path, monkeypatch, llm_endpoint
+):
+    _use_endpoint(monkeypatch, llm_endpoint)
+    note = tmp_path / "meeting.md"
+    note.write_text(_NOTE)
+    instructions = tmp_path / "recap.md"
+    if contents is not None:
+        instructions.write_bytes(contents)
+
+    result = runner.invoke(
+        cli, ["summarize", str(note), "--template-file", str(instructions), "--show-masked"]
+    )
+
+    assert result.exit_code == 1, result.output
+    assert result.stdout == ""
+    assert "Could not read the summary template as UTF-8." in result.stderr
+    assert llm_endpoint.requests == []
+    assert note.read_text() == _NOTE
 
 
 def test_custom_selection_without_a_file_reports_how_to_configure_it(
@@ -285,21 +342,57 @@ def test_custom_selection_without_a_file_reports_how_to_configure_it(
     assert note.read_text() == _NOTE
 
 
-def test_an_unparsable_custom_reply_is_not_echoed(runner, tmp_path, monkeypatch, fake_llama_server):
-    template = tmp_path / "recap.md"
-    private_text = "Prioritize reviews for release@example.test."
-    template.write_text(private_text)
-    note = tmp_path / "meeting.md"
-    note.write_text(_NOTE)
+def _serve_unparsable_replies(monkeypatch, fake_llama_server):
     monkeypatch.setenv("TAPEBACK_LLM_PROVIDER", "local")
     monkeypatch.setenv("TAPEBACK_LLM_LOCAL_SERVER", str(fake_llama_server.binary))
     monkeypatch.setenv("TAPEBACK_LLM_LOCAL_MODEL", str(fake_llama_server.model))
-    monkeypatch.setenv("FAKE_LLAMA_REPLIES", f"{private_text}\x1e{private_text}")
+    monkeypatch.setenv(
+        "FAKE_LLAMA_REPLIES", "Not JSON.\x1ePrioritize reviews for release@example.test."
+    )
 
-    result = runner.invoke(cli, ["summarize", str(note), "--template-file", str(template)])
+
+@pytest.mark.parametrize("custom", [False, True])
+def test_an_unparsable_reply_is_not_echoed_or_chained(
+    custom, runner, tmp_path, monkeypatch, fake_llama_server
+):
+    _serve_unparsable_replies(monkeypatch, fake_llama_server)
+    note = tmp_path / "meeting.md"
+    note.write_text(_NOTE)
+    command = ["summarize", str(note)]
+    if custom:
+        template = tmp_path / "recap.md"
+        template.write_text("Prioritize reviews for release@example.test.")
+        command += ["--template-file", str(template)]
+
+    result = runner.invoke(cli, command)
 
     assert result.exit_code == 1
     assert len(fake_llama_server.requests()) == 2
-    assert str(result.exception) == "Failed to parse LLM response after retry."
-    assert private_text not in result.output
+    assert result.exception is not None
+    assert str(result.exception) == "Failed to parse LLM response after retry (44 characters)."
+    assert result.exception.__cause__ is None
+    assert result.exception.__context__ is None
+    assert "release@example.test" not in result.output
     assert note.read_text() == _NOTE
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg required")
+def test_automatic_summary_warns_without_exposing_the_provider_reply(
+    runner, tmp_path, vault_env, monkeypatch, fake_llama_server, caplog
+):
+    _serve_unparsable_replies(monkeypatch, fake_llama_server)
+    monkeypatch.setenv("TAPEBACK_SUMMARY_TEMPLATE", "standup")
+    audio = tmp_path / "call.wav"
+    create_silent_wav(audio, duration=2.0, sample_rate=48000)
+    model = mock_whisper_transcribe([(0.0, 2.0, "We still need to decide who owns rollout.")])
+
+    with patch("tapeback.transcriber.WhisperModel", return_value=model):
+        result = runner.invoke(cli, ["process", str(audio), "--name", "call", "--no-diarize"])
+
+    assert result.exit_code == 0, result.output
+    assert len(fake_llama_server.requests()) == 2
+    assert "Failed to parse LLM response after retry (44 characters)." in result.stderr
+    assert "release@example.test" not in result.output + caplog.text
+    note = (vault_env / "meetings" / "call.md").read_text()
+    assert "We still need to decide who owns rollout." in note
+    assert "## Summary\n" not in note

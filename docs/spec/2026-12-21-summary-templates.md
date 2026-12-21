@@ -45,4 +45,17 @@ Feature: Select what a meeting summary focuses on
     When I ask to summarize a meeting
     Then no request is sent
     And a manual run leaves the old note alone, while an automatic run keeps the transcript
+
+  Scenario: Preview what a custom template sends
+    Given PII masking is on and a name or address appears in the custom instructions
+    When I run "tapeback summarize NOTE --template-file FILE --show-masked"
+    Then stdout shows the masked transcript and a separate labeled block of masked instructions
+    And both use the same placeholders as a real request, but no request is sent
+    And a missing or unreadable instructions file is reported as an error
+
+  Scenario: A provider repeats an unparsable reply
+    Given a provider returns an unparsable reply on both attempts
+    When I ask for a summary with any template
+    Then the failure reports only the length of the last reply
+    And neither the terminal nor the failure cause carries the reply itself
 ```

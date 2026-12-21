@@ -405,13 +405,15 @@ does not guess them, because guessing would silently rewrite unrelated words.
 `TAPEBACK_MASK_PII=true` is a floor, not a guarantee that the provider sees nothing
 personal.
 
-**Check it before you trust it.** `--show-masked` prints the transcript as it would
-be sent, without the prompt. It needs no API key and sends nothing:
+**Check it before you trust it.** `--show-masked` prints what would be sent to the
+provider: the transcript and, with a custom template, its instructions in a
+separate block. It needs no API key and sends nothing. It reports an error if the
+custom file can't be read.
 
 ```bash
 tapeback summarize notes.md --show-masked
 # stderr: Masked: EMAIL 1, TERM 4
-# stdout: the transcript that would go to the provider (without template instructions)
+# stdout: the transcript, followed by custom instructions if selected
 ```
 
 The tally counts distinct values, not occurrences. The payload goes to stdout and
@@ -439,7 +441,7 @@ tapeback start --no-summarize      # skip LLM summary
 tapeback process meeting.mp3 --name "weekly-standup"
 tapeback summarize notes.md --provider anthropic --model claude-opus-5-5
 tapeback summarize notes.md --provider local   # a model on this machine, no key
-tapeback summarize notes.md --show-masked   # print the transcript, send nothing
+tapeback summarize notes.md --show-masked   # preview what would be sent, send nothing
 tapeback setup                     # in a terminal, asks; then says where each setting comes from
 tapeback setup --no-diarize --summarize     # writes ~/.config/tapeback/.env, other lines kept
 tapeback voices learn meetings/2026-11-26_20-00-00.md "Speaker 2=Anna" "Speaker 3=Boris"

@@ -22,6 +22,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **`tapeback status` and the tray no longer end a recording** whose recorder had died, and a stop from another terminal no longer races the one in progress.
 - **A recording stopped within its first second says so in one line** instead of a traceback blaming the devices.
 - **A recording whose processing fails says so in one line** with where its audio stays, instead of a traceback; the run log keeps the error.
+- Summary errors report the reply length without printing its text. The masking preview also shows custom instructions without sending them.
 
 ## [0.11.0] — 2026-11-25
 
