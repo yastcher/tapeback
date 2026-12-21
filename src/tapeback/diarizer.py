@@ -280,6 +280,8 @@ def _find_speaker_for_time(
     start: float,
     end: float,
     diarization_segments: list[DiarizationSegment],
+    *,
+    nearest: bool = True,
 ) -> str | None:
     """Find the pyannote speaker with most overlap for a time range."""
     best_speaker = None
@@ -292,7 +294,7 @@ def _find_speaker_for_time(
             best_speaker = dseg.speaker
 
     # No overlap — find nearest segment
-    if best_speaker is None:
+    if nearest and best_speaker is None:
         mid = (start + end) / 2
         min_dist = float("inf")
         for dseg in diarization_segments:
@@ -307,6 +309,8 @@ def _find_speaker_for_time(
 def _resegment_by_words(
     segment: Segment,
     diarization_segments: list[DiarizationSegment],
+    *,
+    nearest: bool = True,
 ) -> list[tuple[Segment, str | None]]:
     """Split a segment into sub-segments at diarization speaker boundaries.
 
@@ -315,19 +319,26 @@ def _resegment_by_words(
     (`_fold_short_runs`). Returns list of (sub_segment, pyannote_speaker) tuples.
     """
     if not segment.words:
-        speaker = _find_speaker_for_time(segment.start, segment.end, diarization_segments)
+        speaker = _find_speaker_for_time(
+            segment.start, segment.end, diarization_segments, nearest=nearest
+        )
         return [(segment, speaker)]
 
     runs: list[tuple[str | None, list[Word]]] = []
     for word in segment.words:
-        speaker = _find_speaker_for_time(word.start, word.end, diarization_segments)
+        speaker = _find_speaker_for_time(
+            word.start, word.end, diarization_segments, nearest=nearest
+        )
         if runs and runs[-1][0] == speaker:
             runs[-1][1].append(word)
         else:
             runs.append((speaker, [word]))
 
     result: list[tuple[Segment, str | None]] = []
-    for speaker, words in _fold_short_runs(runs):
+    # Do not fold unmatched room speech into the nearest numbered speaker.
+    if nearest or all(speaker is not None for speaker, _ in runs):
+        runs = _fold_short_runs(runs)
+    for speaker, words in runs:
         text = "".join(w.word for w in words).strip()
         if text:
             result.append(
@@ -387,6 +398,7 @@ def _resolve_speaker_label(
     speaker_order: list[str],
     user_speaker: str | None,
     names: Mapping[str, str],
+    numbered_label: str,
 ) -> str:
     """Pick a display label for a pyannote speaker, honouring channel override: a known
     voice's name, else "Speaker N" counted among the speakers without one."""
@@ -398,7 +410,7 @@ def _resolve_speaker_label(
         return names[pyannote_speaker]
     unnamed = [s for s in speaker_order if s != user_speaker and s not in names]
     idx = unnamed.index(pyannote_speaker) + 1 if pyannote_speaker in unnamed else len(unnamed) + 1
-    return const.SPEAKER_LABEL_FMT.format(idx)
+    return numbered_label.format(idx)
 
 
 def _classify_sub_segment(
@@ -427,6 +439,8 @@ def assign_speakers(
     user_speaker: str | None = None,
     stereo_wav: Path | None = None,
     names: Mapping[str, str] | None = None,
+    *,
+    room: bool = False,
 ) -> list[Segment]:
     """Assign speaker labels to each Segment based on channel energy + pyannote.
 
@@ -441,11 +455,15 @@ def assign_speakers(
     - mic-dominant or user_speaker -> "You"
     - a pyannote speaker in names -> that name (a known voice)
     - Others -> "Speaker 1", "Speaker 2", ... (numbered by appearance order)
+    - Room pass -> "Room N", or "Room" when none of the turns match
 
     Does NOT mutate input segments — creates new ones.
     """
     if not diarization_segments:
-        return list(segments)
+        return (
+            [replace(s, speaker=const.SPEAKER_ROOM) for s in segments] if room else list(segments)
+        )
+    numbered_label = const.SPEAKER_ROOM_LABEL_FMT if room else const.SPEAKER_LABEL_FMT
 
     stereo_data: tuple[np.ndarray, np.ndarray, int] | None = None
     if stereo_wav is not None:
@@ -456,17 +474,24 @@ def assign_speakers(
     result: list[Segment] = []
 
     for seg in segments:
-        for sub_seg, pyannote_speaker in _resegment_by_words(seg, diarization_segments):
+        for sub_seg, pyannote_speaker in _resegment_by_words(
+            seg, diarization_segments, nearest=not room
+        ):
             if pyannote_speaker and pyannote_speaker not in speaker_order:
                 speaker_order.append(pyannote_speaker)
 
             channel = _classify_sub_segment(sub_seg, stereo_data)
             if pyannote_speaker:
                 label: str | None = _resolve_speaker_label(
-                    pyannote_speaker, channel, speaker_order, user_speaker, names or {}
+                    pyannote_speaker,
+                    channel,
+                    speaker_order,
+                    user_speaker,
+                    names or {},
+                    numbered_label,
                 )
             else:
-                label = _label_from_channel_only(channel)
+                label = const.SPEAKER_ROOM if room else _label_from_channel_only(channel)
 
             result.append(replace(sub_seg, speaker=label))
 

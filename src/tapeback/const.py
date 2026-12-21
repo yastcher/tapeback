@@ -3,6 +3,8 @@
 # Speaker labels
 SPEAKER_YOU = "You"
 SPEAKER_OTHER = "Other"
+SPEAKER_ROOM = "Room"
+SPEAKER_ROOM_LABEL_FMT = "Room {}"
 SPEAKER_LABEL_FMT = "Speaker {}"
 # A name stands in the note as `**Name:**` and in the masker's comma-separated terms: a
 # name holding one of these would break the line or the list.

@@ -17,9 +17,9 @@ Works with any video call platform: Google Meet, Zoom, Teams, Telegram, Discord,
 - **Platform-agnostic**: captures OS-level audio, works with any app
 - **Local transcription**: faster-whisper on CPU or CUDA GPU (default)
 - **Optional remote STT**: set `TAPEBACK_STT_BACKEND=openai` to use a remote transcription backend instead of local Whisper. OpenAI is the only remote backend today (requires `tapeback[stt]` + `TAPEBACK_STT_API_KEY`; meeting audio leaves the machine). Uploads retry on timeouts/transient errors with status heartbeats; finished chunks are cached so `tapeback process` on the same WAV only re-uploads what is missing.
-- **Speaker diarization**: pyannote identifies who said what
+- **Speaker diarization**: pyannote tells remote voices apart. With `--diarize-mic` it also separates [the people in the room](#room-speakers)
 - **Known voices by name**: a speaker whose voice matches a voice profile is named in the note, and your own side can carry your name instead of "You" ([details](#speaker-names))
-- **Stereo channel separation**: your mic (left) vs. others (right) for accurate "You" attribution
+- **Stereo channel separation**: the mic is on the left, system audio on the right
 - **Says when the other side is not recorded**: while you record, it names a meeting app that plays to an output tapeback does not record, with the command that moves it ([details](#the-other-side-is-missing-from-the-note))
 - **Survives a recorder that dies**: a recorder that stops mid-meeting is restarted, and the note says where a channel was not recorded ([details](#a-recorder-stopped-during-the-meeting))
 - **Obsidian-native output**: Markdown with YAML frontmatter, wikilinks to audio files
@@ -217,10 +217,23 @@ or its words go to the nearest speaker, instead of showing up as a speaker of it
 > [below](#transcription-is-suddenly-very-slow-and-the-gpu-is-not-even-hot)). It
 > prints the device it chose and its progress through the recording.
 
+### Room speakers
+
+For an in-person or hybrid meeting, run `tapeback start --diarize-mic`.
+Reprocess a stereo WAV with `tapeback process meeting.wav --diarize-mic`.
+Set `TAPEBACK_DIARIZE_MIC=true` to use it by default, including from the tray. You can
+also set it when running `tapeback stop`; an opt-in at start carries over to stop.
+
+The mic is `Room 1`, `Room 2` and so on instead of `You`. Speech without a matching
+voice is just `Room`. The system audio keeps its own labels. This can add a second
+local pyannote pass, so it is off by default. It needs the setup above and a
+transcription model that supports local diarization. `--no-diarize` turns both local
+passes off. A mono recording or live note works as before.
+
 ### Speaker names
 
-Your side of the call is "You"; set `TAPEBACK_YOUR_NAME` to have your own name there
-instead, in the note and in its summary.
+With the default microphone mode, set `TAPEBACK_YOUR_NAME` to use your own name
+instead of "You" in the note and summary.
 
 A remote speaker whose voice tapeback knows goes by name. Voice profiles live in
 `~/.local/share/tapeback/voices/profiles.json`, readable by you alone: each holds a
@@ -238,16 +251,16 @@ tapeback voices learn ~/tapeback/meetings/2026-11-26_20-00-00.md "Speaker 2=Anna
 ```
 
 The note says Anna and Boris from then on, and their voices are kept. You can also rename
-the speakers in the note yourself and give the note alone: every name in it is learned,
-the known ones gaining a sample from this call, which helps when someone's microphone
-changes. The note's recording in the vault is diarized again, which takes about as long as
-the first time. `tapeback voices list` shows who is known, and `tapeback voices forget
+remote speakers in the note yourself and give the note alone. Do not use renamed room
+speakers for learning: it uses the system audio. Known voices gain a sample, which helps
+when someone's microphone changes. The system audio is diarized again.
+`tapeback voices list` shows who is known, and `tapeback voices forget
 Anna` deletes a voice.
 
-Names come only from the stereo pipeline's diarization: a mono recording, a remote STT
-backend's own speakers and the live note get none. A voice profile is biometric data, it
-identifies a person by their voice: keep profiles of people who agreed to it, as
-data-protection law may require (GDPR art. 9).
+Only the system-audio pass of the stereo pipeline matches names. Room and mono speakers,
+a remote STT model's own speakers and live notes do not match profiles. A voice profile
+is biometric data: keep profiles of people who agreed to it, as data-protection law may
+require (GDPR art. 9).
 
 ## LLM summarization
 
@@ -436,9 +449,11 @@ tapeback voices forget <NAME>      Delete a person's voice profile
 
 ```bash
 tapeback start --no-live           # one-shot override: skip live transcription even if TAPEBACK_LIVE=true
-tapeback start --no-diarize        # skip speaker identification
+tapeback start --no-diarize        # skip local speaker identification
+tapeback start --diarize-mic       # tell room speakers apart after recording
 tapeback start --no-summarize      # skip LLM summary
 tapeback process meeting.mp3 --name "weekly-standup"
+tapeback process meeting.wav --diarize-mic   # for a stereo recording
 tapeback summarize notes.md --provider anthropic --model claude-opus-5-5
 tapeback summarize notes.md --provider local   # a model on this machine, no key
 tapeback summarize notes.md --show-masked   # preview what would be sent, send nothing
@@ -578,7 +593,8 @@ setting may start with `~`, your home directory.
 
 | Variable | Default | Description |
 |---|---|---|
-| `TAPEBACK_DIARIZE` | `true` | Enable speaker diarization |
+| `TAPEBACK_DIARIZE` | `true` | Enable local speaker diarization |
+| `TAPEBACK_DIARIZE_MIC` | `false` | Also separate [room speakers](#room-speakers) on the mic |
 | `TAPEBACK_HF_TOKEN` | *(empty)* | HuggingFace token ([setup](#speaker-diarization)) |
 | `TAPEBACK_MAX_SPEAKERS` | *(auto)* | Maximum number of speakers |
 | `TAPEBACK_CLUSTERING_THRESHOLD` | *(pyannote default)* | Speaker-clustering threshold passed to pyannote. Lower splits speakers more readily, higher merges them |

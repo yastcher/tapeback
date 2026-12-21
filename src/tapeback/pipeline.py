@@ -17,6 +17,7 @@ from tapeback import _session, const
 from tapeback._gpu import free_gpu_memory, sample_gpu
 from tapeback._lazy import load_transcriber
 from tapeback._runlog import run_log
+from tapeback._speaker_name import is_room_label
 from tapeback._stt_caps import allows_local_diarize
 from tapeback._takes import merge_takes
 from tapeback._timing import stage_timer
@@ -100,6 +101,9 @@ def stop_and_process(
 
     on_status("Stopping recording...")
     session = recorder.stop()
+    diarize = diarize and session.get("diarize", True)
+    if "diarize_mic" in session:
+        settings = settings.model_copy(update={"diarize_mic": session["diarize_mic"]})
     output_dir = _session.directory(session)
     session_name = output_dir.name
 
@@ -202,11 +206,14 @@ def process_file(
 
 def is_stereo(audio_path: Path) -> bool:
     """Check if an audio file is a stereo WAV."""
+    return _get_stereo_source(audio_path) is not None
+
+
+def _get_stereo_source(audio_path: Path) -> Path | None:
     try:
-        return get_channel_count(audio_path) == const.STEREO_CHANNELS
-    except Exception:  # noqa: S110 — non-WAV or unreadable files are expected
-        pass
-    return False
+        return audio_path if get_channel_count(audio_path) == const.STEREO_CHANNELS else None
+    except Exception:  # A non-WAV or unreadable file is handled by the mono path.
+        return None
 
 
 def process_stereo_file(
@@ -217,11 +224,7 @@ def process_stereo_file(
     diarize: bool,
     on_status: StatusCallback = _noop_status,
 ) -> tuple[list[Segment], dict[str, str | float]]:
-    """Process a stereo WAV through the dual-channel pipeline.
-
-    Returns (segments, info): the mic is the user's name, "You" unless they set one; the
-    monitor is a known voice's name or "Speaker N" when diarized, "Other" when not.
-    """
+    """Process a stereo WAV with optional, independent room-speaker labels."""
     with stage_timer("load channels", on_status):
         mic_raw, monitor_raw, raw_sr = load_stereo_channels(stereo_path)
     monitor_silent = is_silent_throughout(monitor_raw, raw_sr)
@@ -269,33 +272,24 @@ def process_stereo_file(
     monitor_segments = filter_silent_segments(monitor_segments, monitor_raw, raw_sr)
 
     want_diarize = diarize and settings.diarize
-    if want_diarize and monitor_silent:
-        # Silence has nobody to tell apart, and on a CPU pyannote takes longer than the
-        # recording over it.
-        on_status("Skipping diarization: the system audio is silent.")
-        want_diarize = False
-    if want_diarize and not allows_local_diarize(settings.stt_backend, settings.stt_model):
-        on_status(
-            "Skipping local diarization — remote STT model "
-            f"'{settings.stt_model}' provides text only or remote speakers."
-        )
-        want_diarize = False
-
+    room = want_diarize and settings.diarize_mic and bool(mic_segments)
     diarized = False
-    if want_diarize and settings.hf_token.get_secret_value():
-        if not diarization_available():
-            on_status(
-                "Warning: pyannote-audio not installed, skipping diarization. "
-                "Install with: uv pip install tapeback[diarize]"
-            )
-        else:
+    room_turns: list[DiarizationSegment] = []
+    if want_diarize and _can_diarize_stereo(settings, room, monitor_silent, on_status):
+        if not monitor_silent:
             on_status("Diarizing speakers...")
             with stage_timer("diarize", on_status):
                 diarization = _diarize(settings, monitor_16k, on_status)
                 turns = merge_speakers_by_voice(diarization)
-                names = _known_speakers(turns, diarization, on_status)
+                names = _known_speakers(turns, diarization, on_status, room=room)
                 monitor_segments = assign_speakers(monitor_segments, turns, names=names)
             diarized = True
+        if room:
+            on_status("Diarizing room speakers...")
+            with stage_timer("diarize mic", on_status):
+                room_turns = merge_speakers_by_voice(_diarize(settings, mic_16k, on_status))
+    if room:
+        mic_segments = assign_speakers(mic_segments, room_turns, room=True)
 
     # Remote diarize already set speaker labels; channel fallback only when unset.
     if not diarized and monitor_segments and monitor_segments[0].speaker is None:
@@ -315,8 +309,38 @@ def process_stereo_file(
     return _with_your_name(merged, settings), info
 
 
+def _can_diarize_stereo(
+    settings: Settings, room: bool, monitor_silent: bool, on_status: StatusCallback
+) -> bool:
+    if monitor_silent:
+        on_status("Skipping diarization: the system audio is silent.")
+        if not room:
+            return False
+    if not allows_local_diarize(settings.stt_backend, settings.stt_model):
+        on_status(
+            "Skipping local diarization — remote STT model "
+            f"'{settings.stt_model}' provides text only or remote speakers."
+        )
+        return False
+    if not settings.hf_token.get_secret_value():
+        if room:
+            on_status("Warning: set TAPEBACK_HF_TOKEN to diarize the microphone.")
+        return False
+    if not diarization_available():
+        on_status(
+            "Warning: pyannote-audio not installed, skipping diarization. "
+            "Install with: uv pip install tapeback[diarize]"
+        )
+        return False
+    return True
+
+
 def _known_speakers(
-    turns: list[DiarizationSegment], diarization: Diarization, on_status: StatusCallback
+    turns: list[DiarizationSegment],
+    diarization: Diarization,
+    on_status: StatusCallback,
+    *,
+    room: bool = False,
 ) -> dict[str, str]:
     """The speakers whose voices are in the voice profiles, by name.
 
@@ -328,6 +352,8 @@ def _known_speakers(
         if not profiles:
             return {}
         names, closest = name_speakers(turns, diarization.voices, profiles)
+        if room:
+            names = {label: name for label, name in names.items() if not is_room_label(name)}
     except ProfileError as exc:
         on_status(f"Warning: voice profiles not used: {exc}")
         return {}
@@ -465,16 +491,6 @@ def _diarize(settings: Settings, audio_path: Path, on_status: StatusCallback) ->
             return Diarizer(settings, on_status).diarize(audio_path)
     finally:
         free_gpu_memory()
-
-
-def _get_stereo_source(audio_path: Path) -> Path | None:
-    """Return audio_path if it's a stereo WAV, else None."""
-    try:
-        if get_channel_count(audio_path) == const.STEREO_CHANNELS:
-            return audio_path
-    except Exception:  # noqa: S110 — non-stereo or unreadable files are expected
-        pass
-    return None
 
 
 def _maybe_summarize(md_path: Path, settings: Settings, on_status: StatusCallback) -> None:

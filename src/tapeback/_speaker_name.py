@@ -9,6 +9,16 @@ from tapeback import const
 _NUMBERED_LABEL = re.compile(
     re.escape(const.SPEAKER_LABEL_FMT).replace(r"\{\}", r"\d+"), re.IGNORECASE
 )
+_ROOM_LABEL = re.compile(
+    re.escape(const.SPEAKER_ROOM_LABEL_FMT).replace(r"\{\}", r"\d+"), re.IGNORECASE
+)
+
+
+def is_room_label(name: str) -> bool:
+    """A microphone label, not a name a voice can go by."""
+    return (
+        name.casefold() == const.SPEAKER_ROOM.casefold() or _ROOM_LABEL.fullmatch(name) is not None
+    )
 
 
 def speaker_name_problem(name: str, *, reserved: Iterable[str] = ()) -> str | None:

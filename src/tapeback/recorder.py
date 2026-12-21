@@ -303,6 +303,8 @@ class Recorder:
                 "devices": devices,
                 "takes": takes,
             }
+            if not settings.diarize or settings.diarize_mic:
+                session.update(diarize=settings.diarize, diarize_mic=settings.diarize_mic)
             with _session.locked(self._lock_file):
                 _session.write_session(self._session_file, session)
 

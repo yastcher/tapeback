@@ -11,6 +11,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 <!-- Subsections in order: Security / Added / Changed / Fixed / Removed / Docs. -->
 
 ### Added
+- Add `--diarize-mic` to tell room speakers apart in stereo recordings.
 - Pick a summary template for standups, customer calls, or project updates. You can also give tapeback a text file with your own instructions. The note keeps the same sections.
 
 ### Changed
