@@ -19,7 +19,7 @@ Works with any video call platform: Google Meet, Zoom, Teams, Telegram, Discord,
 - **Optional remote STT**: set `TAPEBACK_STT_BACKEND=openai` to use a remote transcription backend instead of local Whisper. OpenAI is the only remote backend today (requires `tapeback[stt]` + `TAPEBACK_STT_API_KEY`; meeting audio leaves the machine). Uploads retry on timeouts/transient errors with status heartbeats; finished chunks are cached so `tapeback process` on the same WAV only re-uploads what is missing.
 - **Speaker diarization**: pyannote tells remote voices apart. With `--diarize-mic` it also separates [the people in the room](#room-speakers)
 - **Known voices by name**: a speaker whose voice matches a voice profile is named in the note, and your own side can carry your name instead of "You" ([details](#speaker-names))
-- **Stereo channel separation**: the mic is on the left, system audio on the right
+- **Stereo channel separation**: your mic (left) vs. others (right) for "You" attribution by default
 - **Says when the other side is not recorded**: while you record, it names a meeting app that plays to an output tapeback does not record, with the command that moves it ([details](#the-other-side-is-missing-from-the-note))
 - **Survives a recorder that dies**: a recorder that stops mid-meeting is restarted, and the note says where a channel was not recorded ([details](#a-recorder-stopped-during-the-meeting))
 - **Obsidian-native output**: Markdown with YAML frontmatter, wikilinks to audio files
@@ -229,6 +229,9 @@ voice is just `Room`. The system audio keeps its own labels. This can add a seco
 local pyannote pass, so it is off by default. It needs the setup above and a
 transcription model that supports local diarization. `--no-diarize` turns both local
 passes off. A mono recording or live note works as before.
+
+The summary keeps room labels separate from names. An unidentified room speaker can
+leave a task under "Unknown". Explicit mask terms still apply to the note and its labels.
 
 ### Speaker names
 
