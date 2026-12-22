@@ -16,7 +16,12 @@ from pathlib import Path
 from typing import Any
 
 from tapeback import _resume, const
-from tapeback._stt_caps import openai_capabilities_for
+from tapeback._stt_caps import (
+    OPENAI_LEGACY_STT_MODELS,
+    LegacyOpenAIModelUnavailable,
+    openai_capabilities_for,
+    openai_stt_deprecation_notice,
+)
 from tapeback._stt_media import (
     _MAX_UPLOAD,
     _ChunkPlan,
@@ -32,6 +37,7 @@ from tapeback._stt_openai_chunks import (
     transcribe_chunks_sequential,
 )
 from tapeback._stt_openai_fmt import (
+    _detected_language_hint,
     _info_from_response,
     _keywords_from_hotwords,
     _segments_from_diarized,
@@ -81,6 +87,7 @@ class OpenAITranscriber:
         self._api_key = _resolve_api_key(settings)
         self._model = settings.stt_model
         self._caps = openai_capabilities_for(self._model)
+        self._legacy_notice = openai_stt_deprecation_notice(self._model)
         self._client: Any | None = None
 
     def describe(self) -> str:
@@ -101,6 +108,9 @@ class OpenAITranscriber:
         language_override: str | None = None,
     ) -> tuple[list[Segment], dict[str, str | float | bool]]:
         """Transcribe one audio file via OpenAI Audio Transcriptions."""
+        if self._legacy_notice is not None:
+            on_status(self._legacy_notice)
+            self._legacy_notice = None
         key = self._resume_key(audio_path, stage)
         if key is not None:
             cached = _resume.load(key, _resume.resume_dir(self._settings))
@@ -146,8 +156,7 @@ class OpenAITranscriber:
                 monitor_16k, stage="transcribe monitor", on_status=on_status
             )
 
-        detected = monitor_info.get("language")
-        mic_language = str(detected) if detected else None
+        mic_language = _detected_language_hint(monitor_info)
 
         mic_segments: list[Segment] = []
         mic_info: dict[str, str | float | bool] = {}
@@ -338,7 +347,6 @@ class OpenAITranscriber:
         return segments, info
 
     def _call_api(self, mp3_path: Path, *, language: str | None, duration: float) -> Any:
-        client = self._openai_client()
         kwargs: dict[str, Any] = {"model": self._model}
         extra_body: dict[str, Any] = {}
 
@@ -368,5 +376,20 @@ class OpenAITranscriber:
         if extra_body:
             create_kwargs["extra_body"] = extra_body
 
+        return self._post_transcription(mp3_path, create_kwargs)
+
+    def _post_transcription(self, mp3_path: Path, create_kwargs: dict[str, Any]) -> Any:
+        client = self._openai_client()
+        from openai import APIStatusError  # Optional SDK, loaded by _openai_client.
+
         with mp3_path.open("rb") as audio_file:
-            return client.audio.transcriptions.create(file=audio_file, **create_kwargs)
+            try:
+                return client.audio.transcriptions.create(file=audio_file, **create_kwargs)
+            except APIStatusError as exc:
+                if (
+                    self._model in OPENAI_LEGACY_STT_MODELS
+                    and exc.status_code in (400, 404)
+                    and exc.code == "model_not_found"
+                ):
+                    raise LegacyOpenAIModelUnavailable(self._model) from None
+                raise

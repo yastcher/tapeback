@@ -16,7 +16,7 @@ Works with any video call platform: Google Meet, Zoom, Teams, Telegram, Discord,
 - **Live transcription** (opt-in): read the transcript while the meeting is still going — Whisper transcribes in the background every 60 seconds (set `TAPEBACK_LIVE=true`)
 - **Platform-agnostic**: captures OS-level audio, works with any app
 - **Local transcription**: faster-whisper on CPU or CUDA GPU (default)
-- **Optional remote STT**: set `TAPEBACK_STT_BACKEND=openai` to use a remote transcription backend instead of local Whisper. OpenAI is the only remote backend today (requires `tapeback[stt]` + `TAPEBACK_STT_API_KEY`; meeting audio leaves the machine). Uploads retry on timeouts/transient errors with status heartbeats; finished chunks are cached so `tapeback process` on the same WAV only re-uploads what is missing.
+- **Optional remote STT**: set `TAPEBACK_STT_BACKEND=openai` to use a remote transcription backend instead of local Whisper. OpenAI is the only remote backend today (requires `tapeback[stt]` + `TAPEBACK_STT_API_KEY`; meeting audio leaves the machine). Uploads retry on timeouts or transient errors. Finished chunks are cached against the prepared audio and settings.
 - **Speaker diarization**: pyannote tells remote voices apart. With `--diarize-mic` it also separates [the people in the room](#room-speakers)
 - **Known voices by name**: a speaker whose voice matches a voice profile is named in the note, and your own side can carry your name instead of "You" ([details](#speaker-names))
 - **Stereo channel separation**: your mic (left) vs. others (right) for "You" attribution by default
@@ -391,6 +391,20 @@ on masking.
 PII masking cannot apply there — it only rewrites text before summarization.
 Keep the default (`local`) unless you accept that trade-off.
 
+If you opt into OpenAI without choosing a model, tapeback uses `gpt-transcribe`.
+It keeps the microphone and system-audio channels separate. Each block starts at
+its upload's time offset, not the time of a particular word. OpenAI does not
+return word timings or speaker labels for this model, so local diarization is
+skipped. For word timings and speaker labels, use local Whisper and [set up
+pyannote](#speaker-diarization).
+
+OpenAI [plans to retire `whisper-1` and `gpt-4o-transcribe-diarize` on February 26,
+2027](https://developers.openai.com/api/docs/deprecations#upcoming-deprecations).
+An explicit choice of either still uses that model while OpenAI accepts it.
+Remove the model override or set `TAPEBACK_STT_MODEL=gpt-transcribe` for cloud text.
+To switch to local timing and diarization instead, set `TAPEBACK_STT_BACKEND=local`
+and remove the cloud model override.
+
 ```bash
 TAPEBACK_MASK_PII=true
 ```
@@ -535,7 +549,7 @@ setting may start with `~`, your home directory.
 | Variable | Default | Description |
 |---|---|---|
 | `TAPEBACK_STT_BACKEND` | `local` | `local` (faster-whisper on this machine) or a remote backend id. Today: `openai` (OpenAI Audio Transcriptions API). Remote STT requires `tapeback[stt]` (or `tapeback[llm]`, which also installs the openai SDK) and `TAPEBACK_STT_API_KEY` (falls back to `OPENAI_API_KEY`, or `TAPEBACK_LLM_API_KEY` with `TAPEBACK_LLM_PROVIDER=openai`); meeting audio then leaves the machine |
-| `TAPEBACK_STT_MODEL` | *(backend default)* | Model for the active STT backend. **Local** default `large-v3-turbo` (`tiny`/`base`/`small`/`medium`/`large-v3-turbo`). **OpenAI** default `whisper-1` (timestamps + local pyannote; size-limited chunks only). Also: `gpt-transcribe` (modern text quality; local diarize skipped; soft target ≤600s per upload, hard API cap 1500s), `gpt-4o-transcribe-diarize` (remote speakers; local diarize skipped; soft target ≤600s, hard API cap 1400s). Speaker labels from `gpt-4o-transcribe-diarize` may not stay consistent across separately uploaded chunks on long recordings. Long meetings are sliced under the 25 MiB size cap, the soft target, and the hard API duration cap. Deprecated alias: `TAPEBACK_WHISPER_MODEL` |
+| `TAPEBACK_STT_MODEL` | *(backend default)* | Model for the active STT backend. **Local** default `large-v3-turbo` (`tiny`/`base`/`small`/`medium`/`large-v3-turbo`). **OpenAI** default `gpt-transcribe` (text and upload offsets, no diarization; target up to 600 s per upload, capped at 1500 s). Explicit legacy choices until OpenAI retires them: `whisper-1` (word timings and local diarization) and `gpt-4o-transcribe-diarize` (remote speaker labels, which may change between chunks). Deprecated local-only alias: `TAPEBACK_WHISPER_MODEL` |
 | `TAPEBACK_STT_API_KEY` | *(empty)* | API key for remote STT. Falls back to `OPENAI_API_KEY` then the LLM OpenAI key |
 | `TAPEBACK_STT_CONCURRENCY` | `4` | Max parallel uploads when a long recording is sliced (not used for the diarize model, which uploads slices sequentially) |
 | `TAPEBACK_STT_TIMEOUT` | `900` | Read/write timeout (seconds) for each remote STT HTTP request. Connect timeout is fixed at 10s. Needs to be long enough for diarize slices (~10 min of audio often needs several minutes of server time). App-level retries are separate from the OpenAI SDK (SDK retries are disabled). |

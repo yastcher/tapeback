@@ -65,7 +65,7 @@ def test_settings_defaults(tmp_vault):
 
 def test_settings_stt_backend_openai_default_model(tmp_vault):
     s = Settings(vault_path=tmp_vault, stt_backend="openai")
-    assert s.stt_model == "whisper-1"
+    assert s.stt_model == "gpt-transcribe"
 
 
 def test_settings_stt_backend_from_env(monkeypatch, vault_env):

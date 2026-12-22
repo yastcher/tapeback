@@ -8,12 +8,11 @@ from typing import get_args
 
 import click
 
-from tapeback import _user_env, const
+from tapeback import _stt_caps, _user_env, const
 from tapeback._llama_server import find_binary, model_name
 from tapeback._llm import ENDPOINT, LOCAL, endpoint_address, has_api_key
 from tapeback._monitor_watch import MonitorWatch
 from tapeback._recorder_watch import RecorderWatch
-from tapeback._stt_caps import allows_local_diarize, openai_capabilities_for
 from tapeback.cli_voices import voices
 from tapeback.recorder import (
     NoActiveRecording,
@@ -196,15 +195,10 @@ def stop() -> None:
 def process(
     audio_file: str, name: str | None, no_diarize: bool, no_summarize: bool, diarize_mic: bool
 ) -> None:
-    """Process an existing audio file (mp3, m4a, ogg, wav).
+    """Transcribe an audio file (mp3, m4a, ogg, wav) to a Markdown note.
 
-    Transcribes the file, identifies speakers, generates an LLM summary,
-    and saves everything as a Markdown note in your vault.
-
-    \b
-    Stereo WAV files (from tapeback start) use the dual-channel pipeline
-    with per-channel transcription and speaker attribution.
-    All other files use mono processing.
+    Stereo WAVs use both channels; other files use mono. Speaker labels depend
+    on the transcription model and diarization settings.
 
     \b
     Examples:
@@ -217,14 +211,17 @@ def process(
 
     from tapeback.pipeline import process_file
 
-    process_file(
-        Path(audio_file),
-        settings,
-        name=name,
-        diarize=not no_diarize,
-        do_summarize=not no_summarize,
-        on_status=_echo_status,
-    )
+    try:
+        process_file(
+            Path(audio_file),
+            settings,
+            name=name,
+            diarize=not no_diarize,
+            do_summarize=not no_summarize,
+            on_status=_echo_status,
+        )
+    except _stt_caps.LegacyOpenAIModelUnavailable as exc:
+        raise click.ClickException(str(exc)) from None
 
 
 @cli.command()
@@ -395,10 +392,10 @@ def _env_name(field: str) -> str:
 
 def _speakers_elsewhere(settings: Settings) -> str | None:
     """Why local diarization does not run with the STT model in use; None if it does."""
-    if allows_local_diarize(settings.stt_backend, settings.stt_model):
+    if _stt_caps.allows_local_diarize(settings.stt_backend, settings.stt_model):
         return None
     model = settings.stt_model
-    if settings.stt_backend == "openai" and openai_capabilities_for(model).remote_diarize:
+    if settings.stt_backend == "openai" and _stt_caps.openai_capabilities_for(model).remote_diarize:
         return f"speakers come from the STT model {model}"
     return f"the STT model {model} gives no timings to tell speakers apart"
 

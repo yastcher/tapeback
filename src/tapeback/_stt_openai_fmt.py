@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any
 
 from tapeback import const
@@ -144,6 +145,12 @@ def _language_from_response(response: Any, fallback: str | None) -> str:
     if language:
         return str(language)
     return fallback or "unknown"
+
+
+def _detected_language_hint(info: Mapping[str, object]) -> str | None:
+    """The display fallback "unknown" is not an input language code."""
+    language = info.get("language")
+    return language if isinstance(language, str) and language and language != "unknown" else None
 
 
 def _info_from_response(
