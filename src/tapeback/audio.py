@@ -2,12 +2,14 @@ import os
 import shutil
 import subprocess
 import wave
+from collections.abc import Callable
 from pathlib import Path
 
 import numpy as np
 
 from tapeback import const
-from tapeback.channel import gate_inactive_regions
+from tapeback.channel import filter_silent_segments, gate_inactive_regions, is_silent_throughout
+from tapeback.models import Segment
 
 _MAX_MERGE_ERROR_CHARS = 500
 
@@ -179,3 +181,93 @@ def gate_wav_inactive(
         wf.setsampwidth(2)
         wf.setframerate(sample_rate)
         wf.writeframes(gated.astype(np.int16).tobytes())
+
+
+# BACKLOG §15: most of the words the mic's floor dropped were louder than -50 dBFS.
+_QUIET_MONITOR_RMS = 100.0
+_RATE = const.SAMPLE_RATE_16K
+_WINDOW = 30 * _RATE
+# Give the detector context beyond the window edges; cut from the same timeline as ASR.
+_CONTEXT = _RATE // 2
+_PCM16_SCALE = 32768.0
+# End a span on a pause, but leave five 32 ms frames for quiet edges of spoken words.
+_PAUSE_MS = 500
+_SPEECH_PAD_MS = 160
+
+
+class _QuietSpeech:
+    """A per-recording cache of bounded windows, only where a quiet answer needs checking."""
+
+    def __init__(self, audio: Path, frames: int, report: Callable[[str], None]) -> None:
+        self._audio = audio
+        self._frames = frames
+        self._report = report
+        self._windows: dict[int, tuple[tuple[int, int], ...]] = {}
+        self._unavailable = False
+
+    def confirm(self, start: float, end: float, rms: float) -> bool:
+        if self._unavailable or rms < _QUIET_MONITOR_RMS:
+            return False
+        first = max(0, int(start * _RATE))
+        last = min(self._frames, int(end * _RATE))
+        if last <= first:
+            return False
+        try:
+            for block in range(first // _WINDOW, (last - 1) // _WINDOW + 1):
+                if block not in self._windows:
+                    self._windows[block] = self._read_window(block)
+                if any(first < stop and last > begin for begin, stop in self._windows[block]):
+                    return True
+        except Exception:
+            # This is extra evidence, not the recorder or transcriber. An unavailable
+            # detector must not discard an otherwise usable note or log SDK internals.
+            self._unavailable = True
+            self._report(
+                "Warning: could not check quiet system audio for speech. "
+                "Using the normal level for the remaining audio."
+            )
+        return False
+
+    def _read_window(self, block: int) -> tuple[tuple[int, int], ...]:
+        offset = max(0, block * _WINDOW - _CONTEXT)
+        with wave.open(str(self._audio), "rb") as wav:
+            if (wav.getnchannels(), wav.getsampwidth(), wav.getframerate()) != (
+                1,
+                const.BYTES_PER_SAMPLE,
+                _RATE,
+            ):
+                raise ValueError("Expected mono 16-bit, 16 kHz audio")
+            if offset >= wav.getnframes():
+                return ()
+            wav.setpos(offset)
+            samples = np.frombuffer(
+                wav.readframes((block + 1) * _WINDOW + _CONTEXT - offset), dtype="<i2"
+            ).astype(np.float32)
+        samples /= _PCM16_SCALE
+        # An ordinary remote STT run should not import faster-whisper and CTranslate2.
+        # A missing local VAD is handled by the optional check in confirm().
+        from faster_whisper.vad import VadOptions, get_speech_timestamps  # noqa: PLC0415
+
+        spans = get_speech_timestamps(
+            samples, VadOptions(min_silence_duration_ms=_PAUSE_MS, speech_pad_ms=_SPEECH_PAD_MS)
+        )
+        return tuple((offset + span["start"], offset + span["end"]) for span in spans)
+
+
+def filter_monitor_segments(
+    segments: list[Segment],
+    raw: np.ndarray,
+    raw_rate: int,
+    normalized: Path,
+    report: Callable[[str], None],
+) -> tuple[list[Segment], bool]:
+    """Filter the remote side and say whether the audio was missing throughout."""
+    speech = _QuietSpeech(normalized, len(raw) * _RATE // raw_rate, report)
+    kept = filter_silent_segments(segments, raw, raw_rate, confirm_quiet=speech.confirm)
+    missing = not kept and is_silent_throughout(raw, raw_rate)
+    if missing:
+        report(
+            "Warning: the system audio is silent for the whole recording, so the other "
+            "side was not recorded."
+        )
+    return kept, missing

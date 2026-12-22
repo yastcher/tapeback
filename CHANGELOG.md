@@ -26,6 +26,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **A recording stopped within its first second says so in one line** instead of a traceback blaming the devices.
 - **A recording whose processing fails says so in one line** with where its audio stays, instead of a traceback; the run log keeps the error.
 - Summary errors report the reply length without printing its text. The masking preview also shows custom instructions without sending them.
+- Keep quiet system-audio words in stereo transcripts when local speech detection supports them. The mic filter is unchanged.
 
 ## [0.11.0] — 2026-11-25
 

@@ -838,6 +838,10 @@ before a call starts too. Both waits are in [Audio](#audio). A recording whose s
 audio was silent throughout says so at the top of its note, and is not diarized. A
 recording started from the tray is not watched yet.
 
+If the other side was recorded quietly, tapeback checks for speech in the finished
+stereo recording before throwing those words away. Very quiet speech can still be
+missed. Raise the meeting app's output volume if it keeps happening.
+
 ### Wrong language or repeated/garbled text on the "You" channel
 
 If the note's `language:` is wrong (e.g. `ja` for an English meeting) or the **You**

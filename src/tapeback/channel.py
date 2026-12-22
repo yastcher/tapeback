@@ -1,6 +1,7 @@
 """Stereo channel analysis — RMS energy, silence detection, speaker identification."""
 
 import wave
+from collections.abc import Callable
 from itertools import pairwise
 from pathlib import Path
 
@@ -43,6 +44,8 @@ def filter_silent_segments(
     channel_samples: np.ndarray,
     sample_rate: int,
     rms_threshold: float = const.SILENCE_RMS_THRESHOLD,
+    *,
+    confirm_quiet: Callable[[float, float, float], bool] | None = None,
 ) -> list[Segment]:
     """Remove segments (or parts of segments) where channel RMS is below threshold.
 
@@ -54,16 +57,21 @@ def filter_silent_segments(
     rebuilds the segment from surviving words. This prevents crosstalk fragments
     like monitor audio bleeding into mic from contaminating real speech segments.
 
-    Segments without word timestamps are filtered at segment level.
+    Segments without word timestamps are filtered at segment level. The monitor can
+    supply a second speech check for spans below the normal level.
     """
     result = []
     for seg in segments:
         if seg.words:
-            kept_words = [
-                w
-                for w in seg.words
-                if _rms_for_range(w.start, w.end, channel_samples, sample_rate) >= rms_threshold
-            ]
+            kept_words = []
+            kept_quiet = False
+            for word in seg.words:
+                rms = _rms_for_range(word.start, word.end, channel_samples, sample_rate)
+                if rms >= rms_threshold:
+                    kept_words.append(word)
+                elif confirm_quiet is not None and confirm_quiet(word.start, word.end, rms):
+                    kept_words.append(word)
+                    kept_quiet = True
             if not kept_words:
                 continue
             result.append(
@@ -73,11 +81,16 @@ def filter_silent_segments(
                     text=" ".join(w.word.strip() for w in kept_words),
                     words=kept_words,
                     speaker=seg.speaker,
+                    source_duration=(
+                        max(seg.source_duration or 0.0, seg.end - seg.start) if kept_quiet else None
+                    ),
                 )
             )
         else:
             rms = _rms_for_range(seg.start, seg.end, channel_samples, sample_rate)
-            if rms >= rms_threshold:
+            if rms >= rms_threshold or (
+                confirm_quiet is not None and confirm_quiet(seg.start, seg.end, rms)
+            ):
                 result.append(seg)
 
     return result

@@ -23,15 +23,14 @@ from tapeback._takes import merge_takes
 from tapeback._timing import stage_timer
 from tapeback.audio import (
     convert_to_mono16k,
+    filter_monitor_segments,
     gate_wav_inactive,
     get_channel_count,
     split_channels_16k,
 )
 from tapeback.channel import (
     filter_mic_segments,
-    filter_silent_segments,
     identify_user_speaker,
-    is_silent_throughout,
     load_stereo_channels,
     split_on_silence,
 )
@@ -223,12 +222,6 @@ def process_stereo_file(
     """Process a stereo WAV with optional, independent room-speaker labels."""
     with stage_timer("load channels", on_status):
         mic_raw, monitor_raw, raw_sr = load_stereo_channels(stereo_path)
-    monitor_silent = is_silent_throughout(monitor_raw, raw_sr)
-    if monitor_silent:
-        on_status(
-            "Warning: the system audio is silent for the whole recording, so the other "
-            "side was not recorded."
-        )
 
     on_status("Splitting channels...")
     with stage_timer("split", on_status):
@@ -265,7 +258,9 @@ def process_stereo_file(
     mic_segments = filter_mic_segments(
         mic_segments, mic_raw, monitor_raw, raw_sr, settings.pause_threshold
     )
-    monitor_segments = filter_silent_segments(monitor_segments, monitor_raw, raw_sr)
+    monitor_segments, monitor_silent = filter_monitor_segments(
+        monitor_segments, monitor_raw, raw_sr, monitor_16k, on_status
+    )
 
     want_diarize = diarize and settings.diarize
     room = want_diarize and settings.diarize_mic and bool(mic_segments)
@@ -290,16 +285,7 @@ def process_stereo_file(
 
     # Remote diarize already set speaker labels; channel fallback only when unset.
     if not diarized and monitor_segments and monitor_segments[0].speaker is None:
-        monitor_segments = [
-            Segment(
-                start=s.start,
-                end=s.end,
-                text=s.text,
-                words=s.words,
-                speaker=const.SPEAKER_OTHER,
-            )
-            for s in monitor_segments
-        ]
+        monitor_segments = [replace(s, speaker=const.SPEAKER_OTHER) for s in monitor_segments]
 
     info["monitor_silent"] = monitor_silent
     merged = merge_channel_segments(mic_segments, monitor_segments, settings.pause_threshold)
