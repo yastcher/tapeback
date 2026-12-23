@@ -25,7 +25,15 @@ _OPENAI_SUPPORTED_MODELS = (
 )
 
 
-class LegacyOpenAIModelUnavailable(RuntimeError):
+class OpenAITranscriptionError(RuntimeError):
+    """A safe public message, without the SDK response or its exception chain."""
+
+    def __init__(self, message: str, *, retryable: bool = False) -> None:
+        super().__init__(message)
+        self.retryable = retryable
+
+
+class LegacyOpenAIModelUnavailable(OpenAITranscriptionError):
     """OpenAI no longer offers the legacy model the user pinned."""
 
     def __init__(self, model: str) -> None:

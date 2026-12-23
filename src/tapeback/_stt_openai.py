@@ -19,6 +19,7 @@ from tapeback import _resume, const
 from tapeback._stt_caps import (
     OPENAI_LEGACY_STT_MODELS,
     LegacyOpenAIModelUnavailable,
+    OpenAITranscriptionError,
     openai_capabilities_for,
     openai_stt_deprecation_notice,
 )
@@ -44,7 +45,7 @@ from tapeback._stt_openai_fmt import (
     _segments_from_text_response,
     _segments_from_verbose,
 )
-from tapeback._stt_retry import RetryPolicy, call_with_retry
+from tapeback._stt_retry import RetryPolicy, call_with_retry, is_retryable_stt_error
 from tapeback._timing import stage_timer
 from tapeback.models import Segment
 from tapeback.settings import Settings
@@ -380,7 +381,7 @@ class OpenAITranscriber:
 
     def _post_transcription(self, mp3_path: Path, create_kwargs: dict[str, Any]) -> Any:
         client = self._openai_client()
-        from openai import APIStatusError  # Optional SDK, loaded by _openai_client.
+        from openai import APIConnectionError, APIError, APIStatusError, APITimeoutError
 
         with mp3_path.open("rb") as audio_file:
             try:
@@ -392,4 +393,17 @@ class OpenAITranscriber:
                     and exc.code == "model_not_found"
                 ):
                     raise LegacyOpenAIModelUnavailable(self._model) from None
-                raise
+                raise OpenAITranscriptionError(
+                    f"OpenAI STT request failed (HTTP {exc.status_code}).",
+                    retryable=is_retryable_stt_error(exc),
+                ) from None
+            except APITimeoutError:
+                raise OpenAITranscriptionError(
+                    "OpenAI STT request timed out.", retryable=True
+                ) from None
+            except APIConnectionError:
+                raise OpenAITranscriptionError(
+                    "Could not connect to OpenAI STT.", retryable=True
+                ) from None
+            except APIError:
+                raise OpenAITranscriptionError("OpenAI STT returned an invalid response.") from None

@@ -2,17 +2,23 @@
 
 import json
 import shutil
+from contextlib import nullcontext
+from pathlib import Path
 from unittest.mock import patch
 
+import click
 import httpx
 import pytest
 
 from tapeback.cli import cli
+from tapeback.summarizer import _read_template
 from tests.fixtures import SAMPLE_TRANSCRIPT_MD, create_silent_wav, mock_whisper_transcribe
 
 _NOTE = SAMPLE_TRANSCRIPT_MD.replace("---\n", "---\nlanguage: ru\n", 1)
 _FRONTMATTER, _HEADER, _LINES = _NOTE.partition("# Meeting ")
 _TRANSCRIPT = _HEADER + _LINES
+_UNREADABLE_TEMPLATE = "Could not read the summary template as UTF-8. Check the template file path."
+_WRONG_TEMPLATE_PATH = "Use a regular .md or .txt file for the summary template."
 
 
 def _use_endpoint(monkeypatch, endpoint):
@@ -44,6 +50,10 @@ def test_a_preset_changes_the_focus_without_reformatting_the_note(
     [request] = llm_endpoint.requests
     assert request.path == "/v1/chat/completions"
     system, user = json.loads(request.body)["messages"]
+    assert (
+        "Template for the brief only. Keep the JSON schema and language rule. "
+        "Do not add headings or sections.\n"
+    ) in system["content"]
     assert focus in system["content"]
     assert "The transcript is in ru (ISO 639-1)" in system["content"]
     assert user == {"role": "user", "content": _TRANSCRIPT}
@@ -184,11 +194,13 @@ def test_the_cloud_fallback_gets_the_same_masked_custom_prompt(runner, tmp_path,
 @pytest.mark.parametrize(
     "case",
     [
-        ("missing.md", None, "Could not read the summary template"),
-        ("empty.txt", b" \n\t", "must contain text"),
-        ("binary.md", b"\xff", "Could not read the summary template"),
-        ("settings.toml", b"Plain text", "regular .md or .txt file"),
-        ("large.md", b"x" * 8193, "at most 8192 bytes"),
+        ("missing.md", None, _UNREADABLE_TEMPLATE),
+        ("empty.txt", b" \n\t", "The summary template must contain text."),
+        ("nul.md", b"First\0second", "The summary template must contain text."),
+        ("binary.md", b"\xff", _UNREADABLE_TEMPLATE),
+        ("settings.toml", b"Plain text", _WRONG_TEMPLATE_PATH),
+        (".env-sample.md", b"Synthetic input.", _WRONG_TEMPLATE_PATH),
+        ("large.md", b"x" * 8193, "The summary template must be at most 8192 bytes."),
     ],
 )
 def test_an_invalid_custom_file_preserves_the_old_note_without_sending(
@@ -205,9 +217,22 @@ def test_an_invalid_custom_file_preserves_the_old_note_without_sending(
     result = runner.invoke(cli, ["summarize", str(note), "--template-file", str(instructions)])
 
     assert result.exit_code == 1, result.output
-    assert error in result.output
+    assert result.stderr.splitlines()[-1] == f"Error: {error}"
     assert llm_endpoint.requests == []
     assert note.read_text() == _NOTE
+
+
+def test_rejecting_an_oversized_template_does_not_read_it_all(tmp_path):
+    template = tmp_path / "large.md"
+    template.write_bytes(b"x" * 65_536)
+    # Observe the real stream without closing it until its final position is checked.
+    with (
+        template.open("rb") as source,
+        patch.object(Path, "open", return_value=nullcontext(source)),
+    ):
+        with pytest.raises(click.ClickException, match="at most 8192 bytes"):
+            _read_template(str(template))
+        assert source.tell() <= 8193  # 8 KiB and at most one lookahead byte
 
 
 @pytest.mark.parametrize("size", [8191, 8192])
@@ -337,7 +362,10 @@ def test_custom_selection_without_a_file_reports_how_to_configure_it(
     result = runner.invoke(cli, ["summarize", str(note)])
 
     assert result.exit_code == 1
-    assert "Set TAPEBACK_SUMMARY_TEMPLATE_FILE or pass --template-file." in result.output
+    assert (
+        result.stderr.splitlines()[-1]
+        == "Error: Set TAPEBACK_SUMMARY_TEMPLATE_FILE or pass --template-file."
+    )
     assert llm_endpoint.requests == []
     assert note.read_text() == _NOTE
 

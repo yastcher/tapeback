@@ -165,5 +165,9 @@ def _info_from_response(
 
 
 def _keywords_from_hotwords(hotwords: str) -> list[str]:
-    """Split the glossary string into OpenAI keywords[] entries."""
-    return [part.strip() for part in hotwords.split(",") if part.strip()]
+    """The API rejects all audio for one invalid keyword. Keep those terms in prompt only."""
+    return [
+        term
+        for part in hotwords.split(",")
+        if (term := part.strip()) and not any(char in term for char in "<>\r\n")
+    ]

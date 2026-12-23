@@ -3,12 +3,22 @@
 import wave
 from collections.abc import Callable
 from itertools import pairwise
+from math import ceil
 from pathlib import Path
 
 import numpy as np
 
 from tapeback import const
 from tapeback.models import DiarizationSegment, Segment, Word
+
+
+def _squared_samples(samples: np.ndarray) -> np.ndarray:
+    """Square in float64: a near-full-scale int16 sample squares to over a billion."""
+    return np.square(samples, dtype=np.float64)
+
+
+def _rms(samples: np.ndarray) -> float:
+    return float(np.sqrt(np.mean(_squared_samples(samples))))
 
 
 def _rms_for_range(
@@ -27,15 +37,15 @@ def _rms_for_range(
     ef = max(0, min(int(end * sample_rate), len(samples)))
     if ef <= sf:
         return 0.0
-    return float(np.sqrt(np.mean(samples[sf:ef].astype(np.float64) ** 2)))
+    return _rms(samples[sf:ef])
 
 
 def is_silent_throughout(samples: np.ndarray, sample_rate: int) -> bool:
     """No second of a channel reaches const.SILENCE_RMS_THRESHOLD: nothing was recorded."""
-    seconds = len(samples) / sample_rate
+    seconds = ceil(len(samples) / sample_rate)
     return all(
         _rms_for_range(second, second + 1, samples, sample_rate) < const.SILENCE_RMS_THRESHOLD
-        for second in range(int(seconds) + 1)
+        for second in range(seconds)
     )
 
 
@@ -142,18 +152,11 @@ def _compute_window_rms(
 
     for i in range(sf, ef, window_samples):
         end_i = min(i + window_samples, ef)
-        chunk = mic_samples[i:end_i]
-        rms = float(np.sqrt(np.mean(chunk.astype(np.float64) ** 2)))
-        mic_rms_values.append((i / sample_rate, rms))
+        mic_rms_values.append((i / sample_rate, _rms(mic_samples[i:end_i])))
 
         if monitor_samples is not None:
-            ms = min(i, len(monitor_samples))
-            me = min(end_i, len(monitor_samples))
-            if me > ms:
-                mon_rms = float(np.sqrt(np.mean(monitor_samples[ms:me].astype(np.float64) ** 2)))
-            else:
-                mon_rms = 0.0
-            monitor_rms_values.append(mon_rms)
+            window = monitor_samples[i:end_i]
+            monitor_rms_values.append(_rms(window) if window.size else 0.0)
 
     return mic_rms_values, monitor_rms_values
 
@@ -314,10 +317,9 @@ def filter_mic_segments(
 
     A segment with word timestamps has its silent words dropped, then what is left is
     compared with the monitor once: pause splitting has already cut it at the mic's
-    pauses. One without (a text-only remote upload) spans minutes. Judged whole, its
-    energy is diluted, and it goes to whichever side talked more: a 600 s chunk of a
-    real meeting came out "monitor". It is judged stretch by stretch between the
-    pauses, and kept whole if the user speaks in any stretch.
+    pauses. For text without word timestamps, speech can be diluted across the
+    segment. Check the stretches between pauses and retain the text once if
+    the user speaks in any stretch.
     """
     kept: list[Segment] = []
     for seg in segments:
@@ -347,20 +349,12 @@ def load_stereo_channels(stereo_wav: Path) -> tuple[np.ndarray, np.ndarray, int]
     mic = left channel, monitor = right channel. Channels come back as **int16**, the
     format they are stored in; every consumer widens the slice it works on.
 
-    Memory is the reason. A 37-minute stereo recording at 48 kHz is 434 MB of int16.
-    Converting the whole thing to float32 up front doubled that to 869 MB held for the
-    entire run, and because the raw buffer stayed alive during the conversion it peaked
-    at 1.3 GB. Measured on a machine with 1.4 GB free, that was the difference between
-    running and thrashing swap — which in turn heats the CPU and drives the GPU into a
-    thermal clamp.
+    Keeping int16 halves memory use compared with float32. Widen only the
+    slice used for a calculation, before squaring, to avoid overflow.
 
-    The per-channel copy is deliberate. `np.frombuffer(...).reshape(-1, 2)[:, 0]` is a
-    stride-2 view and needs no copy at all, but the RMS loop walks these arrays tens of
-    thousands of times and non-contiguous access roughly halves that throughput.
-
-    Reading in chunks rather than all at once keeps the peak down to the two output
-    arrays. Slurping the file first held the interleaved buffer *and* both channels at
-    the same time — 828 MB peak against the 434 MB actually needed.
+    Copy each channel into a contiguous array for repeated RMS calculations.
+    Reading in chunks bounds the temporary interleaved buffer rather than
+    holding a second full copy of the recording in memory.
     """
     with wave.open(str(stereo_wav), "rb") as wf:
         if wf.getnchannels() != const.STEREO_CHANNELS:
@@ -406,9 +400,8 @@ def classify_segment_by_channel(
     if end_frame <= start_frame:
         return None
 
-    # Widened before squaring — see _rms_for_range; int16 samples overflow otherwise.
-    mic_rms = float(np.sqrt(np.mean(mic[start_frame:end_frame].astype(np.float64) ** 2)))
-    monitor_rms = float(np.sqrt(np.mean(monitor[start_frame:end_frame].astype(np.float64) ** 2)))
+    mic_rms = _rms(mic[start_frame:end_frame])
+    monitor_rms = _rms(monitor[start_frame:end_frame])
 
     if mic_rms > (monitor_rms + const.CHANNEL_EPSILON) * const.CHANNEL_ENERGY_RATIO:
         return "mic"
@@ -461,12 +454,9 @@ def identify_user_speaker(
             if end_frame <= start_frame:
                 continue
 
-            # Widened before squaring — see _rms_for_range. This one accumulates over a
-            # whole speaker's segments, so int16 would not merely wrap but go negative,
-            # and the square root of that is a complex number.
-            mic_energy += float(np.sum(mic_channel[start_frame:end_frame].astype(np.float64) ** 2))
+            mic_energy += float(np.sum(_squared_samples(mic_channel[start_frame:end_frame])))
             monitor_energy += float(
-                np.sum(monitor_channel[start_frame:end_frame].astype(np.float64) ** 2)
+                np.sum(_squared_samples(monitor_channel[start_frame:end_frame]))
             )
             total_frames += end_frame - start_frame
 

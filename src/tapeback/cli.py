@@ -220,7 +220,7 @@ def process(
             do_summarize=not no_summarize,
             on_status=_echo_status,
         )
-    except _stt_caps.LegacyOpenAIModelUnavailable as exc:
+    except _stt_caps.OpenAITranscriptionError as exc:
         raise click.ClickException(str(exc)) from None
 
 
@@ -411,11 +411,14 @@ def _switch(settings: Settings, field: str) -> str:
 @click.option("--diarize/--no-diarize", default=None, help="Turn speaker diarization on or off.")
 @click.option("--summarize/--no-summarize", default=None, help="Turn the LLM summary on or off.")
 def setup(diarize: bool | None, summarize: bool | None) -> None:
-    """Turn diarization and the summary on or off in your settings file.
+    """Configure diarization and summaries; prompt in a terminal if no options given.
 
-    With no options in a terminal, asks. Then reports where each setting comes from:
-    the environment, ./.env, ~/.config/tapeback/.env or the default.
+    Report each source: environment, ./.env, ~/.config/tapeback/.env or the default.
     """
+    try:
+        _user_env.require_regular_files()
+    except OSError as exc:
+        raise click.ClickException(str(exc)) from exc
     settings = get_settings()
     speakers_elsewhere = _speakers_elsewhere(settings)
     flags = {"diarize": diarize, "summarize": summarize}

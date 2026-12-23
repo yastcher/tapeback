@@ -10,17 +10,22 @@ from email.message import EmailMessage
 from email.parser import BytesParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import httpx
 import pytest
-from openai import AuthenticationError, NotFoundError
+from openai import APIConnectionError, APIError, APITimeoutError
 
 from tapeback import const
 from tapeback._stt_openai import OpenAITranscriber
 from tapeback.cli import cli
 from tapeback.settings import Settings
-from tests.fixtures import create_mono_wav, mock_whisper_by_channel
+from tests.fixtures import (
+    create_mono_wav,
+    create_session_file,
+    create_stereo_wav_segments,
+    mock_whisper_by_channel,
+)
 
 pytestmark = pytest.mark.skipif(not shutil.which("ffmpeg"), reason="FFmpeg is required")
 
@@ -96,6 +101,48 @@ def _error(status: int, code: str) -> tuple[int, dict]:
 
 def _process(runner, audio: Path):
     return runner.invoke(cli, ["process", str(audio), "--name", "stt-stand", "--no-summarize"])
+
+
+def test_sparse_responses_from_both_channels_appear_once(runner, vault_env, tmp_path, monkeypatch):
+    audio = tmp_path / "sparse.wav"
+    # Each reply clears the raw speech floor, but its whole upload is below even the quiet floor.
+    create_stereo_wav_segments(
+        audio, 16000, [(20, 0, 0), (1, 0.018, 0), (20, 0, 0), (1, 0, 0.018), (18, 0, 0)]
+    )
+    with _openai_stt_endpoint(monkeypatch, [_reply("Remote reply."), _reply("Mic reply.")]):
+        result = _process(runner, audio)
+    assert result.exit_code == 0, result.output
+    note = (vault_env / "meetings" / "stt-stand.md").read_text()
+    assert "[00:00:00] **You:** Mic reply." in note and note.count("Mic reply.") == 1
+    assert "[00:00:00] **Other:** Remote reply." in note and note.count("Remote reply.") == 1
+
+
+@pytest.mark.parametrize("mic", [0.0, 0.02], ids=["silent", "monitor-bleed"])
+def test_cloud_mic_guess_without_own_speech_is_rejected(
+    runner, vault_env, tmp_path, monkeypatch, mic
+):
+    audio = tmp_path / "monitor-only.wav"
+    create_stereo_wav_segments(audio, 16000, [(4, 0, 0), (1, mic, 0.25), (5, 0, 0)])
+    with _openai_stt_endpoint(monkeypatch, [_reply("Remote reply."), _reply("Mic guess.")]):
+        result = _process(runner, audio)
+    assert result.exit_code == 0, result.output
+    note = (vault_env / "meetings" / "stt-stand.md").read_text()
+    assert "Remote reply." in note
+    assert "Mic guess." not in note
+
+
+def test_glossary_sends_only_valid_keywords_but_keeps_prompt(
+    runner, vault_env, tmp_path, monkeypatch
+):
+    audio = tmp_path / "glossary.wav"
+    create_mono_wav(audio)
+    glossary = "budget, std::vector<int>, a<b, c>d, two\nlines, a\rb, XML"
+    monkeypatch.setenv("TAPEBACK_HOTWORDS", glossary)
+    with _openai_stt_endpoint(monkeypatch, [_reply("Recorded.")]) as calls:
+        result = _process(runner, audio)
+    assert result.exit_code == 0, result.output
+    assert calls[0][1]["keywords[]"] == [b"budget", b"XML"]
+    assert calls[0][1]["prompt"] == [glossary.encode()]
 
 
 def test_opt_in_default_uses_current_file_contract(runner, vault_env, monkeypatch):
@@ -197,23 +244,27 @@ def test_vendor_key_without_opt_in_does_not_move_transcription(runner, vault_env
 
 
 @pytest.mark.parametrize("model", ["whisper-1", "gpt-4o-transcribe-diarize"])
+@pytest.mark.parametrize("status", [400, 404])
 def test_legacy_model_error_explains_migration_without_reupload(
-    runner, vault_env, tmp_path, monkeypatch, model
+    runner, vault_env, tmp_path, monkeypatch, model, status
 ):
     audio = tmp_path / "keep.wav"
     create_mono_wav(audio, duration=2.0, sample_rate=16000)
     monkeypatch.setenv("TAPEBACK_STT_MODEL", model)
     log_dir = tmp_path / "runs"
     monkeypatch.setenv("TAPEBACK_RUN_LOG_DIR", str(log_dir))
-    with _openai_stt_endpoint(monkeypatch, [_error(404, "model_not_found")]) as calls:
+    with _openai_stt_endpoint(monkeypatch, [_error(status, "model_not_found")]) as calls:
         result = _process(runner, audio)
 
     assert result.exit_code == 1
     assert [(url, data["model"]) for url, data in calls] == [(ENDPOINT, [model.encode()])]
     assert result.output.count("2027-02-26") == 1
-    assert f"OpenAI STT model '{model}' is unavailable" in result.output
-    assert "TAPEBACK_STT_MODEL=gpt-transcribe" in result.output
-    assert "TAPEBACK_STT_BACKEND=local" in result.output
+    assert (
+        f"OpenAI STT model '{model}' is unavailable. "
+        "Set TAPEBACK_STT_MODEL=gpt-transcribe for cloud text. "
+        "For word timings and local diarization, set TAPEBACK_STT_BACKEND=local "
+        "and remove the cloud TAPEBACK_STT_MODEL override."
+    ) in result.output
     assert PRIVATE_DETAIL not in result.output
     assert list((vault_env / "meetings").glob("*.md")) == []
     assert (
@@ -225,22 +276,118 @@ def test_legacy_model_error_explains_migration_without_reupload(
 
 
 @pytest.mark.parametrize(
-    ("status", "code", "error"),
-    [(401, "invalid_api_key", AuthenticationError), (404, "not_found", NotFoundError)],
+    "case",
+    [
+        ("whisper-1", 401, "invalid_api_key", 1),
+        ("whisper-1", 401, "model_not_found", 1),
+        ("whisper-1", 404, "not_found", 1),
+        ("gpt-transcribe", 404, "model_not_found", 1),
+        ("gpt-transcribe", 429, "rate_limit", 2),
+        ("gpt-transcribe", 503, "busy", 2),
+    ],
 )
 @pytest.mark.usefixtures("vault_env")
-def test_other_permanent_error_is_not_a_model_migration(
-    runner, tmp_path, monkeypatch, status, code, error
+def test_provider_errors_hide_response_body_without_changing_retries(
+    runner, tmp_path, monkeypatch, case
 ):
+    model, status, code, attempts = case
     audio = tmp_path / "unauthorized.wav"
     create_mono_wav(audio, duration=2.0, sample_rate=16000)
-    monkeypatch.setenv("TAPEBACK_STT_MODEL", "whisper-1")
-    with _openai_stt_endpoint(monkeypatch, [_error(status, code)]) as calls:
+    monkeypatch.setenv("TAPEBACK_STT_MODEL", model)
+    monkeypatch.setenv("TAPEBACK_STT_MAX_RETRIES", "1")
+    monkeypatch.setenv("TAPEBACK_STT_RETRY_BASE_DELAY", "0.001")
+    log_dir = tmp_path / "runs"
+    monkeypatch.setenv("TAPEBACK_RUN_LOG_DIR", str(log_dir))
+    with _openai_stt_endpoint(monkeypatch, [_error(status, code)] * attempts) as calls:
         result = _process(runner, audio)
 
-    assert isinstance(result.exception, error)
-    assert len(calls) == 1
+    assert result.exit_code == 1
+    assert [data["model"] for _, data in calls] == [[model.encode()]] * attempts
+    assert f"HTTP {status}" in result.output
     assert "is unavailable" not in result.output
+    assert PRIVATE_DETAIL not in result.output
+    (record,) = log_dir.glob("*.json")
+    contents = record.read_text()
+    diagnostic = json.loads(contents)
+    assert f"HTTP {status}" in diagnostic["error"]
+    assert (
+        sum(f"HTTP {status}" in line and "retrying" in line for line in diagnostic["events"])
+        == attempts - 1
+    )
+    assert PRIVATE_DETAIL not in contents
+
+
+@pytest.mark.parametrize("entry", ["start", "stop", "tray"])
+@pytest.mark.usefixtures("vault_env")
+def test_recording_error_hides_vendor_detail_in_command_tray_and_log(
+    entry, session_wavs, monkeypatch, runner, caplog
+):
+    directory, _, _ = session_wavs("recorded-session")
+    recorder = MagicMock()
+    recorder.stop.return_value = create_session_file(
+        directory / "session.json", wav_dir=directory, rate=48000
+    )
+    recorder.start.return_value = directory.name
+    recorder.is_recording.side_effect = [KeyboardInterrupt(), True]
+    log_dir = directory.parent / "run-log"
+    monkeypatch.setenv("TAPEBACK_RUN_LOG_DIR", str(log_dir))
+    with _openai_stt_endpoint(monkeypatch, [_error(403, "permission_denied")]) as calls:
+        if entry == "tray":
+            tray = pytest.importorskip("tapeback.tray")
+            app = tray.TrayApp(Settings())
+            app._recorder = recorder
+            app._do_stop_and_process()
+            output = caplog.text
+        else:
+            args = ["start", "--no-live", directory.name] if entry == "start" else ["stop"]
+            with (
+                patch("tapeback.cli.Recorder", return_value=recorder),
+                patch("tapeback.cli.detect_devices", return_value=("monitor", "mic")),
+            ):
+                result = runner.invoke(cli, args)
+            assert result.exit_code == 1, result
+            output = result.output
+    assert len(calls) == 1
+    assert "HTTP 403" in output
+    assert PRIVATE_DETAIL not in output
+    (record,) = log_dir.glob("*.json")
+    assert PRIVATE_DETAIL not in record.read_text()
+
+
+@pytest.mark.parametrize(
+    ("error", "attempts", "diagnostic"),
+    [
+        (APITimeoutError, 2, "timed out"),
+        (APIConnectionError, 2, "connect"),
+        (APIError, 1, "response"),
+    ],
+)
+@pytest.mark.usefixtures("vault_env")
+def test_request_without_http_status_has_a_safe_diagnostic(
+    runner, tmp_path, monkeypatch, error, attempts, diagnostic
+):
+    audio = tmp_path / "clip.wav"
+    create_mono_wav(audio)
+    monkeypatch.setenv("TAPEBACK_STT_MAX_RETRIES", "1")
+    monkeypatch.setenv("TAPEBACK_STT_RETRY_BASE_DELAY", "0.001")
+    req = httpx.Request("POST", "https://example.invalid/private")
+    if error is APIError:
+        exc = error(PRIVATE_DETAIL, req, body={"detail": PRIVATE_DETAIL})
+    elif error is APIConnectionError:
+        exc = error(message=PRIVATE_DETAIL, request=req)
+    else:
+        exc = error(req)
+    with (
+        _openai_stt_endpoint(monkeypatch, []),
+        patch(
+            "openai.resources.audio.transcriptions.Transcriptions.create", side_effect=exc
+        ) as send,
+    ):
+        result = _process(runner, audio)
+    assert result.exit_code == 1
+    assert send.call_count == attempts
+    assert diagnostic in result.output
+    assert PRIVATE_DETAIL not in result.output
 
 
 def test_model_selection_does_not_reuse_a_legacy_cache(vault_env, tmp_path, monkeypatch):

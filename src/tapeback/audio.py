@@ -3,12 +3,21 @@ import shutil
 import subprocess
 import wave
 from collections.abc import Callable
+from math import ceil
 from pathlib import Path
 
 import numpy as np
 
 from tapeback import const
-from tapeback.channel import filter_silent_segments, gate_inactive_regions, is_silent_throughout
+from tapeback.channel import (
+    _rms_for_range,
+    _user_speaks,
+    filter_mic_segments,
+    filter_silent_segments,
+    gate_inactive_regions,
+    is_silent_throughout,
+    split_on_silence,
+)
 from tapeback.models import Segment
 
 _MAX_MERGE_ERROR_CHARS = 500
@@ -193,15 +202,21 @@ _PCM16_SCALE = 32768.0
 # End a span on a pause, but leave five 32 ms frames for quiet edges of spoken words.
 _PAUSE_MS = 500
 _SPEECH_PAD_MS = 160
+# With no word timings, a VAD false start could keep a whole upload. Five 32 ms
+# frames of unpadded speech reject the short detector onset on a quiet, steady hum.
+_UPLOAD_MIN_SPEECH_MS = 160
 
 
 class _QuietSpeech:
     """A per-recording cache of bounded windows, only where a quiet answer needs checking."""
 
-    def __init__(self, audio: Path, frames: int, report: Callable[[str], None]) -> None:
+    def __init__(
+        self, audio: Path, frames: int, report: Callable[[str], None], *, min_speech_ms: int = 0
+    ) -> None:
         self._audio = audio
         self._frames = frames
         self._report = report
+        self._min_speech_ms = min_speech_ms
         self._windows: dict[int, tuple[tuple[int, int], ...]] = {}
         self._unavailable = False
 
@@ -249,9 +264,46 @@ class _QuietSpeech:
         from faster_whisper.vad import VadOptions, get_speech_timestamps  # noqa: PLC0415
 
         spans = get_speech_timestamps(
-            samples, VadOptions(min_silence_duration_ms=_PAUSE_MS, speech_pad_ms=_SPEECH_PAD_MS)
+            samples,
+            VadOptions(
+                min_silence_duration_ms=_PAUSE_MS,
+                speech_pad_ms=_SPEECH_PAD_MS,
+                min_speech_duration_ms=self._min_speech_ms,
+            ),
         )
         return tuple((offset + span["start"], offset + span["end"]) for span in spans)
+
+
+def _keep_active_uploads(
+    segments: list[Segment], active: Callable[[float, float], bool]
+) -> list[Segment]:
+    """Cloud text spans an upload, not a speech turn. Look for speech within it;
+    keep its text once with the original offset, never guess where the words go."""
+    width = const.SILENCE_WINDOW_SEC
+    kept = []
+    for segment in segments:
+        for i in range(ceil((segment.end - segment.start) / width)):
+            start = segment.start + i * width
+            if active(start, min(segment.end, start + width)):
+                kept.append(segment)
+                break
+    return kept
+
+
+def filter_mic_channel(
+    segments: list[Segment],
+    mic: np.ndarray,
+    monitor: np.ndarray,
+    rate: int,
+    pause_threshold: float,
+    *,
+    upload_spans: bool,
+) -> list[Segment]:
+    """Check the mic against the monitor. Only timed words can be cut at a pause."""
+    if upload_spans:
+        return _keep_active_uploads(segments, lambda a, b: _user_speaks(a, b, mic, monitor, rate))
+    split = split_on_silence(segments, mic, rate, pause_threshold, monitor_samples=monitor)
+    return filter_mic_segments(split, mic, monitor, rate, pause_threshold)
 
 
 def filter_monitor_segments(
@@ -260,10 +312,25 @@ def filter_monitor_segments(
     raw_rate: int,
     normalized: Path,
     report: Callable[[str], None],
+    *,
+    upload_spans: bool = False,
 ) -> tuple[list[Segment], bool]:
     """Filter the remote side and say whether the audio was missing throughout."""
-    speech = _QuietSpeech(normalized, len(raw) * _RATE // raw_rate, report)
-    kept = filter_silent_segments(segments, raw, raw_rate, confirm_quiet=speech.confirm)
+    speech = _QuietSpeech(
+        normalized,
+        len(raw) * _RATE // raw_rate,
+        report,
+        min_speech_ms=_UPLOAD_MIN_SPEECH_MS if upload_spans else 0,
+    )
+    if upload_spans:
+
+        def active(start: float, end: float) -> bool:
+            rms = _rms_for_range(start, end, raw, raw_rate)
+            return rms >= const.SILENCE_RMS_THRESHOLD or speech.confirm(start, end, rms)
+
+        kept = _keep_active_uploads(segments, active)
+    else:
+        kept = filter_silent_segments(segments, raw, raw_rate, confirm_quiet=speech.confirm)
     missing = not kept and is_silent_throughout(raw, raw_rate)
     if missing:
         report(

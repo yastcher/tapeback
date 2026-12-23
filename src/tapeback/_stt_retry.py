@@ -7,6 +7,8 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 
+from tapeback._stt_caps import OpenAITranscriptionError
+
 # HTTP statuses worth another attempt (timeouts / overload / transient).
 _RETRYABLE_STATUS = frozenset({408, 429, 500, 502, 503, 529})
 _RETRYABLE_EXC_NAMES = frozenset(
@@ -37,6 +39,8 @@ class RetryPolicy:
 
 def is_retryable_stt_error(exc: BaseException) -> bool:
     """Whether a remote STT failure should be retried with backoff."""
+    if isinstance(exc, OpenAITranscriptionError):
+        return exc.retryable
     name = type(exc).__name__
     if name in _RETRYABLE_EXC_NAMES:
         return True
@@ -73,8 +77,13 @@ def call_with_retry[T](
             if not is_retryable_stt_error(exc) or attempt == policy.max_retries:
                 raise
             delay = retry_delay_seconds(attempt, policy.base_delay, delay_cap=policy.delay_cap)
+            detail = (
+                str(exc).rstrip(".")
+                if isinstance(exc, OpenAITranscriptionError)
+                else type(exc).__name__
+            )
             on_status(
-                f"OpenAI STT: {label} failed ({type(exc).__name__}); "
+                f"OpenAI STT: {label}: {detail}; "
                 f"retrying in {delay:.0f}s "
                 f"(attempt {attempt + 1}/{policy.max_retries})..."
             )
