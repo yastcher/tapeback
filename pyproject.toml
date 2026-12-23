@@ -1,6 +1,6 @@
 [project]
 name = "tapeback"
-version = "0.11.0"
+version = "0.12.0"
 description = "Local meeting recorder with transcription and speaker diarization for Obsidian"
 readme = "README.md"
 authors = [{ name = "Yast", email = "yastcher@gmail.com" }]
