@@ -53,7 +53,12 @@ def test_room_labels_are_not_automatically_masked(
     assert transcript == _BODY
     assert '"Room 1" and "Room 2"' in prompt
     assert "do not guess" in prompt
-    assert '"Unknown"' in prompt
+    assert (
+        "speech with no matched speaker. Labels on the system-audio side still refer "
+        "to remote speakers."
+    ) in prompt
+    assert '"assignee": "exact speaker label from transcript or \'Unknown\'"' in prompt
+    assert 'assignee, use "Unknown".' in prompt
     assert "is the person who recorded the meeting" not in prompt
     assert _ALIAS.encode() not in request.body
     assert b"room_speakers" not in request.body
@@ -135,3 +140,34 @@ def test_room_retry_keeps_anonymous_assignee_unknown(
         assert "room_speakers" not in request["body"]
     assert "**Unknown:** Send the minutes." in note.read_text()
     assert "**Room 1:** Book the room." in note.read_text()
+
+
+def test_room_template_preview_matches_the_masked_instructions_sent(
+    runner, tmp_path, monkeypatch, llm_endpoint
+):
+    _endpoint(monkeypatch, llm_endpoint)
+    monkeypatch.setenv("TAPEBACK_YOUR_NAME", _ALIAS)
+    monkeypatch.setenv("TAPEBACK_MASK_TERMS", "Unknown")
+    note = tmp_path / "meeting.md"
+    note.write_text(_HEADER + _ROOM_FIELD + "---\n\n" + _BODY)
+    instructions = tmp_path / "brief.txt"
+    instructions.write_text("List actions assigned to Unknown.")
+    command = ["summarize", str(note), "--template-file", str(instructions)]
+
+    preview = runner.invoke(cli, [*command, "--show-masked"])
+
+    assert preview.exit_code == 0, preview.output
+    assert (
+        preview.stdout
+        == _BODY + "\nCustom template instructions:\nList actions assigned to [TERM_1].\n"
+    )
+    assert preview.stderr == "Masked: TERM 1\n"
+    assert not llm_endpoint.requests
+
+    result = runner.invoke(cli, command)
+    assert result.exit_code == 0, result.output
+    [request] = llm_endpoint.requests
+    prompt, transcript = _messages(request.body)
+    assert transcript == _BODY
+    assert "List actions assigned to [TERM_1]." in prompt.splitlines()
+    assert b"Unknown" not in request.body

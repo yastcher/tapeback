@@ -16,6 +16,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 - **The merged recording keeps the longer channel whole:** the shorter one is padded with silence instead of the longer one being cut.
+- OpenAI transcription defaults to gpt-transcribe. Cloud notes keep channel text but not word timings or speaker labels. Explicit legacy models warn before shutdown.
 
 ### Fixed
 - Show the FFmpeg error when merging a recording fails.

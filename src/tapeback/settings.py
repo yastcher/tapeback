@@ -8,7 +8,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from tapeback import const
 from tapeback._speaker_name import speaker_name_problem
-from tapeback._stt_caps import openai_capabilities_for
+from tapeback._stt_caps import OPENAI_MODEL_GPT_TRANSCRIBE, openai_capabilities_for
 from tapeback.glossary import DEFAULT_HOTWORDS
 
 # The cloud providers _llm.PROVIDERS describes, and two that stand alone:
@@ -35,9 +35,8 @@ type SttBackend = Literal["local", "openai"]
 type SummaryTemplate = Literal["default", "standup", "customer-sync", "project-update", "custom"]
 
 DEFAULT_LOCAL_STT_MODEL = "large-v3-turbo"
-# OpenAI remote default: whisper-1 keeps timestamps so local pyannote still works.
-# Switch to gpt-transcribe or gpt-4o-transcribe-diarize via TAPEBACK_STT_MODEL.
-DEFAULT_REMOTE_STT_MODEL = "whisper-1"
+# The default only applies to users who already opted in to OpenAI file transcription.
+DEFAULT_REMOTE_STT_MODEL = OPENAI_MODEL_GPT_TRANSCRIBE
 
 
 class Settings(BaseSettings):
@@ -67,7 +66,7 @@ class Settings(BaseSettings):
     # machine; see README privacy notes.
     stt_backend: SttBackend = "local"
     # Model id for the active STT backend. Local default large-v3-turbo; OpenAI
-    # remote default whisper-1. Empty resolves in the validator.
+    # remote default gpt-transcribe. Empty resolves in the validator.
     stt_model: str = ""
     # Deprecated: prefer TAPEBACK_STT_MODEL. Still read so old .env files work.
     whisper_model: str = ""

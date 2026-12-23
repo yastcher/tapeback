@@ -8,8 +8,10 @@ from unittest.mock import patch
 import numpy as np
 import pytest
 
-from tapeback.audio import _QuietSpeech, split_channels_16k
+from tapeback.audio import _QuietSpeech, filter_monitor_segments, split_channels_16k
+from tapeback.channel import load_stereo_channels
 from tapeback.cli import cli
+from tapeback.models import Segment
 from tests.fixtures import mock_pyannote_annotation, mock_whisper_by_channel, requires_pyannote
 
 pytestmark = [
@@ -69,6 +71,24 @@ def _process(runner, vault, path, monitor, *, diarize=False, pad=0):
     assert " **You:** Review the budget." in note
     assert "Microphone echo" not in note
     return result.output, note
+
+
+@pytest.mark.parametrize(
+    ("volume", "noise", "audible"),
+    [(0.04, "", True), (0, "", False), (0, "bursts", False), (0, "hum", False)],
+)
+def test_cloud_upload_keeps_quiet_speech_only_in_its_own_block(tmp_path, volume, noise, audible):
+    path = tmp_path / "quiet-upload.wav"
+    _write_recording(path, volume, noise, pad=5)
+    _, raw, rate = load_stereo_channels(path)
+    _, normalized = split_channels_16k(path, tmp_path)
+    first = Segment(0, 5, "Guess from a silent upload.")
+    second = Segment(5, len(raw) / rate, "Second upload.")
+    kept, missing = filter_monitor_segments(
+        [first, second], raw, rate, normalized, lambda _: None, upload_spans=True
+    )
+    assert kept == ([second] if audible else [])
+    assert missing is not audible
 
 
 def test_quiet_words_survive_but_a_guess_in_the_next_pause_does_not(runner, vault_env, tmp_path):

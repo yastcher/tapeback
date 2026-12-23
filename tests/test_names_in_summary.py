@@ -51,6 +51,11 @@ def test_unless_set_the_one_who_recorded_is_you(tmp_vault, llm_endpoint):
     prompt, _ = _sent(llm_endpoint)
     assert '"You" is the person who recorded the meeting.' in prompt
     assert "(e.g. 'You', 'Speaker 1')" in prompt
+    assert (
+        'by name where their voices are known, otherwise "Speaker 1", "Speaker 2" and so on, '
+        'or "Other" when their voices were not told apart.'
+    ) in prompt
+    assert 'Use EXACT speaker labels from the transcript (e.g. "You", "Speaker 1")' in prompt
 
 
 def test_with_masking_no_name_tapeback_wrote_in_crosses_the_wire(tmp_vault, llm_endpoint):
@@ -81,3 +86,12 @@ def test_the_preview_masks_the_names_as_the_request_would(tmp_vault):
     settings = _settings(tmp_vault, "", your_name="Mira", mask_pii=True)
 
     assert masked_preview(TRANSCRIPT, settings) == (MASKED, {"TERM": 2})
+
+
+def test_preview_without_room_metadata_masks_a_profile_named_room_one(tmp_vault):
+    settings = _settings(tmp_vault, "", mask_pii=True)
+    transcript = "[00:00:00] **Room 1:** Hello.\n"
+    assert masked_preview(transcript, settings) == (
+        "[00:00:00] **[TERM_1]:** Hello.\n",
+        {"TERM": 1},
+    )

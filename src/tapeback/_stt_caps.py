@@ -15,12 +15,43 @@ from tapeback import const
 OPENAI_MODEL_WHISPER_1 = "whisper-1"
 OPENAI_MODEL_GPT_TRANSCRIBE = "gpt-transcribe"
 OPENAI_MODEL_GPT_DIARIZE = "gpt-4o-transcribe-diarize"
+OPENAI_LEGACY_STT_MODELS = frozenset({OPENAI_MODEL_WHISPER_1, OPENAI_MODEL_GPT_DIARIZE})
+_OPENAI_LEGACY_SHUTDOWN = "2027-02-26"
 
 _OPENAI_SUPPORTED_MODELS = (
     OPENAI_MODEL_WHISPER_1,
     OPENAI_MODEL_GPT_TRANSCRIBE,
     OPENAI_MODEL_GPT_DIARIZE,
 )
+
+
+class OpenAITranscriptionError(RuntimeError):
+    """A safe public message, without the SDK response or its exception chain."""
+
+    def __init__(self, message: str, *, retryable: bool = False) -> None:
+        super().__init__(message)
+        self.retryable = retryable
+
+
+class LegacyOpenAIModelUnavailable(OpenAITranscriptionError):
+    """OpenAI no longer offers the legacy model the user pinned."""
+
+    def __init__(self, model: str) -> None:
+        super().__init__(
+            f"OpenAI STT model {model!r} is unavailable. "
+            "Set TAPEBACK_STT_MODEL=gpt-transcribe for cloud text. "
+            "For word timings and local diarization, set TAPEBACK_STT_BACKEND=local "
+            "and remove the cloud TAPEBACK_STT_MODEL override."
+        )
+
+
+def openai_stt_deprecation_notice(model: str) -> str | None:
+    if model not in OPENAI_LEGACY_STT_MODELS:
+        return None
+    return (
+        f"Warning: OpenAI STT model {model!r} is scheduled to shut down on "
+        f"{_OPENAI_LEGACY_SHUTDOWN}."
+    )
 
 
 @dataclass(frozen=True, slots=True)

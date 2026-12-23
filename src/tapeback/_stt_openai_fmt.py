@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any
 
 from tapeback import const
@@ -146,6 +147,12 @@ def _language_from_response(response: Any, fallback: str | None) -> str:
     return fallback or "unknown"
 
 
+def _detected_language_hint(info: Mapping[str, object]) -> str | None:
+    """The display fallback "unknown" is not an input language code."""
+    language = info.get("language")
+    return language if isinstance(language, str) and language and language != "unknown" else None
+
+
 def _info_from_response(
     response: Any, duration: float, *, language_fallback: str | None
 ) -> dict[str, str | float | bool]:
@@ -158,5 +165,9 @@ def _info_from_response(
 
 
 def _keywords_from_hotwords(hotwords: str) -> list[str]:
-    """Split the glossary string into OpenAI keywords[] entries."""
-    return [part.strip() for part in hotwords.split(",") if part.strip()]
+    """The API rejects all audio for one invalid keyword. Keep those terms in prompt only."""
+    return [
+        term
+        for part in hotwords.split(",")
+        if (term := part.strip()) and not any(char in term for char in "<>\r\n")
+    ]

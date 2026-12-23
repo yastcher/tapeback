@@ -364,7 +364,9 @@ def test_maybe_summarize_end_to_end(tmp_vault, monkeypatch, capsys):
     # Empty transcript (no '# Meeting' header) → warning, file unchanged
     empty_md = tmp_vault / "meetings" / "empty.md"
     empty_md.write_text("---\ndate: 2026-03-20\n---\n\nNo transcript header here.\n")
-    maybe_summarize(empty_md, settings_with_key)
+    with patch("anthropic.Anthropic") as client:
+        maybe_summarize(empty_md, settings_with_key)
+    client.assert_not_called()
     assert "## Summary" not in empty_md.read_text()
     assert capsys.readouterr() == (
         "",

@@ -18,22 +18,18 @@ from tapeback._gpu import free_gpu_memory, sample_gpu
 from tapeback._lazy import load_transcriber
 from tapeback._runlog import run_log
 from tapeback._speaker_name import is_room_label
-from tapeback._stt_caps import allows_local_diarize
+from tapeback._stt_caps import OPENAI_MODEL_GPT_TRANSCRIBE, allows_local_diarize
 from tapeback._takes import merge_takes
 from tapeback._timing import stage_timer
 from tapeback.audio import (
     convert_to_mono16k,
+    filter_mic_channel,
     filter_monitor_segments,
     gate_wav_inactive,
     get_channel_count,
     split_channels_16k,
 )
-from tapeback.channel import (
-    filter_mic_segments,
-    identify_user_speaker,
-    load_stereo_channels,
-    split_on_silence,
-)
+from tapeback.channel import identify_user_speaker, load_stereo_channels
 from tapeback.diarizer import (
     Diarizer,
     assign_speakers,
@@ -247,19 +243,19 @@ def process_stereo_file(
         del transcriber
         free_gpu_memory()
 
-    mic_segments = split_on_silence(
+    upload_spans = (
+        settings.stt_backend == "openai" and settings.stt_model == OPENAI_MODEL_GPT_TRANSCRIBE
+    )
+    mic_segments = filter_mic_channel(
         mic_segments,
         mic_raw,
+        monitor_raw,
         raw_sr,
         settings.pause_threshold,
-        monitor_samples=monitor_raw,
-    )
-
-    mic_segments = filter_mic_segments(
-        mic_segments, mic_raw, monitor_raw, raw_sr, settings.pause_threshold
+        upload_spans=upload_spans,
     )
     monitor_segments, monitor_silent = filter_monitor_segments(
-        monitor_segments, monitor_raw, raw_sr, monitor_16k, on_status
+        monitor_segments, monitor_raw, raw_sr, monitor_16k, on_status, upload_spans=upload_spans
     )
 
     want_diarize = diarize and settings.diarize

@@ -45,6 +45,21 @@ def display(path: Path) -> str:
     return str(path) if path.is_absolute() else f"./{path}"
 
 
+def require_regular_file(path: Path) -> None:
+    """Allow absent files and symlinks to files, but not FIFOs or devices."""
+    if path.exists() and not path.is_file():
+        raise OSError(f"Settings must be a regular file: {display(path)}")
+
+
+def require_regular_files() -> None:
+    """Check all config paths before Settings reads them.
+
+    Settings and python-dotenv accept FIFOs; setup must not block on a pipe.
+    """
+    for path in env_files():
+        require_regular_file(path)
+
+
 def origin(key: str) -> Origin:
     """Where the value Settings uses for key comes from.
 
@@ -73,7 +88,10 @@ def write(values: dict[str, str]) -> list[str]:
     written.
     """
     path = user_file()
-    current = dotenv_values(path) if path.is_file() else {}
+    # The target may have changed while setup waited for an answer. This is a
+    # fresh path check, not an atomic guarantee against concurrent replacement.
+    require_regular_file(path)
+    current = dotenv_values(path)
     changed = [key for key, value in values.items() if current.get(key) != value]
     if changed:
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)

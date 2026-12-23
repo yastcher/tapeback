@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any
 
 from tapeback import _resume
 from tapeback._stt_media import _ChunkPlan, _slice_wav, _UploadJob
+from tapeback._stt_openai_fmt import _detected_language_hint
 from tapeback.models import Segment
 
 if TYPE_CHECKING:
@@ -153,8 +154,8 @@ def transcribe_chunks_sequential(
         segments.extend(piece_segs)
         info = piece_info
         info["duration"] = duration
-        if language is None and piece_info.get("language"):
-            language = str(piece_info["language"])
+        if language is None:
+            language = _detected_language_hint(piece_info)
     return segments, info
 
 
@@ -178,8 +179,7 @@ def transcribe_chunks_parallel(
     if jobs[0].language is None and len(jobs) > 1:
         on_status(f"OpenAI STT ({tx._model}): detecting language on chunk 1/{len(jobs)}...")
         first_segs, first_info = upload_or_resume(tx, jobs[0], on_status)
-        detected = first_info.get("language")
-        language = str(detected) if detected else None
+        language = _detected_language_hint(first_info)
         leading.append((jobs[0].time_offset, first_segs, first_info))
         remaining = [job._replace(language=language) for job in jobs[1:]]
 

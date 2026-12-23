@@ -8,6 +8,7 @@ import pytest
 
 from tapeback import _resume
 from tapeback.models import Segment, Word
+from tapeback.settings import Settings
 from tapeback.transcriber import Transcriber
 
 
@@ -74,6 +75,48 @@ def test_a_chunk_key_is_as_long_as_a_channel_key(cached_settings, audio):
     )
     assert key is not None
     assert len(key.digest) == 32
+
+
+def test_upgrade_reuses_v011_channel_and_chunk_entries(tmp_path):
+    # Freeze just the file metadata: the cache contains no copy of the WAV.
+    audio = MagicMock(spec=Path)
+    audio.resolve.return_value = Path("/recordings/sample.wav")
+    audio.stat.return_value.st_size = 16_000
+    audio.stat.return_value.st_mtime_ns = 1_000_000_000
+    # Pin the old inputs independently of changes to the application's defaults.
+    settings = Settings(
+        stt_backend="openai",
+        stt_model="whisper-1",
+        device="cpu",
+        compute_type="int8",
+        language="en",
+        beam_size=1,
+        temperature=(0.0,),
+        batch_size=1,
+        hotwords="",
+        vad_filter=True,
+        chunk_length=30,
+        condition_on_previous_text=False,
+        no_speech_threshold=0.4,
+        language_detection_segments=1,
+        multilingual=False,
+        hallucination_silence_threshold=None,
+    )
+    # Filenames produced by v0.11.0 for the synthetic recording above.
+    (tmp_path / "d8ac723718cb2bc76b1ab265e140955b.json").write_text(
+        '{"info":{"duration":75.5},"segments":[]}'
+    )
+    (tmp_path / "3176bf6b3a7edc0dce4ec597a8eaff28.json").write_text(
+        '{"info":{"duration":15.5},"segments":[]}'
+    )
+
+    channel = _resume.resume_key(audio, settings, "monitor")
+    chunk = _resume.chunk_resume_key(
+        audio, settings, "monitor", chunk_index=1, time_offset=60.0, piece_duration=15.5
+    )
+
+    assert channel is not None and _resume.load(channel, tmp_path) == ([], {"duration": 75.5})
+    assert chunk is not None and _resume.load(chunk, tmp_path) == ([], {"duration": 15.5})
 
 
 def test_key_changes_per_channel(cached_settings, audio):

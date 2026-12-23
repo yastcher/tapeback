@@ -108,6 +108,11 @@ def test_count_repeated_phrases(text, expected):
         ("да ладно да ладно", 2, 2, 1),
         ("да ладно", 1, 0, 0),
         ("да ладно", 1, 1, 2),
+        # The last word is not a complete two-word phrase.
+        ("one two three", 2, 1, 1),
+        # The lengths and repeat count need not be the defaults.
+        ("one two one two", 2, 3, 0),
+        ("one two one two one two", 2, 3, 1),
     ],
 )
 def test_count_repeated_phrases_needs_a_word_and_a_repeat(text, size, min_repeats, expected):

@@ -126,23 +126,25 @@ def count_repeated_phrases(
     normal speech, whereas one repeating on its own heels is a decoding loop.
     """
     words = _words(text)
-    # An empty phrase matches itself without end. Too few words need no check here:
-    # the loop below does not start.
     if size < 1 or min_repeats < 1:
         return 0
 
     loops = 0
-    index = 0
-    while index + size * min_repeats <= len(words):
+    next_start = 0
+    # Only start where enough whole phrases fit. Count a run once, not again
+    # at each word inside it.
+    for index in range(len(words) - size * min_repeats + 1):
+        if index < next_start:
+            continue
         phrase = words[index : index + size]
         repeats = 1
-        while words[index + repeats * size : index + (repeats + 1) * size] == phrase:
+        for other in range(index + size, len(words), size):
+            if words[other : other + size] != phrase:
+                break
             repeats += 1
         if repeats >= min_repeats:
             loops += 1
-            index += repeats * size
-        else:
-            index += 1
+            next_start = index + repeats * size
     return loops
 
 
