@@ -23,6 +23,7 @@ import hashlib
 import json
 import os
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -75,18 +76,26 @@ class ResumeKey:
 
 
 def resume_key(audio_path: Path, settings: Settings, stage: str) -> ResumeKey | None:
-    """Fingerprint the inputs. None when the audio cannot be described.
+    """Fingerprint the inputs. None when the audio cannot be read.
 
-    Identity is path + size + mtime rather than a content hash: hashing a 400 MB WAV
-    on every run would cost more than it saves, and these files are written once.
+    A recording is known by its sound. Every run writes its 16 kHz copy anew into a folder of
+    its own, so a key made of the file's path and time matched no run but its own.
     """
     try:
-        stat = audio_path.stat()
+        sound = _digest(audio_path, audio_path.stat().st_mtime_ns)
     except OSError:
         return None
-    parts = [str(audio_path.resolve()), str(stat.st_size), str(stat.st_mtime_ns), stage]
+    parts = [sound, stage]
     parts += [f"{name}={getattr(settings, name)!r}" for name in OUTPUT_AFFECTING_SETTINGS]
     return ResumeKey(hashlib.sha256("\x00".join(parts).encode()).hexdigest()[:32])
+
+
+@lru_cache(maxsize=4)
+def _digest(path: Path, _mtime_ns: int) -> str:
+    """The file's checksum, read once while it stays as it is: a cloud upload asks for the key
+    of every chunk."""
+    with path.open("rb") as file:
+        return hashlib.file_digest(file, "sha256").hexdigest()
 
 
 def chunk_resume_key(

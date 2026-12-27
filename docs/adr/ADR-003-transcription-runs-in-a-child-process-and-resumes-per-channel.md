@@ -25,3 +25,7 @@ allocator. Separately, an interrupted run redid finished channels.
 **Consequences.** Settings cross into the worker through an explicit allow-list
 (`_isolated.job_settings`), as in ADR-007. A way to resume mid-channel without losing
 VAD is an open item, BACKLOG §4.
+
+**Now (2026-12-26).** A recording is known by its content. The key held the path and the time of
+its 16 kHz copy, which every run writes anew, so no run could reuse another's channel, and the
+one test of it gave the same file twice. `tests/test_resume.py` now processes a recording twice.
