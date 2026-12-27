@@ -4,7 +4,6 @@ The process, its protocol and tapeback's side of it are real; in it, transcribe.
 tests/fake_engine, which the last test holds to the real package.
 """
 
-import importlib
 import itertools
 import json
 import os
@@ -19,6 +18,7 @@ from tapeback._engine import EngineFailed
 from tapeback._nemotron import diarize
 from tapeback.models import DiarizationSegment
 from tapeback.settings import Settings
+from tests.fake_engine import worker
 from tests.fake_engine.tones import record
 from tests.fixtures import REPO_ROOT
 
@@ -193,13 +193,9 @@ def test_a_recording_is_fed_by_the_minute(tmp_path, monkeypatch, capsys, asked, 
     """Handed over whole, 90 minutes took 2.5 GB. The lines are what the parent reads. The
     worker runs in this process here, where its own lines are counted as tested."""
     monkeypatch.setenv("FAKE_ENGINE", mood)
-    monkeypatch.syspath_prepend(REPO_ROOT / "tests" / "fake_engine")
-    for module in ("transcribe_cpp", "tones", "tapeback._nemotron_worker"):
-        monkeypatch.delitem(sys.modules, module, raising=False)
-    worker = importlib.import_module("tapeback._nemotron_worker")
     audio = record(tmp_path / "long.wav", 130.0, [(125.0, 127.0, "Ann", 0.5)], rate=16000)
 
-    worker.main(str(audio), str(audio), asked)
+    worker(monkeypatch, "tapeback._nemotron_worker").main(str(audio), str(audio), asked)
 
     assert [json.loads(line) for line in capsys.readouterr().out.splitlines()] == [
         {"device": device},
@@ -247,10 +243,15 @@ print(json.dumps({
     "device": names(t.BackendDevice, ("kind", "device_type")),
     "devices": sorted({type(d).__name__ for d in t.backends()}),
     "model": [p for p in inspect.signature(t.Model).parameters if p in ("backend", "device")],
+    "token": names(t.Token, ("text", "t0_ms", "t1_ms")),
+    "result": names(t.Result, ("tokens",)),
+    "run": [p for p in inspect.signature(t.Session.run).parameters if p in ("pcm", "timestamps")],
+    "session": [p for p in inspect.signature(t.Model.session).parameters if p == "n_threads"],
     "calls": [
         hasattr(t.Model, "diarize_info"), hasattr(t.Model, "diarize_session"),
         hasattr(t.DiarizeSession, "stream"), hasattr(t.DiarizeStream, "feed"),
-        hasattr(t.DiarizeStream, "flush"), issubclass(t.TranscribeError, RuntimeError),
+        hasattr(t.DiarizeStream, "flush"), hasattr(t.Model, "session"),
+        issubclass(t.TranscribeError, RuntimeError),
     ],
 }))
 """
@@ -279,5 +280,9 @@ def test_the_fake_engine_has_the_real_ones_shape():
         "device": ["kind", "device_type"],
         "devices": ["BackendDevice"],
         "model": ["backend", "device"],
-        "calls": [True] * 6,
+        "token": ["text", "t0_ms", "t1_ms"],
+        "result": ["tokens"],
+        "run": ["pcm", "timestamps"],
+        "session": ["n_threads"],
+        "calls": [True] * 7,
     }

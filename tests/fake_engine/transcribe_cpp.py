@@ -1,15 +1,18 @@
-"""transcribe.cpp as `_nemotron_worker` uses it, first on the PYTHONPATH of the engine's process.
+"""transcribe.cpp as tapeback's workers use it, first on the PYTHONPATH of the engine's process.
 
-It hears the tones of `tones.py` and answers as the real package does, its speakers numbered
-from 1 in the order they are first heard. Only what the worker touches is here, and
-tests/test_nemotron_engine.py holds it to the real package. FAKE_ENGINE spoils it:
+It hears the tones of `tones.py` and answers as the real package does: whose turn it is, its
+speakers numbered from 1 in the order they are first heard, or what each says, the lines
+FAKE_SPEECH gives them: {"Ann": ["Yes.", "Go on."]}, one for a turn. Only what the workers touch is
+here, and tests/test_nemotron_engine.py holds it to the real package. FAKE_ENGINE spoils it:
 "no card", "the card fails", "the card crashes", "a chatty driver", "fails", "hangs",
 "dies" (without a word), "the driver crashes", "the driver hangs", "two labels" (everyone gets
-another one at 20 s).
+another one at 20 s); "the card crashes later" and "dies later" do it at the second piece of speech.
 """
 
 import ctypes
+import json
 import os
+import re
 import sys
 import time
 from dataclasses import dataclass, field
@@ -18,6 +21,7 @@ import numpy as np
 from tones import who_speaks  # ty: ignore[unresolved-import] -- beside it on that path
 
 RATE = 16000
+TOKEN_MS = 40  # every one of GigaAM's, and so a word of one token lasts no longer
 MOOD = os.environ.get("FAKE_ENGINE", "")
 NEW_LABEL_MS = 20_000 if MOOD == "two labels" else sys.maxsize
 
@@ -68,6 +72,18 @@ class DiarizeUpdate:
 
 
 @dataclass(frozen=True)
+class Token:
+    text: str
+    t0_ms: int
+    t1_ms: int
+
+
+@dataclass(frozen=True)
+class Result:
+    tokens: tuple[Token, ...]
+
+
+@dataclass(frozen=True)
 class DiarizeInfo:
     sample_rate: int = RATE
     max_speakers: int = 8
@@ -78,6 +94,17 @@ def backends() -> list[BackendDevice]:
     shared = BackendDevice(kind="vulkan", device_type="igpu")
     cpu = BackendDevice(kind="cpu", device_type="cpu")
     return [shared, cpu] if MOOD == "no card" else [shared, card, cpu]
+
+
+def _spoil(model: "Model", piece: int = 1) -> None:
+    """What may go wrong once the model is at work."""
+    when = "" if piece == 1 else " later"
+    if f"the card crashes{when}" == MOOD and model.on_card:
+        _crash(b"fake engine: vk::DeviceLostError")
+    if MOOD == "dies later" and piece > 1:
+        sys.exit(3)
+    if MOOD == "hangs":
+        time.sleep(60)
 
 
 class _Closing:
@@ -106,6 +133,40 @@ class Model(_Closing):
     def diarize_session(self) -> "DiarizeSession":
         return DiarizeSession(self)
 
+    def session(self, *, n_threads: int = 0) -> "Session":
+        assert n_threads > 0, "left to itself, the engine spins on a busy machine"
+        return Session(self)
+
+
+class Session(_Closing):
+    def __init__(self, model: Model) -> None:
+        self._model = model
+        self._piece = 0
+        self._lines = {
+            who: iter(said) for who, said in json.loads(os.environ["FAKE_SPEECH"]).items()
+        }
+
+    def run(self, pcm: np.ndarray, *, timestamps: str = "auto") -> Result:
+        """The tokens of what is said in this piece, spread over the turn it is said in: a word
+        opens with the mark of a space, and its punctuation is a token of its own."""
+        self._piece += 1
+        _spoil(self._model, self._piece)
+        assert pcm.dtype == np.float32
+        assert timestamps == "token"
+        tokens = [
+            Token(text, at, at + TOKEN_MS)
+            for who, start, end in who_speaks(pcm, RATE)
+            for text, at in _spread(next(self._lines[who]), start * 1000, end * 1000)
+        ]
+        return Result(tuple(sorted(tokens, key=lambda token: token.t0_ms)))
+
+
+def _spread(line: str, start: float, end: float):
+    parts = re.findall(r"\s?\w{1,3}|[^\w\s]+", " " + line)
+    step = (end - TOKEN_MS - start) / max(1, len(parts) - 1)
+    for number, part in enumerate(parts):
+        yield part.replace(" ", "\u2581"), round(start + number * step)
+
 
 class DiarizeSession(_Closing):
     def __init__(self, model: Model) -> None:
@@ -121,10 +182,7 @@ class DiarizeStream:
     pieces: list[np.ndarray] = field(default_factory=list)
 
     def feed(self, pcm: np.ndarray) -> DiarizeUpdate:
-        if MOOD == "the card crashes" and self.model.on_card:
-            _crash(b"fake engine: vk::DeviceLostError")
-        if MOOD == "hangs":
-            time.sleep(60)
+        _spoil(self.model)
         assert pcm.dtype == np.float32
         self.pieces.append(pcm)
         return DiarizeUpdate((), 0)

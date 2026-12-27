@@ -1,11 +1,16 @@
-"""The diarization engine and the voice model, faked at their boundary: people are tones."""
+"""The engine and the voice model, faked at their boundary: people are tones."""
 
+import importlib
+import json
+import os
+import sys
 from dataclasses import replace
 from pathlib import Path
+from types import ModuleType
 
 import numpy as np
 
-from tapeback import _nemotron, _voice
+from tapeback import _nemotron, _stt_models, _voice
 from tapeback._models import PinnedModel
 from tests.fake_hub import hub, pinned_weights
 
@@ -37,11 +42,31 @@ def install_voice_model(tmp_path: Path, monkeypatch) -> list[tuple]:
 
 
 def install(tmp_path: Path, monkeypatch) -> list[tuple]:
-    """Both models there, and the engine first on its process's import path."""
+    """Every model there, and the engine first on its process's import path."""
     calls = install_voice_model(tmp_path, monkeypatch)
     _serve(_nemotron, _voice.MODEL, monkeypatch)
-    monkeypatch.setenv("PYTHONPATH", str(HERE))
+    for name, model in _stt_models.ENGINE_MODELS.items():
+        file = replace(model.file, sha256=_voice.MODEL.sha256, size=_voice.MODEL.size)
+        monkeypatch.setitem(_stt_models.ENGINE_MODELS, name, replace(model, file=file))
+    # And tapeback's own code from beside these tests: a copy of the tree tests itself.
+    monkeypatch.setenv("PYTHONPATH", f"{HERE}{os.pathsep}{HERE.parents[1] / 'src'}")
     return calls
+
+
+def worker(monkeypatch, name: str) -> ModuleType:
+    """An engine's process as a module of this one, where its lines are counted as tested, on the
+    fakes it would import there. The real packages are back when the test ends."""
+    monkeypatch.syspath_prepend(HERE)
+    fakes = ("transcribe_cpp", "tones", "faster_whisper", "faster_whisper.vad")
+    for module in (*fakes, "tapeback._engine_worker", name):
+        monkeypatch.setitem(sys.modules, module, None)
+        monkeypatch.delitem(sys.modules, module)
+    return importlib.import_module(name)
+
+
+def they_say(monkeypatch, **lines: list[str]) -> None:
+    """What a speech model hears of everyone, a line for each time they speak in a channel."""
+    monkeypatch.setenv("FAKE_SPEECH", json.dumps(lines))
 
 
 def _serve(module, pin: PinnedModel, monkeypatch) -> None:
