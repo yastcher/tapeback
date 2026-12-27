@@ -21,14 +21,16 @@ if [ -n "$agent" ] || [ -z "$event" ] || [ -z "$session" ] || [ ! -f "$transcrip
   exit 0
 fi
 
-# A hook is not given the fill, so it is read from the transcript's end; fromjson? skips a line
-# still being written.
-used=$(tac "$transcript" | grep -m 20 -F '"usage":{' | jq -rR '
+# A hook is not given the fill, so it is read from the transcript's end: the size at the last answer,
+# or nothing when the context was cleaned after it. fromjson? skips a line still being written.
+used=$(tac "$transcript" | grep -m 20 -e '"usage":{' -e '"subtype":"compact_boundary"' | jq -rR '
   fromjson?
-  | select(.type == "assistant" and (.isSidechain | not))
-  | .message.usage
-  | (.input_tokens // 0) + (.cache_creation_input_tokens // 0) + (.cache_read_input_tokens // 0)
-  | select(. > 0)' | head -n 1)
+  | if .subtype == "compact_boundary" then 0
+    else select(.type == "assistant" and (.isSidechain | not))
+      | .message.usage
+      | (.input_tokens // 0) + (.cache_creation_input_tokens // 0) + (.cache_read_input_tokens // 0)
+      | select(. > 0)
+    end' | head -n 1)
 [ -n "$used" ] || exit 0
 
 pct=$((used * 100 / WINDOW_TOKENS))
