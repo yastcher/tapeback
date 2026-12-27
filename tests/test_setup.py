@@ -12,6 +12,7 @@ import pytest
 from tapeback import cli_setup
 from tapeback.cli import cli
 from tapeback.settings import Settings
+from tests import fake_pyannote
 
 
 def _lines(result) -> list[str]:
@@ -175,22 +176,48 @@ def test_a_file_setup_cannot_write_gets_the_lines_to_add_by_hand(runner, real_en
 
 
 def test_hints_name_what_is_missing(runner, real_env_files):
+    user_config, _ = real_env_files
+    user_config.write_text("TAPEBACK_DIARIZE_ENGINE=pyannote\n")
+
     result = runner.invoke(cli, ["setup", "--diarize", "--summarize"])
 
     assert result.exit_code == 0, result.output
     assert _lines(result)[-3:] == [
-        "Hint: diarization needs TAPEBACK_HF_TOKEN; see Speaker diarization in the README.",
+        "Hint: pyannote needs a Hugging Face token in TAPEBACK_HF_TOKEN; "
+        "see Speaker diarization in the README.",
         "Hint: summaries need an LLM key in TAPEBACK_LLM_API_KEY; "
         "see LLM summarization in the README.",
         "Hint: a running tray keeps its old settings until it is restarted.",
     ]
 
 
-def test_no_hints_when_nothing_is_missing_or_written(runner, real_env_files):
+PYANNOTE = "TAPEBACK_DIARIZE_ENGINE=pyannote\nTAPEBACK_HF_TOKEN=hf_fake\n"
+
+
+@pytest.mark.parametrize("engine", ["TAPEBACK_DIARIZE_ENGINE=nemotron\n", PYANNOTE])
+def test_no_hints_when_nothing_is_missing_or_written(
+    runner, real_env_files, tmp_path, monkeypatch, engine
+):
+    """The engine that comes with tapeback needs no token."""
     user_config, _ = real_env_files
-    user_config.write_text("TAPEBACK_HF_TOKEN=hf_fake\nTAPEBACK_LLM_API_KEY=fake-llm-key\n")
+    user_config.write_text(f"{engine}TAPEBACK_LLM_API_KEY=fake-llm-key\n")
+    fake_pyannote.package(tmp_path, monkeypatch, installed=True)
 
     result = runner.invoke(cli, ["setup"])
 
     assert result.exit_code == 0, result.output
     assert not any(line.startswith("Hint:") for line in _lines(result))
+
+
+def test_a_missing_pyannote_package_is_named(runner, real_env_files, tmp_path, monkeypatch):
+    user_config, _ = real_env_files
+    user_config.write_text(f"{PYANNOTE}TAPEBACK_LLM_API_KEY=fake-llm-key\n")
+    fake_pyannote.package(tmp_path, monkeypatch, installed=False)
+
+    result = runner.invoke(cli, ["setup"])
+
+    assert result.exit_code == 0, result.output
+    assert (
+        "Hint: pyannote needs its package: tapeback-diarize, or tapeback[diarize] with pip or uv; "
+        "see Speaker diarization in the README."
+    ) in _lines(result)

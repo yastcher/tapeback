@@ -1,6 +1,6 @@
 """Remote STT model capabilities — behaviour derived from backend + model id.
 
-Local transcription always allows pyannote afterward. Remote backends declare
+Local transcription always allows local diarization afterward. Remote backends declare
 what their models provide (timestamps, remote speaker labels, duration caps, …).
 Today only the OpenAI backend is implemented; its model ids drive the matrix.
 """
@@ -67,10 +67,10 @@ class RemoteSttCapabilities:
 
     @property
     def allows_local_diarize(self) -> bool:
-        """Whether local pyannote should run after this model.
+        """Whether local diarization should run after this model.
 
         Remote diarize already labels speakers. Text-only models lack timings, so
-        overlapping pyannote onto one blob per chunk is not useful — skip it.
+        laying its turns over one blob per chunk is not useful — skip it.
         """
         if self.remote_diarize:
             return False
@@ -114,10 +114,19 @@ def labels_speakers(stt_backend: str, stt_model: str) -> bool:
 
 
 def allows_local_diarize(stt_backend: str, stt_model: str) -> bool:
-    """Whether the pipeline should attempt local pyannote after transcription."""
+    """Whether the pipeline should attempt local diarization after transcription."""
     if stt_backend == "local":
         return True
     if stt_backend == "openai":
         return openai_capabilities_for(stt_model).allows_local_diarize
     # Unknown remote backend: do not assume local diarize is useful.
     return False
+
+
+def speakers_elsewhere(stt_backend: str, stt_model: str) -> str | None:
+    """Why local diarization does not run with this model, for a person to read; None if it does."""
+    if allows_local_diarize(stt_backend, stt_model):
+        return None
+    if labels_speakers(stt_backend, stt_model):
+        return f"speakers come from the STT model {stt_model}"
+    return f"the STT model {stt_model} gives no timings to tell speakers apart"

@@ -1,4 +1,5 @@
 import re
+import shlex
 from dataclasses import dataclass, replace
 
 from tapeback import const
@@ -13,6 +14,10 @@ WORD_LOW_CONFIDENCE = 0.35
 # its hours, minutes, seconds and speaker, for the code that reads a note back.
 ROOM_SPEAKERS_FIELD = "room_speakers: true"
 SPEAKER_LINE = re.compile(r"^\[(\d{2}):(\d{2}):(\d{2})\] \*\*([^*\n]+):\*\* ", re.MULTILINE)
+# The notice with the command that runs a recording again, as format_markdown writes it.
+RUN_AGAIN = re.compile(
+    r"^> \[!warning\] .* To try again, run `.*` in the vault\.\n\n", re.MULTILINE
+)
 
 
 def _hms(seconds: float) -> tuple[int, int, int]:
@@ -196,6 +201,10 @@ class TranscriptMeta:
     monitor_silent: bool = False
     gaps: tuple[Gap, ...] = ()
     room_speakers: bool = False
+    # Who could not be told apart, when they were to be, and why; empty when they were.
+    speakers_unknown: str = ""
+    # What this run was told about the speakers, for the command that repeats it.
+    speaker_options: tuple[str, ...] = ()
 
 
 _GAP_CAUSES: dict[GapCause, str] = {
@@ -268,6 +277,12 @@ def format_markdown(segments: list[Segment], meta: TranscriptMeta) -> str:
             "> [!warning] The system audio was silent for the whole recording, so only your "
             "side is here: if others spoke, the meeting app played to an output tapeback "
             "did not record."
+        )
+        lines.append("")
+    if meta.speakers_unknown:
+        again = shlex.join(["tapeback", "process", meta.audio_rel_path, *meta.speaker_options])
+        lines.append(
+            f"> [!warning] {meta.speakers_unknown}. To try again, run `{again}` in the vault."
         )
         lines.append("")
     for gap in meta.gaps:

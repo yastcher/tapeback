@@ -33,6 +33,7 @@ from tapeback.audio import (
 )
 from tapeback.channel import identify_user_speaker, load_stereo_channels
 from tapeback.diarizer import (
+    SpeakersUnknown,
     assign_speakers,
     find_speakers,
     merge_channel_segments,
@@ -177,6 +178,8 @@ def _note_meta(
         monitor_silent=bool(info.get("monitor_silent")),
         gaps=gaps,
         room_speakers=bool(info.get("room_speakers")),
+        speakers_unknown=str(info.get("speakers_unknown", "")),
+        speaker_options=_speaker_options(settings),
     )
 
 
@@ -267,19 +270,24 @@ def process_stereo_file(
 
     want_diarize = diarize and settings.diarize
     room = want_diarize and settings.diarize_mic and bool(mic_segments)
-    in_room = Diarization([], {}, "pyannote")
-    if want_diarize and _can_diarize_stereo(settings, room, monitor_silent, on_status):
-        if not monitor_silent:
-            on_status("Diarizing speakers...")
-            with stage_timer("diarize", on_status):
-                found = _diarize(settings, monitor_16k, on_status)
-                names = _known_speakers(found, on_status, room=room)
-                names, info["why_unnamed"] = name_only_voice(names, found, settings)
-                monitor_segments = assign_speakers(monitor_segments, found, names=names)
-        if room:
-            on_status("Diarizing room speakers...")
-            with stage_timer("diarize mic", on_status):
-                in_room = _diarize(settings, mic_16k, on_status)
+    in_room = Diarization([], {}, settings.diarize_engine)
+    who = "speakers"
+    try:
+        if want_diarize and _can_diarize_stereo(settings, room, monitor_silent, on_status):
+            if not monitor_silent:
+                on_status("Diarizing speakers...")
+                with stage_timer("diarize", on_status):
+                    found = _diarize(settings, monitor_16k, on_status)
+                    names = _known_speakers(found, on_status, room=room)
+                    names, info["why_unnamed"] = name_only_voice(names, found, settings)
+                    monitor_segments = assign_speakers(monitor_segments, found, names=names)
+            if room:
+                who = "people at the microphone"
+                on_status("Diarizing room speakers...")
+                with stage_timer("diarize mic", on_status):
+                    in_room = _diarize(settings, mic_16k, on_status)
+    except SpeakersUnknown as exc:
+        _go_on_without_speakers(who, exc, info, on_status)
     if room:
         mic_segments = assign_speakers(mic_segments, in_room, room=True)
         info["room_speakers"] = True
@@ -302,6 +310,8 @@ def _can_diarize_stereo(
 
 
 def _can_diarize(settings: Settings, on_status: StatusCallback) -> bool:
+    """Whether the STT model leaves anything to diarize. Raises SpeakersUnknown when the engine
+    chosen has not all it needs."""
     if not allows_local_diarize(settings.stt_backend, settings.stt_model):
         on_status(
             "Skipping local diarization — remote STT model "
@@ -309,9 +319,21 @@ def _can_diarize(settings: Settings, on_status: StatusCallback) -> bool:
         )
         return False
     if lack := engine_lacks(settings):
-        on_status(f"Warning: speakers are not told apart: {lack}.")
-        return False
+        raise SpeakersUnknown(lack)
     return True
+
+
+def _go_on_without_speakers(
+    who: str, why: SpeakersUnknown, info: dict[str, str | float], on_status: StatusCallback
+) -> None:
+    """The transcript is worth its note without speakers; both say why there are none."""
+    on_status(f"Warning: {who} are not told apart: {why}.")
+    info["speakers_unknown"] = f"The {who} are not told apart: {why}"
+
+
+def _speaker_options(settings: Settings) -> tuple[str, ...]:
+    name = ("--with", settings.other_name) if settings.other_name else ()
+    return (*name, *(("--diarize-mic",) if settings.diarize_mic else ()))
 
 
 def _known_speakers(
@@ -382,14 +404,17 @@ def process_mono_file(
         del transcriber
         free_gpu_memory()
 
-    segments = _maybe_diarize_segments(
-        segments,
-        settings,
-        mono_16k_path,
-        _get_stereo_source(audio_path),
-        diarize=diarize,
-        on_status=on_status,
-    )
+    try:
+        segments = _maybe_diarize_segments(
+            segments,
+            settings,
+            mono_16k_path,
+            _get_stereo_source(audio_path),
+            diarize=diarize,
+            on_status=on_status,
+        )
+    except SpeakersUnknown as exc:
+        _go_on_without_speakers("speakers", exc, info, on_status)
     return _with_your_name(segments, settings), info
 
 
@@ -402,7 +427,7 @@ def _maybe_diarize_segments(
     diarize: bool,
     on_status: StatusCallback = _noop_status,
 ) -> list[Segment]:
-    """Run diarization if it is enabled and the engine has what it needs."""
+    """Run diarization if it is enabled. Raises SpeakersUnknown when the engine cannot run."""
     if not diarize or not settings.diarize or not _can_diarize(settings, on_status):
         return segments
 

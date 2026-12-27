@@ -13,6 +13,7 @@ from tapeback import const
 from tapeback._speaker_name import other_name_problem, speaker_name_problem
 from tapeback._stt_caps import OPENAI_MODEL_GPT_TRANSCRIBE, openai_capabilities_for
 from tapeback.glossary import DEFAULT_HOTWORDS
+from tapeback.models import DiarizeEngine
 
 # The cloud providers _llm.PROVIDERS describes, and two that stand alone:
 # "openai_compatible", an API named by TAPEBACK_LLM_BASE_URL (_llm.ENDPOINT), and
@@ -212,12 +213,16 @@ class Settings(BaseSettings):
     # None → the machine's own zone. An IANA name: Europe/Madrid, UTC, ...
     timezone: str | None = None
 
-    # HuggingFace (for pyannote). SecretStr prevents leakage in repr/str/model_dump.
-    hf_token: SecretStr = SecretStr("")
-
     # Diarization
     diarize: bool = True
     diarize_mic: bool = False
+    # "nemotron" comes with tapeback, needs no account and tells up to eight people on a side
+    # apart; "pyannote" is for more, with its own package and token (ADR-023).
+    diarize_engine: DiarizeEngine = "pyannote"
+    # pyannote only: a Hugging Face token whose account accepted the model's terms.
+    # SecretStr prevents leakage in repr/str/model_dump.
+    hf_token: SecretStr = SecretStr("")
+    # pyannote only: the most speakers it may find, and its clustering threshold.
     max_speakers: int | None = None
     clustering_threshold: float | None = Field(default=None, ge=0.0, le=1.0)
     # The mic side's label in notes and summaries: the user's own name in place of "You".

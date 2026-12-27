@@ -39,7 +39,7 @@ PROJECT_ENV = REPO_ROOT / ".env"
 
 
 # A marker, not a skipif, so a run can leave these tests out with `-m "not pyannote"`;
-# tests/conftest.py skips them where pyannote is absent.
+# tests/conftest.py skips them where pyannote is absent. It chooses pyannote as well.
 requires_pyannote = pytest.mark.pyannote
 
 requires_dbus_next = pytest.mark.skipif(
@@ -94,7 +94,7 @@ def nemotron(tmp_path, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
-def isolate_settings_sources(monkeypatch):
+def isolate_settings_sources(request, monkeypatch):
     """Cut Settings off from the developer's real configuration.
 
     Settings reads ~/.config/tapeback/.env and ./.env, so without this every test
@@ -121,6 +121,8 @@ def isolate_settings_sources(monkeypatch):
     # spawn a real worker, which loads a real model and ignores the mock entirely.
     # Tests for the isolated path opt back in and mock the subprocess instead.
     monkeypatch.setenv("TAPEBACK_ISOLATE_TRANSCRIPTION", "false")
+    if request.node.get_closest_marker("pyannote"):
+        monkeypatch.setenv("TAPEBACK_DIARIZE_ENGINE", "pyannote")
 
 
 @pytest.fixture
@@ -965,8 +967,8 @@ def create_session_file(session_file, pids=(99998, 99999), wav_dir=None, **overr
 def mock_whisper_transcribe(segments_data):
     """Create a mock WhisperModel that returns given segments.
 
-    segments_data: (start, end, text) tuples, or (start, end, text, words) with words
-    as (start, end, word) tuples for a test that needs word timestamps.
+    segments_data: (start, end, text) tuples, or (start, end, text, words) with words as
+    (start, end, word) or (start, end, word, probability) for a test that needs them.
     """
     mock_model = MagicMock()
 
@@ -984,8 +986,8 @@ def mock_whisper_transcribe(segments_data):
         # faster-whisper words carry their leading space; probability stays clear of
         # the italic threshold.
         seg.words = [
-            SimpleNamespace(start=w_start, end=w_end, word=f" {word}", probability=0.9)
-            for w_start, w_end, word in (rest[0] if rest else [])
+            SimpleNamespace(start=w_start, end=w_end, word=f" {word}", probability=(*sure, 0.9)[0])
+            for w_start, w_end, word, *sure in (rest[0] if rest else [])
         ]
         mock_segments.append(seg)
 

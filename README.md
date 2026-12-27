@@ -652,6 +652,7 @@ setting may start with `~`, your home directory.
 |---|---|---|
 | `TAPEBACK_DIARIZE` | `true` | Enable local speaker diarization |
 | `TAPEBACK_DIARIZE_MIC` | `false` | Also separate [room speakers](#room-speakers) on the mic |
+| `TAPEBACK_DIARIZE_ENGINE` | `pyannote` | `nemotron` comes with tapeback and tells up to eight people on one side apart; `pyannote` is for more, with its own package and token |
 | `TAPEBACK_HF_TOKEN` | *(empty)* | HuggingFace token ([setup](#speaker-diarization)) |
 | `TAPEBACK_MAX_SPEAKERS` | *(auto)* | Maximum number of speakers |
 | `TAPEBACK_CLUSTERING_THRESHOLD` | *(pyannote default)* | Speaker-clustering threshold passed to pyannote. Lower splits speakers more readily, higher merges them |

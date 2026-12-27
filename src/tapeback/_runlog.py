@@ -57,6 +57,7 @@ RECORDED_SETTINGS = (
     "hallucination_silence_threshold",
     "gate_mic_silence",
     "diarize",
+    "diarize_engine",
     "pause_threshold",
 )
 

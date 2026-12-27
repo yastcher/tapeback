@@ -15,6 +15,7 @@ from tapeback.models import Diarization, DiarizationSegment, Segment, Word
 from tapeback.settings import Settings
 
 __all__ = [
+    "SpeakersUnknown",
     "assign_speakers",
     "consolidate_segments",
     "find_speakers",
@@ -22,13 +23,28 @@ __all__ = [
 ]
 
 
+class SpeakersUnknown(RuntimeError):
+    """The engine could not run at all; the note goes on without speakers and says why."""
+
+
 def find_speakers(
     settings: Settings, audio_path: Path, on_status: Callable[[str], None]
 ) -> Diarization:
-    """The speakers of a 16 kHz mono WAV, one label a person."""
-    from tapeback import _pyannote
+    """The speakers of a 16 kHz mono WAV by the engine chosen, one label a person."""
+    try:
+        if settings.diarize_engine == "pyannote":
+            from tapeback import _pyannote
 
-    return _pyannote.diarize(settings, audio_path, on_status)
+            return _pyannote.diarize(settings, audio_path, on_status)
+        from tapeback import _nemotron
+
+        return _nemotron.diarize(settings, audio_path, on_status)
+    except Exception as exc:
+        # Native code, a network and model files lie under either engine, each with errors of
+        # its own, and the transcript is worth its note whatever they do.
+        why = (str(exc).strip() or type(exc).__name__).splitlines()[0]
+        # The note quotes it, and a note may go to an LLM.
+        raise SpeakersUnknown(why.replace(str(Path.home()), "~")) from exc
 
 
 def merge_channel_segments(

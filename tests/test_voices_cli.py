@@ -257,7 +257,8 @@ def test_a_note_without_its_recording_in_the_vault_learns_nothing(runner, vault_
     assert f"names no recording in {vault_env}." in result.output
 
 
-def test_learning_without_a_token_says_what_it_needs(runner, vault_env):
+def test_learning_without_pyannotes_token_says_what_it_needs(runner, vault_env, monkeypatch):
+    monkeypatch.setenv("TAPEBACK_DIARIZE_ENGINE", "pyannote")
     recording = vault_env / "attachments" / "audio" / f"{FIRST}.wav"
     recording.parent.mkdir(parents=True)
     recording.write_bytes(b"RIFF")

@@ -1,6 +1,8 @@
-"""pyannote's pipeline: who speaks when, its clusters made people by voice (ADR-020).
+"""pyannote's pipeline: who speaks when, for more people on one side than Nemotron tells apart.
 
-diarizer.py imports this module when it diarizes: loading torch takes seconds.
+An option (ADR-023): `TAPEBACK_DIARIZE_ENGINE=pyannote`, with the `diarize` extra installed
+and a Hugging Face token whose account accepted the model's terms. diarizer.py imports this
+module only when it is chosen.
 """
 
 import sys

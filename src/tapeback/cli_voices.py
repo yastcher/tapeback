@@ -79,6 +79,7 @@ def learn(note: Path, renames: tuple[str, ...]) -> None:
     speakers in the note first and give the note alone. Several at once learn in one go.
     The note's recording is diarized again, about as long as its diarization took.
     """
+    from tapeback.diarizer import SpeakersUnknown
     from tapeback.models import VoiceSample
     from tapeback.pipeline import voices_of_recording
     from tapeback.vault import replace_note
@@ -110,20 +111,33 @@ def learn(note: Path, renames: tuple[str, ...]) -> None:
     except ProfileError as exc:
         raise click.ClickException(str(exc)) from exc
 
-    found_there = voices_of_recording(settings.vault_path / recording, settings, _status)
-    turns, voices_there = found_there.segments, found_there.voices
-    end = max((turn.end for turn in turns), default=0.0)
-    named = {label: spans for label, spans in note_speakers(renamed, end).items() if label in names}
-    heard, missed = voices_for_names(named, turns, voices_there)
-    found, scraps = worth_learning(heard, turns)
-    for name in [n for n, label in found.items() if is_unlike(n, voices_there[label])]:
+    try:
+        there = voices_of_recording(settings.vault_path / recording, settings, _status)
+    except SpeakersUnknown as exc:
+        raise click.ClickException(f"The speakers are not told apart: {exc}.") from exc
+    lines = {
+        label: spans
+        for label, spans in note_speakers(
+            renamed, max((turn.end for turn in there.segments), default=0.0)
+        ).items()
+        if not is_room_label(label) and label not in own
+    }
+    named = {label for label in lines if label in names}
+    heard, missed = voices_for_names(
+        {label: lines[label] for label in named},
+        there.segments,
+        there.voices,
+        others={label: lines[label] for label in lines.keys() - named},
+    )
+    found, scraps = worth_learning(heard, there.segments)
+    for name in [n for n, label in found.items() if is_unlike(n, there.voices[label])]:
         del found[name]
         missed[name] = (
             "their voice is nothing like the one known by that name. Give another person another "
             "name; if the voice known is the wrong one, `tapeback voices forget` it first"
         )
     samples = {
-        name: VoiceSample(vector=voices_there[label], session=note.stem, speaker=label)
+        name: VoiceSample(vector=there.voices[label], session=note.stem, speaker=label)
         for name, label in found.items()
     }
     if samples:

@@ -41,6 +41,7 @@ def install(tmp_path: Path, monkeypatch) -> list[tuple]:
     calls = install_voice_model(tmp_path, monkeypatch)
     _serve(_nemotron, _voice.MODEL, monkeypatch)
     monkeypatch.setenv("PYTHONPATH", str(HERE))
+    monkeypatch.setenv("TAPEBACK_DIARIZE_ENGINE", "nemotron")
     return calls
 
 

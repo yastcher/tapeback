@@ -24,6 +24,7 @@ from tests.fixtures import (
     create_silent_wav,
     create_stereo_wav_segments,
     mock_whisper_transcribe,
+    requires_pyannote,
 )
 
 _stopped = partial(create_session_file, rate=48000)  # what `stop()` hands the pipeline
@@ -77,6 +78,7 @@ def test_process_mono_pipeline(runner, tmp_path, monkeypatch, vault_env):
     assert (vault_env / "meetings" / "my-meeting.md").exists()
 
 
+@requires_pyannote
 @pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg required")
 def test_process_with_diarization(runner, tmp_path, monkeypatch, vault_env):
     """process command with diarization: transcribe → diarize → speakers in markdown."""
@@ -166,14 +168,13 @@ def test_status_says_a_key_is_set_without_showing_it(runner, real_env_files):
     user_config, _ = real_env_files
     user_config.write_text(
         "TAPEBACK_LLM_PROVIDER=gemini\nTAPEBACK_LLM_API_KEY=fake-llm-key-0123\n"
-        "TAPEBACK_HF_TOKEN=fake-hf-token-0123\n"
+        "TAPEBACK_DIARIZE_ENGINE=pyannote\nTAPEBACK_HF_TOKEN=fake-hf-token-0123\n"
     )
 
     result = runner.invoke(cli, ["status"])
 
     assert result.exit_code == 0, result.exception
     assert "LLM: gemini, key set" in result.output
-    assert "HF token: set" in result.output
     assert "fake-llm-key-0123" not in result.output
     assert "fake-hf-token-0123" not in result.output
 
@@ -183,12 +184,12 @@ def test_status_says_when_no_key_is_set(runner, real_env_files):
 
     assert result.exit_code == 0, result.exception
     assert "LLM: anthropic, key not set" in result.output
-    assert "HF token: not set" in result.output
 
 
 # --- _stop_and_process (dual-channel pipeline) ---
 
 
+@requires_pyannote
 @pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg required")
 def test_stop_and_process_pipeline(tmp_vault, session_wavs):
     """_stop_and_process: full dual-channel pipeline with mocked ML models."""
@@ -221,21 +222,19 @@ def test_stop_and_process_pipeline(tmp_vault, session_wavs):
 
 @pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg required")
 def test_stop_and_process_no_diarize(tmp_vault, session_wavs):
-    """_stop_and_process with diarize=False skips pyannote entirely."""
+    """_stop_and_process with diarize=False runs no engine."""
     settings = Settings(vault_path=tmp_vault)
     session_dir, _monitor_wav, _mic_wav = session_wavs("2026-03-20_11-00-00")
 
     mock_recorder = MagicMock()
     mock_recorder.stop.return_value = _stopped(session_dir / "s.json", wav_dir=session_dir)
     mock_model = mock_whisper_transcribe([(0.0, 5.0, "No diarize.")])
+    said: list[str] = []
 
-    with (
-        patch("tapeback.transcriber.WhisperModel", return_value=mock_model),
-        patch("pyannote.audio.Pipeline") as mock_pipeline_cls,
-    ):
-        stop_and_process(mock_recorder, settings, diarize=False)
-        mock_pipeline_cls.from_pretrained.assert_not_called()
+    with patch("tapeback.transcriber.WhisperModel", return_value=mock_model):
+        stop_and_process(mock_recorder, settings, diarize=False, on_status=said.append)
 
+    assert not [line for line in said if "diariz" in line.lower() or "speakers" in line]
     assert (tmp_vault / "meetings" / "2026-03-20_11-00-00.md").exists()
 
 
@@ -265,32 +264,18 @@ def test_process_stereo_file_function(tmp_path, tmp_vault):
     assert mock_model.transcribe.call_count == 2
 
 
-def test_maybe_diarize_skips_and_warns(tmp_path, tmp_vault):
-    """_maybe_diarize returns segments unchanged when disabled or pyannote has no token."""
+def test_maybe_diarize_leaves_the_segments_when_it_is_off(tmp_path, tmp_vault):
     segments = [Segment(start=0.0, end=5.0, text="Hello")]
 
-    # Disabled
-    settings_off = Settings(vault_path=tmp_vault)
     result = _maybe_diarize_segments(
-        segments, settings_off, tmp_path / "a.wav", None, diarize=False
+        segments, Settings(vault_path=tmp_vault), tmp_path / "a.wav", None, diarize=False
     )
-    assert result is segments
 
-    # No token
-    no_token = Settings(vault_path=tmp_vault)
-    said: list[str] = []
-    result = _maybe_diarize_segments(
-        segments, no_token, tmp_path / "a.wav", None, diarize=True, on_status=said.append
-    )
     assert result is segments
-    assert said == [
-        "Warning: speakers are not told apart: pyannote needs a Hugging Face token in "
-        "TAPEBACK_HF_TOKEN."
-    ]
 
 
 def test_maybe_diarize_skips_for_remote_text_model(tmp_path, tmp_vault):
-    """gpt-transcribe has no timestamps — local pyannote is skipped."""
+    """gpt-transcribe has no timestamps — local diarization is skipped."""
     segments = [Segment(start=0.0, end=5.0, text="Hello")]
     settings = Settings(
         vault_path=tmp_vault,

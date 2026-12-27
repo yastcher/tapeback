@@ -57,7 +57,10 @@ def load_transcriber(settings: Settings) -> TranscriberLike:
 
 
 def engine_lacks(settings: Settings) -> str | None:
-    """What the diarizer needs and does not have, for a person to read; None when it can run."""
+    """What the chosen diarizer needs and does not have, for a person to read; None when it can
+    run. Nemotron comes with tapeback and needs nothing."""
+    if settings.diarize_engine == "nemotron":
+        return None
     if not settings.hf_token.get_secret_value():
         return "pyannote needs a Hugging Face token in TAPEBACK_HF_TOKEN"
     if not _pyannote_installed():

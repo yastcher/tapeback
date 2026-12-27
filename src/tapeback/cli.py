@@ -9,6 +9,7 @@ from pathlib import Path
 import click
 
 from tapeback import _session, _stt_caps, const
+from tapeback._lazy import engine_lacks
 from tapeback._llama_server import find_binary, model_name
 from tapeback._llm import ENDPOINT, LOCAL, endpoint_address, has_api_key
 from tapeback._monitor_watch import MonitorWatch
@@ -112,7 +113,7 @@ def cli() -> None:
     """tapeback — local meeting recorder for Obsidian.
 
     Records system audio + microphone via PipeWire/PulseAudio,
-    transcribes locally with Whisper, identifies speakers with pyannote,
+    transcribes locally with Whisper, tells the speakers apart,
     saves Markdown notes to your Obsidian vault.
 
     Works with any video call platform (Meet, Zoom, Teams, Telegram, Discord).
@@ -317,13 +318,23 @@ def process(
         raise click.ClickException(str(exc)) from None
 
 
+def _speakers(settings: Settings) -> str:
+    """What tells the speakers apart, or why nothing does."""
+    if elsewhere := _stt_caps.speakers_elsewhere(settings.stt_backend, settings.stt_model):
+        return elsewhere
+    if not settings.diarize:
+        return "off"
+    return engine_lacks(settings) or settings.diarize_engine
+
+
 @cli.command()
 def status() -> None:
     """Show current recording status and settings.
 
     Displays whether a recording is in progress, the vault, the STT backend and
     model, the LLM (whether its key is set, never the key; an endpoint's host and
-    port; the local server and model), the HF token, and the audio sources.
+    port; the local server and model), what tells the speakers apart, and the audio
+    sources.
     """
     settings = get_settings()
 
@@ -345,8 +356,6 @@ def status() -> None:
     if settings.stt_backend == "local":
         click.echo(f"Device: {settings.device}")
     click.echo(f"Language: {settings.language}")
-    # Whether a key is configured, never the key: the question people open .env for.
-    hf_token = "set" if settings.hf_token.get_secret_value() else "not set"
     if settings.llm_provider == ENDPOINT:
         # Host and port only: a path or query can carry a token too.
         model = settings.llm_model or "not set"
@@ -355,9 +364,10 @@ def status() -> None:
         server = find_binary(settings.llm_local_server) or f"{settings.llm_local_server} not found"
         click.echo(f"LLM: {LOCAL}, model {model_name(settings)}, server {server}")
     else:
+        # Whether a key is configured, never the key: the question people open .env for.
         llm_key = "set" if has_api_key(settings) else "not set"
         click.echo(f"LLM: {settings.llm_provider}, key {llm_key}")
-    click.echo(f"HF token: {hf_token}")
+    click.echo(f"Diarization: {_speakers(settings)}")
 
     if shutil.which("pactl"):
         click.echo("\nAudio sources:")

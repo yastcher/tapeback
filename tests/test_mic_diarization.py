@@ -230,7 +230,10 @@ def test_room_labels_do_not_collide_with_old_profiles_or_remote_renames(
     ]
 
 
-def test_room_mode_without_hf_token_stays_anonymous(runner, vault_env, tmp_path):
+def test_room_mode_without_pyannotes_token_stays_anonymous(
+    runner, vault_env, tmp_path, monkeypatch
+):
+    monkeypatch.setenv("TAPEBACK_DIARIZE_ENGINE", "pyannote")
     audio = _stereo(tmp_path)
     model = mock_whisper_by_channel(MIC, REMOTE)
     with patch("tapeback.transcriber.WhisperModel", return_value=model):

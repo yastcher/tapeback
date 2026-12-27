@@ -5,7 +5,6 @@ import wave
 from unittest.mock import patch
 
 import pytest
-from pydantic import SecretStr
 
 from tapeback.audio import get_channel_count, merge_channels, split_channels_16k
 from tapeback.channel import (
@@ -20,10 +19,9 @@ from tapeback.diarizer import (
 )
 from tapeback.formatter import TranscriptMeta, format_markdown
 from tapeback.models import Diarization, DiarizationSegment, Segment
-from tapeback.pipeline import _get_stereo_source, _maybe_diarize_segments
+from tapeback.pipeline import _get_stereo_source
 from tapeback.settings import Settings
 from tapeback.vault import save_markdown_to_vault
-from tests import fake_pyannote
 from tests.fixtures import create_mono_wav, create_stereo_wav, create_stereo_wav_segments
 
 
@@ -260,32 +258,6 @@ def test_get_stereo_source_detection(tmp_path):
     assert _get_stereo_source(mono) is None
     # Non-existent file returns None (no crash)
     assert _get_stereo_source(tmp_path / "nonexistent.wav") is None
-
-
-# --- Optional diarization ---
-
-
-def test_diarization_unavailable_warning(tmp_vault, tmp_path, monkeypatch):
-    """Pipeline should warn when pyannote is not installed."""
-    settings = Settings(vault_path=tmp_vault, hf_token=SecretStr("hf_fake"))
-    segments = [Segment(start=0.0, end=5.0, text="Hello.")]
-    messages: list[str] = []
-    fake_pyannote.package(tmp_path, monkeypatch, installed=False)
-
-    result = _maybe_diarize_segments(
-        segments,
-        settings,
-        mono_16k_path=tmp_vault / "fake.wav",
-        stereo_path=None,
-        diarize=True,
-        on_status=messages.append,
-    )
-
-    assert result == segments
-    assert messages == [
-        "Warning: speakers are not told apart: pyannote needs its package: tapeback-diarize, or "
-        "tapeback[diarize] with pip or uv."
-    ]
 
 
 # --- Atomic markdown write ---

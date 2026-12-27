@@ -11,7 +11,7 @@ import click
 from tapeback import _llm, const
 from tapeback._mask import Masker
 from tapeback._speaker_name import is_room_label, speaker_name_problem
-from tapeback.formatter import ROOM_SPEAKERS_FIELD, SPEAKER_LINE
+from tapeback.formatter import ROOM_SPEAKERS_FIELD, RUN_AGAIN, SPEAKER_LINE
 from tapeback.models import ActionItem, Summary
 from tapeback.settings import Settings, SummaryTemplate
 
@@ -342,13 +342,14 @@ def summarize_note(md_content: str, transcript: str, settings: Settings) -> Summ
 def extract_transcript_from_markdown(md_content: str) -> str:
     """Extract the transcript portion (from '# Meeting ...' onward).
 
-    Skips YAML frontmatter, any existing summary section, and the raw half of an
-    older diarized note.
+    Skips YAML frontmatter, any existing summary section, the raw half of an older
+    diarized note, and the command that runs the recording again: its --with may name
+    somebody who never spoke, and masking knows the names of those who did.
     """
     # Find the transcript header
     match = re.search(r"^# Meeting .+", md_content, re.MULTILINE)
     if match:
-        return _RAW_TRANSCRIPT.sub("", md_content[match.start() :])
+        return RUN_AGAIN.sub("", _RAW_TRANSCRIPT.sub("", md_content[match.start() :]))
     return ""
 
 
