@@ -135,7 +135,10 @@ indent-style = "space"
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "--cov=tapeback --cov-report=term-missing"
-markers = ["pyannote: needs pyannote-audio, and so torch; skipped where it is not installed"]
+markers = [
+    "pyannote: needs pyannote-audio, and so torch; skipped where it is not installed",
+    "default_model: the speech model nobody chose is the product's, not the Whisper most tests stand in for",
+]
 # Basetemps live under the repository's tmp/ (tests/conftest.py). A passing run keeps
 # nothing; a failing one, its own.
 tmp_path_retention_count = 1

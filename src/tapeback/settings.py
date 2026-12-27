@@ -13,6 +13,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict, SettingsError
 from tapeback import const
 from tapeback._speaker_name import other_name_problem, speaker_name_problem
 from tapeback._stt_caps import OPENAI_MODEL_GPT_TRANSCRIBE, openai_capabilities_for
+from tapeback._stt_models import model_for, why_not
 from tapeback.glossary import DEFAULT_HOTWORDS
 from tapeback.models import DiarizeEngine
 
@@ -32,14 +33,13 @@ type LLMProvider = Literal[
     "local",
 ]
 
-# "local" = faster-whisper on this machine; other values are remote STT backends.
+# "local" = a model on this machine (_stt_models.py); other values are remote STT backends.
 # Today the only remote backend is "openai" (Audio Transcriptions API).
 # Remote STT uploads meeting audio off-machine — opt-in only.
 type SttBackend = Literal["local", "openai"]
 
 type SummaryTemplate = Literal["default", "standup", "customer-sync", "project-update", "custom"]
 
-DEFAULT_LOCAL_STT_MODEL = "large-v3-turbo"
 # The default only applies to users who already opted in to OpenAI file transcription.
 DEFAULT_REMOTE_STT_MODEL = OPENAI_MODEL_GPT_TRANSCRIBE
 
@@ -67,14 +67,14 @@ class Settings(BaseSettings):
     meetings_dir: str = "meetings"
     attachments_dir: str = "attachments/audio"
 
-    # STT backend. Default stays fully local (faster-whisper).
+    # STT backend. Default stays fully local.
     # Set TAPEBACK_STT_BACKEND=openai for the OpenAI remote backend — requires
     # tapeback[stt] (or tapeback[llm], which also installs the openai SDK) and
     # TAPEBACK_STT_API_KEY (or OPENAI_API_KEY). Meeting audio then leaves the
     # machine; see README privacy notes.
     stt_backend: SttBackend = "local"
-    # Model id for the active STT backend. Local default large-v3-turbo; OpenAI
-    # remote default gpt-transcribe. Empty resolves in the validator.
+    # Model id for the active STT backend. Empty, the language picks the local one
+    # (_stt_models.model_for), and OpenAI's is gpt-transcribe: the validator resolves it.
     stt_model: str = ""
     # Deprecated: prefer TAPEBACK_STT_MODEL. Still read so old .env files work.
     whisper_model: str = ""
@@ -305,14 +305,24 @@ class Settings(BaseSettings):
             model = (
                 DEFAULT_REMOTE_STT_MODEL
                 if self.stt_backend == "openai"
-                else DEFAULT_LOCAL_STT_MODEL
+                else model_for(self.language)
             )
+        if model.startswith("~"):  # a folder with a Whisper of one's own, see _expand_home
+            model = str(Path(model).expanduser())
 
         object.__setattr__(self, "stt_model", model)
         object.__setattr__(self, "whisper_model", model)
         if self.stt_backend == "openai":
             openai_capabilities_for(model)
+        elif problem := why_not(model, self.language):
+            raise ValueError(problem)
         return self
+
+    @field_validator("language")
+    @classmethod
+    def _tidy_language(cls, value: str) -> str:
+        """Whisper knows its codes in lower case alone, and an empty variable is an unset one."""
+        return value.strip().lower() or "auto"
 
     @field_validator("vault_path", "run_log_dir", "resume_cache_dir", "sessions_dir")
     @classmethod

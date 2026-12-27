@@ -121,6 +121,9 @@ def isolate_settings_sources(request, monkeypatch):
     # spawn a real worker, which loads a real model and ignores the mock entirely.
     # Tests for the isolated path opt back in and mock the subprocess instead.
     monkeypatch.setenv("TAPEBACK_ISOLATE_TRANSCRIPTION", "false")
+    # And for the model: the stand-in most tests give is a WhisperModel's.
+    if not request.node.get_closest_marker("default_model"):
+        monkeypatch.setattr("tapeback.settings.model_for", lambda _language: "large-v3-turbo")
     if request.node.get_closest_marker("pyannote"):
         monkeypatch.setenv("TAPEBACK_DIARIZE_ENGINE", "pyannote")
 
@@ -668,25 +671,6 @@ language: en
 
 [00:00:01] **You:** Hello there.
 [00:00:05] **Speaker 1:** Hi, let's discuss the plan.
-"""
-
-SAMPLE_MD_WITH_SUMMARY = """\
----
-date: 2026-03-20
-time: "14:30"
-duration: "00:10:00"
-language: en
----
-
-## Summary
-
-Old summary here.
-
----
-
-# Meeting 2026-03-20 14:30
-
-[00:00:01] **You:** Hello there.
 """
 
 SAMPLE_TRANSCRIPT_MD = """\

@@ -9,7 +9,9 @@ from typing import Any, Protocol
 
 from tapeback import _resume, const
 from tapeback._isolated import IsolatedWhisper
+from tapeback._stt_models import ENGINE_MODELS
 from tapeback._timing import stage_timer
+from tapeback._transducer import Transducer
 from tapeback.models import Segment
 from tapeback.settings import Settings
 
@@ -36,6 +38,8 @@ class SpeechModel(Protocol):
 
 
 def _speech_model(settings: Settings) -> SpeechModel:
+    if model := ENGINE_MODELS.get(settings.stt_model):
+        return Transducer(settings, model)
     if settings.isolate_transcription:
         return IsolatedWhisper(settings)
     from tapeback._whisper import Whisper  # noqa: PLC0415 -- seconds to import

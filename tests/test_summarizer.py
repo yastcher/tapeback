@@ -16,7 +16,6 @@ from tapeback.summarizer import (
 )
 from tests.fixtures import (
     SAMPLE_MD,
-    SAMPLE_MD_WITH_SUMMARY,
     VALID_LLM_RESPONSE,
     clear_all_provider_env_vars,
     mock_anthropic_response,
@@ -51,6 +50,25 @@ date: 2026-08-06
 """
 
 # --- format_summary_markdown ---
+
+SAMPLE_MD_WITH_SUMMARY = """\
+---
+date: 2026-03-20
+time: "14:30"
+duration: "00:10:00"
+language: en
+---
+
+## Summary
+
+Old summary here.
+
+---
+
+# Meeting 2026-03-20 14:30
+
+[00:00:01] **You:** Hello there.
+"""
 
 
 def test_format_summary_markdown_full():

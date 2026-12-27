@@ -1,6 +1,8 @@
-"""The speech models that run on this machine, and the languages each knows (ADR-024)."""
+"""The speech models that run on this machine, the languages each knows, and the one a language
+means when nobody chose (ADR-024)."""
 
 from dataclasses import dataclass
+from pathlib import Path
 
 from tapeback._models import PinnedModel
 
@@ -78,3 +80,69 @@ PARAKEET = EngineModel(
 )
 # fmt: on
 ENGINE_MODELS = {model.name: model for model in (GIGAAM, PARAKEET)}
+
+# faster-whisper's own lists, which a test compares: importing it takes seconds.
+# fmt: off
+WHISPER_SIZES = (
+    "large-v3-turbo", "turbo", "large", "large-v3", "large-v2", "large-v1", "distil-large-v3.5",
+    "distil-large-v3", "distil-large-v2", "medium", "medium.en", "distil-medium.en", "small",
+    "small.en", "distil-small.en", "base", "base.en", "tiny", "tiny.en",
+)
+WHISPER_LANGUAGES = frozenset({
+    "af", "am", "ar", "as", "az", "ba", "be", "bg", "bn", "bo", "br", "bs", "ca", "cs", "cy",
+    "da", "de", "el", "en", "es", "et", "eu", "fa", "fi", "fo", "fr", "gl", "gu", "ha", "haw",
+    "he", "hi", "hr", "ht", "hu", "hy", "id", "is", "it", "ja", "jw", "ka", "kk", "km", "kn",
+    "ko", "la", "lb", "ln", "lo", "lt", "lv", "mg", "mi", "mk", "ml", "mn", "mr", "ms", "mt",
+    "my", "ne", "nl", "nn", "no", "oc", "pa", "pl", "ps", "pt", "ro", "ru", "sa", "sd", "si",
+    "sk", "sl", "sn", "so", "sq", "sr", "su", "sv", "sw", "ta", "te", "tg", "th", "tk", "tl",
+    "tr", "tt", "uk", "ur", "uz", "vi", "yi", "yo", "yue", "zh",
+})
+# fmt: on
+
+# The file with Whisper's weights, as faster-whisper takes them.
+WHISPER_WEIGHTS = "model.bin"
+
+
+def model_for(language: str) -> str:
+    """The model to take when nobody named one. Only what a person pinned is asked, never the
+    sound."""
+    if language == "auto":
+        return GIGAAM.name
+    knowing = (name for name, model in ENGINE_MODELS.items() if language in model.languages)
+    return next(knowing, WHISPER_SIZES[0])
+
+
+def why_not(model: str, language: str) -> str | None:
+    """What stands against transcribing this language with this model, for a person to read."""
+    if language not in WHISPER_LANGUAGES | {"auto"}:
+        return (
+            f"TAPEBACK_LANGUAGE={language} is no language Whisper has a code for; "
+            "take a code such as de or ja, or auto"
+        )
+    if known := ENGINE_MODELS.get(model):
+        if language in known.languages | {"auto"}:
+            return None
+        others = [name for name, other in ENGINE_MODELS.items() if language in other.languages]
+        return (
+            f"{known.title} knows {known.knows}, not TAPEBACK_LANGUAGE={language}; "
+            f"take {' or '.join([*others, WHISPER_SIZES[0]])}"
+        )
+    return None if model in WHISPER_SIZES else _why_not_whisper(model)
+
+
+def _why_not_whisper(own: str) -> str | None:
+    """The same for a Whisper that is none of the sizes: a folder, or a repository on the Hub."""
+    folder = Path(own).expanduser()
+    if folder.is_dir():
+        found = (folder / WHISPER_WEIGHTS).is_file()
+        lacking = f"a folder with no Whisper in it, no {WHISPER_WEIGHTS}: {own}"
+        return None if found else f"TAPEBACK_STT_MODEL names {lacking}"
+    if folder.is_absolute():
+        return f"TAPEBACK_STT_MODEL names a folder that is not there: {own}"
+    if "/" in own:
+        return None
+    return (
+        f"{own} is no speech model tapeback knows; TAPEBACK_STT_MODEL takes "
+        + ", ".join(f"{name} ({other.knows})" for name, other in ENGINE_MODELS.items())
+        + f" or one of Whisper's ({len(WHISPER_LANGUAGES)} languages): {', '.join(WHISPER_SIZES)}"
+    )
