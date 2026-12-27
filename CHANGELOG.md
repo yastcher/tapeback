@@ -17,10 +17,12 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A downloaded model file that does not match its pinned checksum is deleted. It used to be refused once and accepted by the next run.
 
 ### Added
+- **Speakers are told apart right after install.** Installing tapeback becomes much simpler: no Hugging Face account, no licenses to accept, no token, no 5 GB package. The first run downloads two models, 129 MiB, and every note after that says who spoke. It is faster and more accurate, too: an hour of a call takes half a minute on a laptop graphics card and three minutes on a CPU, and a short "yes" stays with the person who said it. The voices you have taught tapeback are still known. If the models cannot be downloaded, the note comes without speakers and says how to run it again.
 - **Name the other person of a one-on-one call:** `tapeback start --with Anna`, or `tapeback process call.wav --with Anna` for a stereo recording. The other side goes by that name in the note, with or without diarization. The name is not used when diarization hears a second voice there, when the voice is like one you know by another name, or when it is nothing like the one you know by that name.
 
 ### Changed
 - `TAPEBACK_YOUR_NAME` is taken where the recording starts, not where it is stopped.
+- **pyannote is an option now, for more than eight people on one side of a call.** Set `TAPEBACK_DIARIZE_ENGINE=pyannote`; its package and token are as before. Without that setting `TAPEBACK_HF_TOKEN`, `TAPEBACK_MAX_SPEAKERS` and `TAPEBACK_CLUSTERING_THRESHOLD` do nothing, and the `tapeback-diarize` package can be removed.
 - `tapeback voices learn` takes 15 seconds of a person's own speech with nobody talking over it: a voice learned from scraps could give a stranger their name.
 - `tapeback voices learn` does not add a voice to a person it is nothing like: with two people of one name in a profile, both went by it in every later note. A name typed in other letters, `ann` for `Ann`, is the same person, and a note with both is refused.
 

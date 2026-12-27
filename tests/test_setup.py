@@ -194,7 +194,7 @@ def test_hints_name_what_is_missing(runner, real_env_files):
 PYANNOTE = "TAPEBACK_DIARIZE_ENGINE=pyannote\nTAPEBACK_HF_TOKEN=hf_fake\n"
 
 
-@pytest.mark.parametrize("engine", ["TAPEBACK_DIARIZE_ENGINE=nemotron\n", PYANNOTE])
+@pytest.mark.parametrize("engine", ["", PYANNOTE])
 def test_no_hints_when_nothing_is_missing_or_written(
     runner, real_env_files, tmp_path, monkeypatch, engine
 ):

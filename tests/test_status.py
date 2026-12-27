@@ -10,7 +10,7 @@ from tests import fake_pyannote
 @pytest.mark.parametrize(
     ("config", "told_apart"),
     [
-        ("DIARIZE_ENGINE=nemotron", "nemotron"),
+        ("", "nemotron"),
         ("DIARIZE=false", "off"),
         ("DIARIZE_ENGINE=pyannote", "pyannote needs a Hugging Face token in TAPEBACK_HF_TOKEN"),
         (

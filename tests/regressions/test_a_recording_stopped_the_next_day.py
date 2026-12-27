@@ -52,7 +52,7 @@ def stopped_later(runner, vault_env, fake_audio, fake_parecord, recording_starte
         mic = [(3, 0.4), (2, 0.8)][: 1 if mic_died else 2]
         create_mono_wav_segments(fake_audio / "fake.mic.wav", RATE, mic)
         create_mono_wav_segments(fake_audio / "fake.monitor.wav", RATE, [(11, 0.6)])
-        recording_started(SESSION)
+        recording_started(SESSION, diarize=False)
         ended, wrote = 11 + ran_on, time.time() - since
         file = Recorder().session_file
         session = json.loads(file.read_text())

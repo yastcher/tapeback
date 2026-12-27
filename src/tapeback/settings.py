@@ -218,7 +218,7 @@ class Settings(BaseSettings):
     diarize_mic: bool = False
     # "nemotron" comes with tapeback, needs no account and tells up to eight people on a side
     # apart; "pyannote" is for more, with its own package and token (ADR-023).
-    diarize_engine: DiarizeEngine = "pyannote"
+    diarize_engine: DiarizeEngine = "nemotron"
     # pyannote only: a Hugging Face token whose account accepted the model's terms.
     # SecretStr prevents leakage in repr/str/model_dump.
     hf_token: SecretStr = SecretStr("")

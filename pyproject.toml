@@ -37,6 +37,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+# pyannote, for more than eight people on one side; the base package tells up to eight apart.
 diarize = [
     "pyannote-audio>=3.1.0,<5",
     "torch>=2.0.0,<3",
@@ -110,10 +111,11 @@ max-args = 6  # Settings + 5 domain args is a common shape in this codebase
 "src/tapeback/cli.py" = ["PLC0415"]
 # The voices commands load the profile code (numpy) when they run, for the same reason.
 "src/tapeback/cli_voices.py" = ["PLC0415"]
+# Each diarization engine loads native code: the one chosen is imported when it runs.
+"src/tapeback/diarizer.py" = ["PLC0415"]
 # pyannote.audio + torch are `[diarize]` extras — must import inside functions
 # so users without the extra don't get ImportError on module load.
 "src/tapeback/_pyannote.py" = ["PLC0415"]
-"src/tapeback/diarizer.py" = ["PLC0415"]
 # anthropic/openai are `[llm]` extras — same lazy-import rationale as diarizer.
 "src/tapeback/_llm.py" = ["PLC0415"]
 "src/tapeback/_stt_openai.py" = ["PLC0415"]

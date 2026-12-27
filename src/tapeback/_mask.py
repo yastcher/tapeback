@@ -1,6 +1,6 @@
 """PII masking for the LLM summarization request.
 
-By default, recording, local Whisper and pyannote all stay on-machine;
+By default, recording, transcription and diarization all stay on-machine;
 `summarizer.summarize()` is the only place a *transcript* crosses to a third party, and
 its fallback chain can hand the same text to a second provider when the first fails.
 When `TAPEBACK_MASK_PII` is on, this module replaces structured PII with `[LABEL_N]`
