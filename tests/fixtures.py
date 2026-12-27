@@ -19,6 +19,7 @@ import numpy as np
 import pytest
 from anthropic.types import TextBlock, ThinkingBlock
 from click.testing import CliRunner
+from huggingface_hub import constants as hub
 from pydantic import SecretStr
 
 from tapeback import _gpu
@@ -40,18 +41,8 @@ PROJECT_ENV = REPO_ROOT / ".env"
 # tests/conftest.py skips them where pyannote is absent.
 requires_pyannote = pytest.mark.pyannote
 
-
-def _dbus_next_available() -> bool:
-    try:
-        import dbus_next  # noqa: F401, PLC0415
-
-        return True
-    except ImportError:
-        return False
-
-
 requires_dbus_next = pytest.mark.skipif(
-    not _dbus_next_available(),
+    importlib.util.find_spec("dbus_next") is None,
     reason="dbus-next not installed (install tapeback[tray])",
 )
 
@@ -82,6 +73,16 @@ def isolate_gpu(monkeypatch, tmp_path_factory):
     query or the reading.
     """
     monkeypatch.setattr(_gpu, "NVIDIA_SMI", str(tmp_path_factory.mktemp("gpu") / "nvidia-smi"))
+
+
+@pytest.fixture(autouse=True)
+def isolate_models(request, monkeypatch, tmp_path_factory):
+    """A model nobody faked is neither in the cache nor downloaded, as on a first run without
+    a network, so a forgotten fake fails instead of loading gigabytes. The e2e suite runs the
+    real models."""
+    if "e2e_settings" not in request.fixturenames:
+        monkeypatch.setattr(hub, "HF_HUB_CACHE", str(tmp_path_factory.getbasetemp() / "no-models"))
+        monkeypatch.setattr(hub, "HF_HUB_OFFLINE", True)
 
 
 @pytest.fixture(autouse=True)
@@ -984,19 +985,6 @@ def mock_whisper_transcribe(segments_data):
     mock_model.transcribe.side_effect = lambda *a, **kw: (iter(list(mock_segments)), mock_info)
 
     return mock_model
-
-
-def mock_pyannote_annotation(tracks):
-    """Create a mock pyannote annotation from (start, end, speaker) tuples."""
-    mock_annotation = MagicMock()
-    itertracks_result = []
-    for start, end, speaker in tracks:
-        turn = MagicMock()
-        turn.start = start
-        turn.end = end
-        itertracks_result.append((turn, None, speaker))
-    mock_annotation.itertracks.return_value = itertracks_result
-    return mock_annotation
 
 
 def mock_whisper_by_channel(mic_segments, monitor_segments):

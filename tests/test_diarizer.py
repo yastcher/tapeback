@@ -28,7 +28,6 @@ from tests.fixtures import (
     create_mono_wav,
     create_stereo_wav,
     create_stereo_wav_segments,
-    mock_pyannote_annotation,
     requires_pyannote,
 )
 
@@ -240,7 +239,7 @@ def test_diarization_reports_how_far_into_the_recording_each_step_is(tmp_vault, 
         hook("segmentation", None, file={}, total=4, completed=2)
         hook("segmentation", "the step's result", file={})  # no counts: not progress
         hook("embeddings", None, file={}, total=10, completed=5)
-        return mock_pyannote_annotation([(0.0, 10.0, "SPEAKER_00")])
+        return FakeAnnotation([(0.0, 10.0, "SPEAKER_00")])
 
     reported: list[str] = []
     ticks = itertools.count(0.0, 100.0)  # every update is past the throttle

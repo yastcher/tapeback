@@ -16,13 +16,13 @@ from tapeback.cli import cli
 from tapeback.models import Segment
 from tapeback.pipeline import _maybe_diarize_segments, process_stereo_file, stop_and_process
 from tapeback.settings import Settings
+from tests.fake_pyannote import FakeAnnotation
 from tests.fixtures import (
     SAMPLE_TRANSCRIPT_MD,
     VALID_LLM_RESPONSE_MINIMAL,
     create_session_file,
     create_silent_wav,
     create_stereo_wav_segments,
-    mock_pyannote_annotation,
     mock_whisper_transcribe,
 )
 
@@ -85,18 +85,9 @@ def test_process_with_diarization(runner, tmp_path, monkeypatch, vault_env):
     audio = tmp_path / "2026-03-20_10-00-00.wav"
     create_silent_wav(audio, duration=2.0)
 
-    mock_model = mock_whisper_transcribe(
-        [
-            (0.0, 5.0, "First speaker."),
-            (5.0, 10.0, "Second speaker."),
-        ]
-    )
-    annotation = mock_pyannote_annotation(
-        [
-            (0.0, 5.0, "SPEAKER_00"),
-            (5.0, 10.0, "SPEAKER_01"),
-        ]
-    )
+    speech = [(0.0, 5.0, "First speaker."), (5.0, 10.0, "Second speaker.")]
+    mock_model = mock_whisper_transcribe(speech)
+    annotation = FakeAnnotation([(0.0, 5.0, "SPEAKER_00"), (5.0, 10.0, "SPEAKER_01")])
 
     with (
         patch("tapeback.transcriber.WhisperModel", return_value=mock_model),
@@ -208,7 +199,7 @@ def test_stop_and_process_pipeline(tmp_vault, session_wavs):
     mock_recorder.stop.return_value = _stopped(session_dir / "s.json", wav_dir=session_dir)
 
     mock_model = mock_whisper_transcribe([(0.0, 1.0, "Hello."), (1.0, 2.0, "World.")])
-    annotation = mock_pyannote_annotation([(0.0, 2.0, "SPEAKER_00")])
+    annotation = FakeAnnotation([(0.0, 2.0, "SPEAKER_00")])
 
     with (
         patch("tapeback.transcriber.WhisperModel", return_value=mock_model),

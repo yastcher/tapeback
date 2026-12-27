@@ -12,7 +12,8 @@ from tapeback.audio import _QuietSpeech, filter_monitor_segments, split_channels
 from tapeback.channel import load_stereo_channels
 from tapeback.cli import cli
 from tapeback.models import Segment
-from tests.fixtures import mock_pyannote_annotation, mock_whisper_by_channel, requires_pyannote
+from tests.fake_pyannote import FakeAnnotation
+from tests.fixtures import mock_whisper_by_channel, requires_pyannote
 
 pytestmark = [
     pytest.mark.usefixtures("cpu_only"),
@@ -212,7 +213,7 @@ def test_the_quiet_monitor_can_be_diarized(runner, vault_env, tmp_path, monkeypa
     path = tmp_path / "diarize-quiet.wav"
     _write_recording(path, 0.04)
     monkeypatch.setenv("TAPEBACK_HF_TOKEN", "hf_fake")
-    annotation = mock_pyannote_annotation([(4.4, 6.4, "S0")])
+    annotation = FakeAnnotation([(4.4, 6.4, "S0")])
     with patch("pyannote.audio.Pipeline.from_pretrained") as pipeline:
         pipeline.return_value.return_value = annotation
         output, note = _process(

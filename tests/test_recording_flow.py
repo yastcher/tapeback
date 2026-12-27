@@ -21,8 +21,8 @@ import pytest
 
 from tapeback import pipeline
 from tapeback.cli import cli
+from tests.fake_pyannote import FakeAnnotation
 from tests.fixtures import (
-    mock_pyannote_annotation,
     mock_whisper_by_channel,
     process_state,
     requires_pyannote,
@@ -106,7 +106,7 @@ def test_a_diarized_meeting_writes_its_transcript_once(
         ],
     )
     # A second each: a shorter turn would join the speech around it.
-    turns = mock_pyannote_annotation([(2.0, 3.0, "SPEAKER_00"), (3.0, 4.0, "SPEAKER_01")])
+    turns = FakeAnnotation([(2.0, 3.0, "SPEAKER_00"), (3.0, 4.0, "SPEAKER_01")])
 
     with (
         patch("tapeback.transcriber.WhisperModel", return_value=meeting),
@@ -148,7 +148,7 @@ def test_a_local_summary_loads_its_model_once_diarization_gives_the_gpu_back(
         mic_segments=[(0.0, 2.0, "I will send the report.")],
         monitor_segments=[(2.0, 4.0, "Thanks, see you Friday.", [(2.0, 4.0, "Friday.")])],
     )
-    turns = mock_pyannote_annotation([(2.0, 4.0, "SPEAKER_00")])
+    turns = FakeAnnotation([(2.0, 4.0, "SPEAKER_00")])
 
     with (
         patch("tapeback.transcriber.WhisperModel", return_value=meeting),

@@ -20,10 +20,10 @@ from pydantic import SecretStr
 
 from tapeback.pipeline import process_mono_file, process_stereo_file
 from tapeback.settings import Settings
+from tests.fake_pyannote import FakeAnnotation
 from tests.fixtures import (
     create_mono_wav,
     create_stereo_wav_segments,
-    mock_pyannote_annotation,
     mock_whisper_transcribe,
     requires_pyannote,
 )
@@ -37,7 +37,7 @@ class _FakePipeline:
         return self
 
     def __call__(self, _audio, **_kwargs):
-        return mock_pyannote_annotation([(0.0, 1.0, "SPEAKER_00")])
+        return FakeAnnotation([(0.0, 1.0, "SPEAKER_00")])
 
 
 @requires_pyannote

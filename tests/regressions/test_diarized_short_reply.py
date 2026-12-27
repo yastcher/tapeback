@@ -19,10 +19,10 @@ from tapeback.formatter import TranscriptMeta, format_markdown
 from tapeback.models import DiarizationSegment, Segment, Word
 from tapeback.pipeline import process_file
 from tapeback.settings import Settings
+from tests.fake_pyannote import FakeAnnotation
 from tests.fixtures import (
     create_mono_wav,
     create_stereo_wav_segments,
-    mock_pyannote_annotation,
     mock_whisper_by_channel,
     requires_pyannote,
 )
@@ -54,7 +54,7 @@ META = TranscriptMeta(
 
 class _FakePipeline:
     def __call__(self, _audio, **_kwargs):
-        return mock_pyannote_annotation(TURNS)
+        return FakeAnnotation(TURNS)
 
 
 def _word(start: float, end: float, word: str) -> Word:
