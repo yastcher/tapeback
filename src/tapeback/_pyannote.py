@@ -184,7 +184,7 @@ class Diarizer:
                 )
             )
 
-        return Diarization(segments, self._voices(annotation, embeddings))
+        return Diarization(segments, self._voices(annotation, embeddings), "pyannote")
 
     def _voices(self, annotation: Any, embeddings: Any) -> dict[str, tuple[float, ...]]:
         """Each speaker's embedding, in the order pyannote lists its speakers; an all-zero

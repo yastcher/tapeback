@@ -134,11 +134,12 @@ def _resegment_by_words(
             runs.append((speaker, [word]))
 
     result: list[tuple[Segment, str | None]] = []
-    runs = [
-        run
-        for _, group in groupby(runs, key=lambda run: run[0] is None)
-        for run in _fold_short_runs(list(group))
-    ]
+    if diarization.engine == "pyannote":
+        runs = [
+            run
+            for _, group in groupby(runs, key=lambda run: run[0] is None)
+            for run in _fold_short_runs(list(group))
+        ]
     for speaker, words in runs:
         text = "".join(w.word for w in words).strip()
         if text:
@@ -172,6 +173,8 @@ def _fold_short_runs(
     line, it added a speaker who was not in the meeting. The words stay, with the run
     before them, or with the one after when they open the segment. A segment of short
     runs only stays whole, under the speaker of its longest run.
+
+    Nemotron's short runs are replies, and its words are left as they are (ADR-023).
     """
     if all(_run_seconds(words) < const.MIN_SEGMENT_DURATION for _, words in runs):
         speaker = max(runs, key=lambda run: _run_seconds(run[1]))[0]

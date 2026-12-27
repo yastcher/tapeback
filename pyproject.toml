@@ -29,7 +29,10 @@ dependencies = [
     # `tapeback setup` writes the user's .env with set_key(follow_symlinks=...): the
     # version tested, not the oldest that might work.
     "python-dotenv>=1.2.2,<2",
-    # A speaker's voice; faster-whisper brings it as well.
+    # The diarizer's engine and the voices of the speakers it finds (ADR-023). The engine is
+    # pinned to the version measured: it is young, and what is resolved at install time has
+    # broken fresh installs before. onnxruntime comes with faster-whisper as well.
+    "transcribe-cpp==0.6.0",
     "onnxruntime>=1.20,<2",
 ]
 

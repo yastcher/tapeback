@@ -34,6 +34,7 @@ HEAVY = frozenset(
         "scipy",
         "torch",
         "torchaudio",
+        "transcribe_cpp",
     }
 )
 # The two modules that talk to an LLM vendor's SDK (ADR-010, ADR-011).

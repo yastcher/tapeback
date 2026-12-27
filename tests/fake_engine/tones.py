@@ -2,7 +2,8 @@
 
 Everyone is a warbling tone of their own pitch, so the sound itself carries the truth through
 ffmpeg, the channel split and the cutting of pieces: speech taken from the wrong channel or a
-second too early sounds like somebody else.
+second too early sounds like somebody else. Used on both sides of the process boundary, by
+the tests as `tests.fake_engine.tones` and by the fake engine as `tones`.
 """
 
 import wave

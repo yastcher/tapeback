@@ -1,13 +1,15 @@
-"""The voice model, faked at its boundary: people are tones."""
+"""The diarization engine and the voice model, faked at their boundary: people are tones."""
 
 from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
 
-from tapeback import _voice
+from tapeback import _nemotron, _voice
 from tapeback._models import PinnedModel
 from tests.fake_hub import hub, pinned_weights
+
+HERE = Path(__file__).parent
 
 
 class FakeVoiceModel:
@@ -32,6 +34,14 @@ def install_voice_model(tmp_path: Path, monkeypatch) -> list[tuple]:
     _serve(_voice, pin, monkeypatch)
     monkeypatch.setattr("tapeback._voice.onnxruntime.InferenceSession", FakeVoiceModel)
     return hub(monkeypatch, blob, cached=True)
+
+
+def install(tmp_path: Path, monkeypatch) -> list[tuple]:
+    """Both models there, and the engine first on its process's import path."""
+    calls = install_voice_model(tmp_path, monkeypatch)
+    _serve(_nemotron, _voice.MODEL, monkeypatch)
+    monkeypatch.setenv("PYTHONPATH", str(HERE))
+    return calls
 
 
 def _serve(module, pin: PinnedModel, monkeypatch) -> None:

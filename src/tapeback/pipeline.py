@@ -267,7 +267,7 @@ def process_stereo_file(
 
     want_diarize = diarize and settings.diarize
     room = want_diarize and settings.diarize_mic and bool(mic_segments)
-    in_room = Diarization([], {})
+    in_room = Diarization([], {}, "pyannote")
     if want_diarize and _can_diarize_stereo(settings, room, monitor_silent, on_status):
         if not monitor_silent:
             on_status("Diarizing speakers...")

@@ -122,7 +122,7 @@ def test_the_pipeline_reports_matches_without_names():
     status: list[str] = []
 
     names = pipeline._known_speakers(
-        Diarization(turns, {"SPEAKER_00": A, "SPEAKER_01": B}), status.append
+        Diarization(turns, {"SPEAKER_00": A, "SPEAKER_01": B}, "nemotron"), status.append
     )
 
     assert names == {"SPEAKER_00": "Ann"}
@@ -134,7 +134,9 @@ def test_the_pipeline_goes_on_without_profiles_it_cannot_use():
     turns = _turns("SPEAKER_00")
     status: list[str] = []
 
-    names = pipeline._known_speakers(Diarization(turns, {"SPEAKER_00": A}), status.append)
+    names = pipeline._known_speakers(
+        Diarization(turns, {"SPEAKER_00": A}, "nemotron"), status.append
+    )
 
     assert names == {}
     assert status == [
@@ -147,7 +149,9 @@ def test_without_profiles_the_pipeline_says_nothing():
     turns = _turns("SPEAKER_00")
     status: list[str] = []
 
-    names = pipeline._known_speakers(Diarization(turns, {"SPEAKER_00": A}), status.append)
+    names = pipeline._known_speakers(
+        Diarization(turns, {"SPEAKER_00": A}, "nemotron"), status.append
+    )
 
     assert (names, status) == ({}, [])
 
@@ -158,6 +162,6 @@ def test_a_call_without_voices_reports_nothing():
     turns = _turns("SPEAKER_00")
     status: list[str] = []
 
-    names = pipeline._known_speakers(Diarization(turns, {}), status.append)
+    names = pipeline._known_speakers(Diarization(turns, {}, "nemotron"), status.append)
 
     assert (names, status) == ({}, [])

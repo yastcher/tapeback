@@ -62,4 +62,4 @@ def package(tmp_path: Path, monkeypatch, *, installed: bool) -> None:
 
 def by_pyannote(turns: list[DiarizationSegment]) -> Diarization:
     """Turns pyannote found, whose short runs `assign_speakers` folds (ADR-020)."""
-    return Diarization(turns, {})
+    return Diarization(turns, {}, "pyannote")

@@ -1,13 +1,16 @@
-"""Speakers told apart by their voices, as pyannote embeds them.
+"""One person under one label, told by voice.
 
-pyannote splits a call into clusters and gives each one's voice an embedding. A cluster
-with a fair share of the speech and a turn of some length is a speaker, and two speakers
-merge only when their voices are one person's. So is a cluster with a fair share whose
-voice is no one else's: someone who only ever answered briefly, or anyone in a short
-recording. Any other is a fragment: a few words of a speaker in other conditions, speech
-a lagging connection garbled, two people at once. It joins the speaker whose voice it
-clearly is, or its turns go, and `assign_speakers` gives its words to the nearest speaker
-left.
+Nemotron's labels are people already, short replies included: `join_same_voices` joins two
+of them only when their voices are one person's (ADR-023).
+
+pyannote splits a call into clusters, more than there are people, and gives each one's voice
+an embedding (ADR-020). A cluster with a fair share of the speech and a turn of some length
+is a speaker, and two speakers merge only when their voices are one person's. So is a
+cluster with a fair share whose voice is no one else's: someone who only ever answered
+briefly, or anyone in a short recording. Any other is a fragment: a few words of a speaker
+in other conditions, speech a lagging connection garbled, two people at once. It joins the
+speaker whose voice it clearly is, or its turns go, and `assign_speakers` gives its words to
+the nearest speaker left.
 
 Measured on recorded calls (docs/spec/2026-10-06-diarization.md): one voice in two calls
 had cosine 0.87-0.97, different voices 0.20-0.29. The spectral merge this replaces
@@ -35,13 +38,21 @@ JOIN_SIMILARITY = 0.5
 # ...and joins only when no other speaker comes within this of it: a fragment of two
 # voices at once resembles both and belongs to neither.
 JOIN_MARGIN = 0.15
-# Two speakers whose voices are this alike are one person pyannote split in two.
+# Two speakers whose voices are this alike are one person under two labels.
 SAME_VOICE_SIMILARITY = 0.8
 
 # A voice is the mean over this many pieces of speech, none longer or shorter than these.
 PIECES = 16
 PIECE_SECONDS = 6.0
 SHORTEST_PIECE_SECONDS = 2.0
+
+
+def join_same_voices(diarization: Diarization) -> list[DiarizationSegment]:
+    """The segments with everyone under the label of their larger part. No label is dropped:
+    the ones who spoke little are people too."""
+    speech = _speech(diarization.segments)
+    by_size = sorted(speech, key=lambda s: (-speech[s], s))
+    return _relabel(diarization.segments, _merge_split_speakers(by_size, _voices(diarization)))
 
 
 def merge_speakers_by_voice(diarization: Diarization) -> list[DiarizationSegment]:
@@ -164,7 +175,7 @@ def _same_voice(one: str, other: str, voices: dict[str, np.ndarray]) -> bool:
 
 
 def _voices(diarization: Diarization) -> dict[str, np.ndarray]:
-    return {cluster: unit(vector) for cluster, vector in diarization.voices.items()}
+    return {speaker: unit(vector) for speaker, vector in diarization.voices.items()}
 
 
 def _speech(segments: Iterable[DiarizationSegment]) -> dict[str, float]:

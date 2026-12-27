@@ -27,6 +27,7 @@ from tapeback import cli as cli_module
 from tapeback._llm import PROVIDERS
 from tapeback.recorder import Recorder
 from tapeback.settings import Settings
+from tests import fake_engine
 from tests import fake_parecord as fake_parecord_module
 from tests.fake_parecord import process_state
 from tests.simulated_call import Said, Seconds, SimulatedCall
@@ -83,6 +84,13 @@ def isolate_models(request, monkeypatch, tmp_path_factory):
     if "e2e_settings" not in request.fixturenames:
         monkeypatch.setattr(hub, "HF_HUB_CACHE", str(tmp_path_factory.getbasetemp() / "no-models"))
         monkeypatch.setattr(hub, "HF_HUB_OFFLINE", True)
+
+
+@pytest.fixture
+def nemotron(tmp_path, monkeypatch):
+    """The engine and the voice model faked where tapeback ends, people being tones
+    (tests/fake_engine). Returns the calls the faked Hub got."""
+    return fake_engine.install(tmp_path, monkeypatch)
 
 
 @pytest.fixture(autouse=True)

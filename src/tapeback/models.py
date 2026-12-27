@@ -4,6 +4,10 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Literal
 
+# What tells the speakers apart (ADR-023). Each engine errs in its own way, so each has its
+# own rules after it (speaker_merge.py, diarizer.py).
+type DiarizeEngine = Literal["nemotron", "pyannote"]
+
 
 @dataclass
 class Word:
@@ -27,7 +31,7 @@ class Segment:
 
 @dataclass
 class DiarizationSegment:
-    """A continuous speech segment from one speaker (from pyannote)."""
+    """A continuous speech segment from one speaker."""
 
     speaker: str  # "SPEAKER_00", "SPEAKER_01", ...
     start: float  # seconds
@@ -38,24 +42,25 @@ class DiarizationSegment:
 class Diarization:
     """What the diarizer found: who spoke when, and how each speaker sounds.
 
-    voices maps a speaker to the embedding pyannote gives its voice, compared by cosine;
-    a speaker pyannote gave none, or an empty one, is absent.
+    voices maps a speaker to the embedding of their voice, compared by cosine; a speaker
+    the engine could give none is absent.
     """
 
     segments: list[DiarizationSegment]
     voices: Mapping[str, tuple[float, ...]]
+    engine: DiarizeEngine
     # The share of the speech whose speaker is a guess: pyannote's clusters made people.
     unsure: float = 0.0
 
 
 @dataclass(frozen=True)
 class VoiceSample:
-    """One hearing of a person's voice: pyannote's embedding of a speaker in a session,
-    kept with where it came from, so a profile can be rebuilt from the recording."""
+    """One hearing of a person's voice: the embedding of a speaker in a session, kept with
+    where it came from, so a profile can be rebuilt from the recording."""
 
     vector: tuple[float, ...]
     session: str
-    speaker: str  # pyannote's label in that session
+    speaker: str  # the diarizer's label in that session
 
 
 @dataclass(frozen=True)

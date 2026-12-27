@@ -97,7 +97,9 @@ def test_assign_speakers_then_format():
         DiarizationSegment(speaker="SPEAKER_00", start=10.0, end=15.0),
     ]
 
-    labeled = assign_speakers(segments, Diarization(dsegs, {}), user_speaker="SPEAKER_00")
+    labeled = assign_speakers(
+        segments, Diarization(dsegs, {}, "nemotron"), user_speaker="SPEAKER_00"
+    )
 
     assert labeled[0].speaker == "You"
     assert labeled[1].speaker == "Speaker 1"
@@ -197,7 +199,7 @@ def test_identify_and_assign_with_real_stereo(stereo_wav):
 
     labeled = assign_speakers(
         segments,
-        Diarization(dsegs, {}),
+        Diarization(dsegs, {}, "nemotron"),
         user_speaker=user_speaker,
         stereo_wav=wav_path,
     )
