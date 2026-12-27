@@ -155,9 +155,7 @@ def process_file(
         name = audio_path.stem
     validate_session_name(name)
 
-    tmp_dir = Path(tempfile.mkdtemp(prefix="tapeback_"))
-
-    with run_log(name, settings, on_status) as report:
+    with _working_folder() as tmp_dir, run_log(name, settings, on_status) as report:
         audio_dest = save_audio_to_vault(audio_path, settings, name)
         report(f"Audio saved: {audio_dest}")
 
@@ -191,8 +189,15 @@ def process_file(
         if do_summarize:
             _maybe_summarize(md_path, settings, report)
 
-    shutil.rmtree(tmp_dir, ignore_errors=True)
     return md_path
+
+
+@contextlib.contextmanager
+def _working_folder() -> Iterator[Path]:
+    """Where a recording's 16 kHz copies lie while it is worked on. They are the meeting's
+    sound, so they go however the work ends."""
+    with tempfile.TemporaryDirectory(prefix="tapeback_", ignore_cleanup_errors=True) as folder:
+        yield Path(folder)
 
 
 def _save_note(
@@ -459,12 +464,9 @@ def voices_of_recording(
 ) -> tuple[list[DiarizationSegment], Diarization]:
     """The other side of a recording diarized as for its note: the speakers after the
     voice merge, and pyannote's own output with their voices."""
-    tmp_dir = Path(tempfile.mkdtemp(prefix="tapeback_"))
-    try:
+    with _working_folder() as tmp_dir:
         _mic_16k, monitor_16k = split_channels_16k(stereo_path, tmp_dir)
         diarization = _diarize(settings, monitor_16k, on_status)
-    finally:
-        shutil.rmtree(tmp_dir, ignore_errors=True)
     return merge_speakers_by_voice(diarization), diarization
 
 
