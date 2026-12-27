@@ -1,7 +1,7 @@
 # ADR-023 — Nemotron tells speakers apart out of the box, and pyannote is an option
 
 **Status:** accepted 2026-12-26 (`src/tapeback/_nemotron.py`, `_nemotron_worker.py`,
-`_voice.py`, `_models.py`, `_pyannote.py`, `diarizer.py`, `speaker_merge.py`;
+`_engine.py`, `_voice.py`, `_models.py`, `_pyannote.py`, `diarizer.py`, `speaker_merge.py`;
 `settings.py`: `diarize_engine`).
 
 **Context.** pyannote needs a Hugging Face account, two accepted licenses, a token and 4.7 GB

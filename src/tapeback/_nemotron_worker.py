@@ -1,14 +1,6 @@
-"""The process the diarization engine runs in: `python -m tapeback._nemotron_worker` with
-three arguments, the model, the recording and the device.
+"""The diarization engine's process (`_engine`): the model, the recording and the device.
 
-A process of its own, as Whisper's is (ADR-003). The engine is native code on a graphics
-driver: a crash there ends this process, not the one that holds the transcript. Part of the
-card stays taken until the process ends, which in the tray would be for good. And the
-engine's own log goes to stderr, which `_nemotron` quotes only when the run fails.
-
-The device is "gpu", the graphics card if there is one, or "cpu". stdout is a JSON object a line:
-{"device": "vulkan"} once the model is loaded, {"seconds": 60.0} after each minute of sound,
-and last {"turns": [[1, 0, 2500]], "most": 8}: a speaker's number, from 1, with the start and
+Its answer is {"turns": [[1, 0, 2500]], "most": 8}: a speaker's number, from 1, with the start and
 end of their turn in milliseconds, and how many speakers the model can tell apart.
 """
 

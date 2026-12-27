@@ -15,7 +15,8 @@ from unittest.mock import patch
 
 import pytest
 
-from tapeback._nemotron import EngineFailed, diarize
+from tapeback._engine import EngineFailed
+from tapeback._nemotron import diarize
 from tapeback.models import DiarizationSegment
 from tapeback.settings import Settings
 from tests.fake_engine.tones import record
@@ -122,7 +123,7 @@ def test_the_turns_are_the_same_wherever_they_are_found(
     fake_nvidia_smi(free_mib, reasons)
     monkeypatch.setenv("FAKE_ENGINE", mood)
     if mood == "the driver hangs":
-        monkeypatch.setattr("tapeback._nemotron.START_SECONDS", 2.0)
+        monkeypatch.setattr("tapeback._engine.START_SECONDS", 2.0)
     settings = Settings(
         vault_path=tmp_vault, device="cuda", thermal_clamp_check=True, thermal_clamp_wait=0.0
     )

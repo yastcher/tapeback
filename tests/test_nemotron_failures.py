@@ -11,7 +11,7 @@ from unittest.mock import Mock, patch
 
 import pytest
 
-from tapeback import _nemotron
+from tapeback import _engine
 from tapeback.cli import cli
 from tests import fake_pyannote
 from tests.calls import (
@@ -142,7 +142,7 @@ def test_whatever_breaks_the_engine_the_note_is_written(
     """Native code and an operating system lie under it, each with errors of its own. The note
     may go to an LLM, so what it quotes has no home directory in it."""
     error, why = failure
-    monkeypatch.setattr("tapeback._nemotron.worker_command", Mock(side_effect=error))
+    monkeypatch.setattr("tapeback._engine.worker_command", Mock(side_effect=error))
 
     result = process(runner, two_people(tmp_path), [MINE], CALL)
 
@@ -188,9 +188,9 @@ def test_when_only_the_room_fails_the_note_says_whom_it_does_not_tell_apart(
     runner, vault_env, nemotron, tmp_path, monkeypatch
 ):
     """The other side was told apart before the engine broke."""
-    engine = _nemotron.worker_command
+    engine = _engine.worker_command
     commands = Mock(side_effect=[engine("tapeback._nemotron_worker"), OSError("broken")])
-    monkeypatch.setattr(_nemotron, "worker_command", commands)
+    monkeypatch.setattr(_engine, "worker_command", commands)
 
     result = process(runner, two_people(tmp_path), [MINE], CALL, "--diarize-mic")
 
