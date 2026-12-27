@@ -7,7 +7,6 @@ model are the ones measured on a 4 GB Turing GPU, where they take 3.1-3.5 GB of 
 """
 
 import fcntl
-import hashlib
 import os
 import secrets
 import shutil
@@ -24,10 +23,9 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import click
-from huggingface_hub import hf_hub_download
-from huggingface_hub.errors import LocalEntryNotFoundError
 
 from tapeback._gpu import get_free_vram_mib, wait_for_clamp_release
+from tapeback._models import PinnedModel, pinned_file
 from tapeback.recorder import default_state_dir, ensure_private_dir
 from tapeback.settings import Settings
 
@@ -69,25 +67,13 @@ HEALTH_TIMEOUT = 1.0
 STOP_TIMEOUT = 10.0
 # Lines of the server's log quoted when it fails to start.
 LOG_TAIL_LINES = 20
-HASH_CHUNK = 1 << 20
 
 # Under tapeback's state directory: the lock, the PID file and the server's log.
 STATE_SUBDIR = "llama-server"
 
 
-@dataclass(frozen=True)
-class PinnedModel:
-    """A GGUF fixed by revision and checksum, so every install summarises with the same
-    weights."""
-
-    repo: str
-    filename: str
-    revision: str
-    sha256: str
-    size: int
-
-
 DEFAULT_MODEL = PinnedModel(
+    what="summary model",
     repo="unsloth/Qwen3.5-4B-GGUF",
     filename="Qwen3.5-4B-Q4_K_M.gguf",
     revision="e87f176479d0855a907a41277aca2f8ee7a09523",
@@ -166,48 +152,7 @@ def model_path(settings: Settings) -> Path:
         if not path.is_file():
             raise RuntimeError(f"TAPEBACK_LLM_LOCAL_MODEL: no file at {path}")
         return path
-    return _pinned(DEFAULT_MODEL)
-
-
-def _pinned(model: PinnedModel) -> Path:
-    """The pinned file from the Hugging Face cache, downloading it the first time.
-
-    The checksum is computed once, after the download; a later start checks the size,
-    which an interrupted copy gets wrong, without reading 2.7 GB again.
-    """
-    try:
-        cached = hf_hub_download(
-            model.repo, model.filename, revision=model.revision, local_files_only=True
-        )
-    except LocalEntryNotFoundError:
-        cached = None
-    path = Path(cached) if cached else _download(model)
-    size = path.stat().st_size
-    if size != model.size:
-        raise RuntimeError(
-            f"{path} has {size} bytes, not the {model.size} pinned; delete it and retry."
-        )
-    return path
-
-
-def _download(model: PinnedModel) -> Path:
-    click.echo(
-        f"Downloading the summary model {model.filename} ({model.size / 2**30:.1f} GiB), once...",
-        err=True,
-    )
-    path = Path(hf_hub_download(model.repo, model.filename, revision=model.revision))
-    digest = _sha256(path)
-    if digest != model.sha256:
-        raise RuntimeError(f"{path} does not match its pinned checksum; delete it and retry.")
-    return path
-
-
-def _sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as file:
-        while chunk := file.read(HASH_CHUNK):
-            digest.update(chunk)
-    return digest.hexdigest()
+    return pinned_file(DEFAULT_MODEL, _warn)
 
 
 @contextmanager

@@ -61,7 +61,6 @@ LONG_FILES = {
     "tests/fixtures.py": 1016,
     "tests/test_cli.py": 659,
     "tests/test_diarizer.py": 750,
-    "tests/test_llm_local.py": 536,
     "tests/test_stt_openai.py": 663,
 }
 
