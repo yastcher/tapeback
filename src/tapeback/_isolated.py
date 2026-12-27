@@ -32,6 +32,12 @@ from tapeback.settings import Settings
 WORKER_SHUTDOWN_TIMEOUT_SEC = 10.0
 
 
+def worker_command(module: str) -> list[str]:
+    """How to run a tapeback module in a process of its own. -P: `-m` alone puts the directory
+    tapeback was started in first on the import path, whoever's files lie there."""
+    return [sys.executable, "-P", "-m", module]
+
+
 class WorkerFailed(RuntimeError):
     """The worker exited without delivering a result."""
 
@@ -100,7 +106,7 @@ def transcribe_isolated(
     error: str | None = None
 
     process = subprocess.Popen(
-        [sys.executable, "-m", "tapeback._worker"],
+        worker_command("tapeback._worker"),
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         text=True,
@@ -108,7 +114,7 @@ def transcribe_isolated(
     )
     stdin, stdout = process.stdin, process.stdout
     if stdin is None or stdout is None:  # pragma: no cover — both were opened as PIPEs
-        _stop(process)
+        stop_process(process)
         raise WorkerFailed("transcription worker pipes were not created")
 
     try:
@@ -135,13 +141,13 @@ def transcribe_isolated(
             elif kind == EVENT_ERROR:
                 error = event["message"]
     except KeyboardInterrupt:
-        _stop(process)
+        stop_process(process)
         on_status(f"Interrupted — keeping the {len(segments)} segments the worker sent.")
         info = dict(info)
         info["partial"] = True
         return segments, info
     finally:
-        _stop(process)
+        stop_process(process)
         stdout.close()
 
     if info:
@@ -159,8 +165,8 @@ def transcribe_isolated(
     raise WorkerFailed(error or f"transcription worker exited with code {process.returncode}")
 
 
-def _stop(process: subprocess.Popen[str]) -> None:
-    """Ask the worker to exit, then insist. Returning its VRAM is the whole point."""
+def stop_process(process: subprocess.Popen[Any]) -> None:
+    """Ask a worker to exit, then insist. Returning its VRAM is the whole point."""
     if process.poll() is not None:
         return
     process.terminate()
