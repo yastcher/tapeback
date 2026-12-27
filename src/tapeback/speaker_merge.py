@@ -15,8 +15,9 @@ compared long-term spectra, which a call's codec makes alike for everyone, and j
 voices that far apart.
 """
 
-from collections import defaultdict
-from collections.abc import Iterable
+from collections import Counter, defaultdict
+from collections.abc import Iterable, Mapping
+from itertools import pairwise
 
 import numpy as np
 
@@ -37,17 +38,17 @@ JOIN_MARGIN = 0.15
 # Two speakers whose voices are this alike are one person pyannote split in two.
 SAME_VOICE_SIMILARITY = 0.8
 
+# A voice is the mean over this many pieces of speech, none longer or shorter than these.
+PIECES = 16
+PIECE_SECONDS = 6.0
+SHORTEST_PIECE_SECONDS = 2.0
+
 
 def merge_speakers_by_voice(diarization: Diarization) -> list[DiarizationSegment]:
     """The segments relabeled: one person split in two made one, each other cluster joined
     to its speaker, kept as a speaker of its own, or dropped. Without the voice of any
     cluster with a fair share, the segments as they came."""
-    label = _labels(diarization)
-    return [
-        DiarizationSegment(speaker=owner, start=seg.start, end=seg.end)
-        for seg in diarization.segments
-        if (owner := label[seg.speaker]) is not None
-    ]
+    return _relabel(diarization.segments, _labels(diarization))
 
 
 def guessed_share(diarization: Diarization) -> float:
@@ -84,6 +85,17 @@ def _labels(diarization: Diarization) -> dict[str, str | None]:
             if label[cluster] == cluster:
                 speakers.append(cluster)
     return label
+
+
+def _relabel(
+    segments: Iterable[DiarizationSegment], label: Mapping[str, str | None]
+) -> list[DiarizationSegment]:
+    """Each segment under its speaker's label; one whose speaker has none is dropped."""
+    return [
+        DiarizationSegment(speaker=owner, start=seg.start, end=seg.end)
+        for seg in segments
+        if (owner := label[seg.speaker]) is not None
+    ]
 
 
 def _merge_split_speakers(
@@ -152,7 +164,7 @@ def _same_voice(one: str, other: str, voices: dict[str, np.ndarray]) -> bool:
 
 
 def _voices(diarization: Diarization) -> dict[str, np.ndarray]:
-    return {cluster: _unit(vector) for cluster, vector in diarization.voices.items()}
+    return {cluster: unit(vector) for cluster, vector in diarization.voices.items()}
 
 
 def _speech(segments: Iterable[DiarizationSegment]) -> dict[str, float]:
@@ -169,7 +181,43 @@ def _longest_turn(segments: Iterable[DiarizationSegment]) -> dict[str, float]:
     return dict(longest)
 
 
-def _unit(vector: Iterable[float]) -> np.ndarray:
+def own_speech(segments: Iterable[DiarizationSegment], speaker: str) -> list[tuple[float, float]]:
+    """The stretches, in time order, where this speaker talks and nobody else does."""
+    segments = list(segments)
+    edges = sorted(
+        [(seg.start, 1, seg.speaker) for seg in segments]
+        + [(seg.end, -1, seg.speaker) for seg in segments]
+    )
+    talking: Counter[str] = Counter()
+    stretches: list[tuple[float, float]] = []
+    for (since, step, who), (until, *_) in pairwise(edges):
+        talking[who] += step
+        if until > since and set(+talking) == {speaker}:
+            goes_on = stretches and stretches[-1][1] == since
+            stretches.append((stretches.pop()[0] if goes_on else since, until))
+    return stretches
+
+
+def voice_pieces(segments: Iterable[DiarizationSegment], speaker: str) -> list[tuple[float, float]]:
+    """The cuts of a recording a speaker's voice is made of, each the second it starts at and its
+    length: up to PIECES of their own speech, the longest, and of equally long ones those spread
+    over the call, since a voice changes with the hour and the microphone."""
+    cuts = [
+        (at, min(PIECE_SECONDS, end - at))
+        for start, end in own_speech(segments, speaker)
+        for at in np.arange(start, end, PIECE_SECONDS).tolist()
+        if end - at >= SHORTEST_PIECE_SECONDS
+    ]
+    if not cuts:
+        return []
+    taken = sorted((seconds for _, seconds in cuts), reverse=True)[:PIECES]
+    longer = [cut for cut in cuts if cut[1] > taken[-1]]
+    equal = [cut for cut in cuts if cut[1] == taken[-1]]
+    wanted = len(taken) - len(longer)
+    return sorted(longer + [equal[i * len(equal) // wanted] for i in range(wanted)])
+
+
+def unit(vector: Iterable[float]) -> np.ndarray:
     array = np.asarray(list(vector))
     norm = float(np.linalg.norm(array))
     return array / norm if norm else array

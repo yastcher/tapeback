@@ -29,6 +29,8 @@ dependencies = [
     # `tapeback setup` writes the user's .env with set_key(follow_symlinks=...): the
     # version tested, not the oldest that might work.
     "python-dotenv>=1.2.2,<2",
+    # A speaker's voice; faster-whisper brings it as well.
+    "onnxruntime>=1.20,<2",
 ]
 
 [project.optional-dependencies]

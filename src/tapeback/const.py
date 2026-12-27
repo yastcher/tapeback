@@ -85,6 +85,9 @@ MAX_BLOCK_SECONDS = 60.0
 
 # Pyannote
 PYANNOTE_MODEL = "pyannote/speaker-diarization-3.1"
+# The model that gives a speaker's voice, on the Hugging Face Hub. pyannote's pipeline runs the
+# same one, so voices learned with either compare (ADR-023).
+VOICE_MODEL = "Wespeaker/wespeaker-voxceleb-resnet34-LM"
 
 # PulseAudio/PipeWire
 PA_DEFAULT_MONITOR = "@DEFAULT_MONITOR@"

@@ -139,7 +139,7 @@ def test_the_pipeline_goes_on_without_profiles_it_cannot_use():
     assert names == {}
     assert status == [
         f"Warning: voice profiles not used: {profiles_path()} holds voices of other/embedder, "
-        "not of pyannote/speaker-diarization-3.1"
+        "not of Wespeaker/wespeaker-voxceleb-resnet34-LM"
     ]
 
 

@@ -2739,6 +2739,7 @@ dependencies = [
     { name = "av" },
     { name = "click" },
     { name = "faster-whisper" },
+    { name = "onnxruntime" },
     { name = "pydantic-settings" },
     { name = "python-dotenv" },
 ]
@@ -2782,6 +2783,7 @@ requires-dist = [
     { name = "click", specifier = ">=8.0.0,<9" },
     { name = "dbus-next", marker = "extra == 'tray'", specifier = ">=0.2.3,<1" },
     { name = "faster-whisper", specifier = ">=1.0.0,<2" },
+    { name = "onnxruntime", specifier = ">=1.20,<2" },
     { name = "openai", marker = "extra == 'llm'", specifier = ">=1.50.0,<3" },
     { name = "openai", marker = "extra == 'stt'", specifier = ">=1.50.0,<3" },
     { name = "pyannote-audio", marker = "extra == 'diarize'", specifier = ">=3.1.0,<5" },

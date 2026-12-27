@@ -62,7 +62,8 @@ def _model(audio, **_kwargs):
     if Path(audio).name == "mic_16k.wav":
         turns = [(0.0, 2.0, "SPEAKER_00"), (4.0, 6.0, "SPEAKER_01")]
         return pyannote_output(turns, {"SPEAKER_00": [1, 0], "SPEAKER_01": [0, 1]})
-    turns = [(2.0, 4.0, "SPEAKER_00")]
+    # After the words, enough speech to learn a voice from.
+    turns = [(2.0, 4.0, "SPEAKER_00"), (10.0, 30.0, "SPEAKER_00")]
     return pyannote_output(turns, {"SPEAKER_00": [1, 0]})
 
 

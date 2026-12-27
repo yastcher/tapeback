@@ -50,9 +50,15 @@ def _meeting():
 
 
 def _pyannote(first_voice: list[float]):
-    """Two remote speakers, a second each: the first voice given, then a stranger's."""
+    """Two remote speakers, the first voice given, then a stranger's: a second each of the
+    words, and enough after them to learn a voice from."""
     output = pyannote_output(
-        [(2.0, 3.0, "SPEAKER_00"), (3.0, 4.0, "SPEAKER_01")],
+        [
+            (2.0, 3.0, "SPEAKER_00"),
+            (3.0, 4.0, "SPEAKER_01"),
+            (10.0, 30.0, "SPEAKER_00"),
+            (30.0, 50.0, "SPEAKER_01"),
+        ],
         {"SPEAKER_00": first_voice, "SPEAKER_01": STRANGER},
     )
     return patch("pyannote.audio.Pipeline.from_pretrained", return_value=lambda *_a, **_k: output)
@@ -122,7 +128,7 @@ def test_a_learn_that_finds_no_voice_fails_and_keeps_nothing(
         result = runner.invoke(cli, ["voices", "learn", str(note), "Speaker 1=Ann"])
 
     assert result.exit_code == 1
-    assert "Not learned, Ann: pyannote gave their voice no embedding." in result.output
+    assert "Not learned, Ann: they spoke too little by themselves for a voice." in result.output
     assert "No voice learned." in result.output
     assert not profiles_path().exists()
 

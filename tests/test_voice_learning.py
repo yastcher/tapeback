@@ -13,6 +13,7 @@ from tapeback.voice_profiles import (
     note_speakers,
     rename_speakers,
     voices_for_names,
+    worth_learning,
 )
 
 A = (1.0, 0.0, 0.0)
@@ -120,10 +121,10 @@ def test_a_name_whose_lines_hold_no_speech_is_not_learned():
     assert (found, missed) == ({}, {"Ann": "no one voice holds most of their lines"})
 
 
-def test_a_voice_pyannote_gave_no_embedding_is_not_learned():
+def test_a_speaker_without_a_voice_is_not_learned():
     found, missed = voices_for_names({"Ann": [(0.0, 10.0)]}, _speech(("SPEAKER_00", 0.0, 10.0)), {})
 
-    assert (found, missed) == ({}, {"Ann": "pyannote gave their voice no embedding"})
+    assert (found, missed) == ({}, {"Ann": "they spoke too little by themselves for a voice"})
 
 
 def test_two_names_on_one_voice_learn_neither():
@@ -139,6 +140,65 @@ def test_two_names_on_one_voice_learn_neither():
         "Ann": "their lines are the same voice as another name's",
         "Boris": "their lines are the same voice as another name's",
     }
+
+
+@pytest.mark.parametrize(("elsewhere", "learned"), [(9.9, True), (10.0, False), (10.1, False)])
+def test_a_voice_belongs_to_the_lines_it_is_heard_longest_in(elsewhere, learned):
+    """Speaker 1 has no name yet, and the voice may be theirs."""
+    end = 10.0 + elsewhere
+
+    found, missed = voices_for_names(
+        {"Ann": [(0.0, 10.0)]},
+        _speech(("SPEAKER_00", 0.0, end)),
+        {"SPEAKER_00": A},
+        others={"Speaker 1": [(10.0, end)]},
+    )
+
+    assert found == ({"Ann": "SPEAKER_00"} if learned else {})
+    assert missed == (
+        {} if learned else {"Ann": "the voice in their lines is heard longer in Speaker 1's"}
+    )
+
+
+def test_a_line_that_hears_the_voice_in_passing_does_not_take_it():
+    """The note's last line lasts to the end of the call, whoever went on talking after it."""
+    found, _ = voices_for_names(
+        {"Ann": [(0.0, 10.0)]},
+        _speech(("SPEAKER_00", 0.0, 30.0), ("SPEAKER_01", 30.0, 51.0)),
+        {"SPEAKER_00": A, "SPEAKER_01": B},
+        others={"Speaker 2": [(10.0, 51.0)]},
+    )
+
+    assert found == {"Ann": "SPEAKER_00"}
+
+
+def _too_little(seconds: int) -> str:
+    return (
+        f"their voice is made of {seconds} s of speech with nobody else talking, and a voice to "
+        "remember takes 15"
+    )
+
+
+@pytest.mark.parametrize(("alone", "why"), [(14.9, _too_little(14)), (15.0, None), (15.1, None)])
+def test_a_voice_to_remember_takes_fifteen_seconds_of_their_own_speech(alone, why):
+    """The speech Boris talks over does not count: his voice is in it."""
+    turns = _speech(("SPEAKER_00", 0.0, alone + 5.0), ("SPEAKER_01", alone, alone + 5.0))
+
+    learned, scraps = worth_learning({"Ann": "SPEAKER_00"}, turns)
+
+    assert learned == ({} if why else {"Ann": "SPEAKER_00"})
+    assert scraps == ({"Ann": why} if why else {})
+
+
+def test_replies_too_short_for_a_voice_do_not_count():
+    """One sentence and five replies of 1.9 s: fifteen seconds of speech, a voice of six."""
+    replies = [("SPEAKER_00", 10.0 * i, 10.0 * i + 1.9) for i in range(1, 6)]
+
+    learned, scraps = worth_learning(
+        {"Ann": "SPEAKER_00"}, _speech(("SPEAKER_00", 0.0, 6.0), *replies)
+    )
+
+    assert (learned, scraps) == ({}, {"Ann": _too_little(6)})
 
 
 def test_a_new_name_makes_a_new_profile():

@@ -17,6 +17,7 @@ from tapeback.speaker_merge import (
     guessed_share,
     merge_speakers_by_voice,
     only_speaker,
+    own_speech,
 )
 
 A = (1.0, 0.0, 0.0)
@@ -335,3 +336,34 @@ def test_the_only_speaker_has_all_the_speech_but_a_fragment(turns, speaker):
     heard = replace(clusters, segments=people, unsure=guessed_share(clusters))
 
     assert only_speaker(heard) == speaker
+
+
+@pytest.mark.parametrize(
+    ("turns", "alone"),
+    [
+        ([("A", 0.0, 4.0)], [(0.0, 4.0)]),
+        ([("A", 0.0, 4.0), ("B", 1.0, 2.0)], [(0.0, 1.0), (2.0, 4.0)]),
+        ([("A", 0.0, 4.0), ("B", 3.0, 6.0)], [(0.0, 3.0)]),
+        ([("A", 0.0, 4.0), ("B", 0.0, 4.0)], []),
+        ([("A", 2.0, 4.0), ("A", 0.0, 2.0)], [(0.0, 4.0)]),
+        ([("A", 0.0, 3.0), ("A", 2.0, 5.0)], [(0.0, 5.0)]),
+        ([("A", 0.0, 1.0), ("B", 1.0, 2.0), ("A", 2.0, 3.0)], [(0.0, 1.0), (2.0, 3.0)]),
+        ([("B", 0.0, 4.0)], []),
+        ([], []),
+    ],
+    ids=[
+        "alone",
+        "a reply inside",
+        "cut off",
+        "all of it over another",
+        "two turns that touch",
+        "two turns of one that overlap",
+        "taking turns",
+        "never spoke",
+        "nobody spoke",
+    ],
+)
+def test_own_speech_is_where_nobody_else_talks(turns, alone):
+    segments = [DiarizationSegment(speaker=s, start=a, end=b) for s, a, b in turns]
+
+    assert own_speech(segments, "A") == alone

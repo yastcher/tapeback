@@ -92,6 +92,7 @@ def learn(note: Path, renames: tuple[str, ...]) -> None:
         rename_speakers,
         save_profiles,
         voices_for_names,
+        worth_learning,
     )
 
     settings = get_settings()
@@ -113,7 +114,8 @@ def learn(note: Path, renames: tuple[str, ...]) -> None:
     turns, voices_there = found_there.segments, found_there.voices
     end = max((turn.end for turn in turns), default=0.0)
     named = {label: spans for label, spans in note_speakers(renamed, end).items() if label in names}
-    found, missed = voices_for_names(named, turns, voices_there)
+    heard, missed = voices_for_names(named, turns, voices_there)
+    found, scraps = worth_learning(heard, turns)
     for name in [n for n, label in found.items() if is_unlike(n, voices_there[label])]:
         del found[name]
         missed[name] = (
@@ -130,7 +132,7 @@ def learn(note: Path, renames: tuple[str, ...]) -> None:
         replace_note(note, renamed, settings)
     for name in sorted(found):
         click.echo(f"Learned {name}'s voice.")
-    for name, why in sorted(missed.items()):
+    for name, why in sorted((missed | scraps).items()):
         click.echo(f"Not learned, {name}: {why}.", err=True)
     if not found:
         raise click.ClickException("No voice learned.")

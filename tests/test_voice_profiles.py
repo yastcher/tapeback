@@ -87,7 +87,7 @@ def test_the_file_and_its_directory_are_the_users_alone():
 def test_the_file_records_the_model_whose_voices_it_holds():
     path = save_profiles([_profile("Ann", A)])
 
-    assert json.loads(path.read_text())["model"] == "pyannote/speaker-diarization-3.1"
+    assert json.loads(path.read_text())["model"] == "Wespeaker/wespeaker-voxceleb-resnet34-LM"
 
 
 def test_no_file_no_profiles():

@@ -1,16 +1,17 @@
 """The voices tapeback knows by name, and the speakers of a call they name.
 
-A profile is a person's name and samples of their voice: pyannote's embeddings of that
-person in past calls. A speaker of a new call whose voice is close to one of a person's
-samples, and clearly closer than to anyone else's, takes that person's name in the note;
-any other stays "Speaker N". Two speakers may take one name: pyannote can split a person
-it heard in two conditions. Measured on recorded calls (docs/spec/2026-10-06-diarization.md):
+A profile is a person's name and samples of their voice: embeddings of that person in past
+calls. A speaker of a new call whose voice is close to one of a person's samples, and
+clearly closer than to anyone else's, takes that person's name in the note; any other stays
+"Speaker N". Two speakers may take one name: the diarizer can split a person it heard in two
+conditions. Measured on recorded calls (docs/spec/2026-10-06-diarization.md):
 a profile built from other calls reached the same person at cosine 0.88 or more, another
 person at 0.56 at most.
 
 The file is biometric data. It lives in tapeback's own data directory, private to the
 user, and nothing but this module reads it. Its vectors compare only with embeddings of
-the model that made them, which the file records.
+the model that made them, which the file records; pyannote's pipeline embeds with the same
+model, so a file that names it holds the same voices (ADR-023).
 """
 
 import json
@@ -29,6 +30,7 @@ from tapeback._speaker_name import speaker_name_problem
 from tapeback.formatter import SPEAKER_LINE
 from tapeback.models import DiarizationSegment, VoiceProfile, VoiceSample
 from tapeback.recorder import ensure_private_dir
+from tapeback.speaker_merge import unit, voice_pieces
 
 # A speaker is a person when their voice reaches this cosine to one of the person's
 # samples: the same voice in another call measured 0.88 or more, another voice 0.56 at
@@ -46,7 +48,12 @@ LIKELY_SIMILARITY = 0.6
 # A name is learned from the voice heard most in their lines, when it holds at least
 # this share of the speech heard there; below it, the lines are as much someone else's.
 LEARN_MAJORITY = 0.5
+# A voice is worth remembering when it is made of this much of its owner's speech: a sample made
+# of scraps once gave a stranger a known person's name.
+LEARN_SECONDS = 15.0
 PROFILES_FILE = "profiles.json"
+# The names a file may give the model its voices were made with.
+_SAME_VOICES = (const.VOICE_MODEL, const.PYANNOTE_MODEL)
 # The note's recording, as formatter writes it: `audio: "[[attachments/audio/x.wav]]"`.
 _AUDIO_FIELD = re.compile(r'^audio: "\[\[(.+)\]\]"$', re.MULTILINE)
 
@@ -91,8 +98,8 @@ def load_profiles(path: Path | None = None) -> list[VoiceProfile]:
     except (OSError, ValueError, KeyError, TypeError) as exc:
         # The class, not the message: a message can quote the file, names included.
         raise ProfileError(f"{path} cannot be read ({type(exc).__name__})") from exc
-    if model != const.PYANNOTE_MODEL:
-        raise ProfileError(f"{path} holds voices of {model}, not of {const.PYANNOTE_MODEL}")
+    if model not in _SAME_VOICES:
+        raise ProfileError(f"{path} holds voices of {model}, not of {const.VOICE_MODEL}")
     if len({len(sample.vector) for profile in profiles for sample in profile.samples}) > 1:
         raise ProfileError(f"{path} holds voices of different lengths")
     return profiles
@@ -108,7 +115,7 @@ def save_profiles(profiles: Iterable[VoiceProfile], path: Path | None = None) ->
         if problem:
             raise ValueError(f"{profile.name!r} cannot name a speaker: {problem}")
     data = {
-        "model": const.PYANNOTE_MODEL,
+        "model": const.VOICE_MODEL,
         "profiles": [
             {
                 "id": profile.id,
@@ -141,14 +148,14 @@ def name_speakers(
     label -> the closest cosine to anyone, for every speaker with a voice)."""
     known: dict[str, list[np.ndarray]] = {}
     for profile in profiles:
-        known.setdefault(profile.name, []).extend(_unit(s.vector) for s in profile.samples)
+        known.setdefault(profile.name, []).extend(unit(s.vector) for s in profile.samples)
     known = {name: samples for name, samples in known.items() if samples}
     names: dict[str, str] = {}
     closest: dict[str, float] = {}
     for label in sorted({turn.speaker for turn in turns}):
         if label not in voices or not known:
             continue
-        voice = _unit(voices[label])
+        voice = unit(voices[label])
         if any(sample.shape != voice.shape for samples in known.values() for sample in samples):
             raise ProfileError("the profiles hold voices of another length than this call's")
         by_person = {
@@ -191,7 +198,7 @@ def _likeness(voice: tuple[float, ...] | None) -> dict[str, float]:
         name = profile.name.casefold()
         for sample in profile.samples:
             if voice is not None and len(sample.vector) == len(voice):
-                cosine = float(_unit(voice) @ _unit(sample.vector))
+                cosine = float(unit(voice) @ unit(sample.vector))
                 closest[name] = max(cosine, closest.get(name, cosine))
     return closest
 
@@ -231,25 +238,29 @@ def voices_for_names(
     spans: Mapping[str, list[tuple[float, float]]],
     turns: Iterable[DiarizationSegment],
     voices: Mapping[str, tuple[float, ...]],
+    *,
+    others: Mapping[str, list[tuple[float, float]]] | None = None,
 ) -> tuple[dict[str, str], dict[str, str]]:
     """Each name's speaker in a diarization of the note's recording: the one heard most in
     the name's lines, by LEARN_MAJORITY of the speech there, with a voice, and no other
-    name's. Returns (name -> pyannote label, name -> why it was not found)."""
+    name's. `others` are the lines of the speakers the note has no name for, and the voice one
+    of them hears most, and for longer, is theirs. Returns (name -> the diarizer's label,
+    name -> why it was not found)."""
     turns = list(turns)
+    theirs = [(speaker, _heard(lines, turns)) for speaker, lines in (others or {}).items()]
     found: dict[str, str] = {}
     missed: dict[str, str] = {}
-    for name, name_spans in spans.items():
-        heard: dict[str, float] = defaultdict(float)
-        for start, stop in name_spans:
-            for turn in turns:
-                overlap = min(stop, turn.end) - max(start, turn.start)
-                if overlap > 0:
-                    heard[turn.speaker] += overlap
+    for name, lines in spans.items():
+        heard = _heard(lines, turns)
         label = max(heard, key=heard.__getitem__, default=None)
         if label is None or heard[label] < LEARN_MAJORITY * sum(heard.values()):
             missed[name] = "no one voice holds most of their lines"
         elif label not in voices:
-            missed[name] = "pyannote gave their voice no embedding"
+            missed[name] = "they spoke too little by themselves for a voice"
+        elif owner := next(
+            (who for who, h in theirs if heard[label] <= h[label] == max(h.values())), None
+        ):
+            missed[name] = f"the voice in their lines is heard longer in {owner}'s"
         else:
             found[name] = label
     labels = list(found.values())
@@ -257,6 +268,39 @@ def voices_for_names(
         missed[name] = "their lines are the same voice as another name's"
         del found[name]
     return found, missed
+
+
+def _heard(
+    lines: list[tuple[float, float]], turns: list[DiarizationSegment]
+) -> defaultdict[str, float]:
+    """For how long each speaker is heard within the lines."""
+    heard: defaultdict[str, float] = defaultdict(float)
+    for start, stop in lines:
+        for turn in turns:
+            overlap = min(stop, turn.end) - max(start, turn.start)
+            if overlap > 0:
+                heard[turn.speaker] += overlap
+    return heard
+
+
+def worth_learning(
+    found: Mapping[str, str], turns: Iterable[DiarizationSegment]
+) -> tuple[dict[str, str], dict[str, str]]:
+    """The names found whose voice is made of enough speech to remember: (name -> the
+    diarizer's label, name -> why it is not)."""
+    turns = list(turns)
+    learned: dict[str, str] = {}
+    scraps: dict[str, str] = {}
+    for name, label in found.items():
+        seconds = sum(length for _, length in voice_pieces(turns, label))
+        if seconds < LEARN_SECONDS:
+            scraps[name] = (
+                f"their voice is made of {int(seconds)} s of speech with nobody else talking, "
+                f"and a voice to remember takes {LEARN_SECONDS:.0f}"
+            )
+        else:
+            learned[name] = label
+    return learned, scraps
 
 
 def add_samples(
@@ -287,9 +331,3 @@ def forget(
         [profile for profile in profiles if profile.name.casefold() != key],
         [profile for profile in profiles if profile.name.casefold() == key],
     )
-
-
-def _unit(vector: Iterable[float]) -> np.ndarray:
-    array = np.asarray(list(vector))
-    norm = float(np.linalg.norm(array))
-    return array / norm if norm else array

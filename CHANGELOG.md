@@ -21,6 +21,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 - `TAPEBACK_YOUR_NAME` is taken where the recording starts, not where it is stopped.
+- `tapeback voices learn` takes 15 seconds of a person's own speech with nobody talking over it: a voice learned from scraps could give a stranger their name.
 - `tapeback voices learn` does not add a voice to a person it is nothing like: with two people of one name in a profile, both went by it in every later note. A name typed in other letters, `ann` for `Ann`, is the same person, and a note with both is refused.
 
 ### Fixed
