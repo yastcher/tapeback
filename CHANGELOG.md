@@ -14,6 +14,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **A stop from another terminal or the tray could send a meeting where its start would not.** `--no-summarize`, masking, a summary or a transcription on your machine and the address of your own API counted only in the terminal they were set in. A stop elsewhere could send a transcript you had refused to send, or the names you mask, or give a company what was meant for a model on your machine. The recording now keeps them. Restart a tray that was running before the upgrade: it does not know of this.
 - A setting tapeback refuses is named without the others: the error could print an API key or a token whole.
 - The process that transcribes no longer imports Python files from the directory tapeback was started in: a `json.py` lying in Downloads ran as you.
+- A downloaded model file that does not match its pinned checksum is deleted. It used to be refused once and accepted by the next run.
 
 ### Added
 - **Name the other person of a one-on-one call:** `tapeback start --with Anna`, or `tapeback process call.wav --with Anna` for a stereo recording. The other side goes by that name in the note, with or without diarization. The name is not used when diarization hears a second voice there, when the voice is like one you know by another name, or when it is nothing like the one you know by that name.

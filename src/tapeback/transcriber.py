@@ -13,6 +13,7 @@ from tapeback import _resume, const
 from tapeback._device import resolve_compute_type, resolve_device
 from tapeback._gpu import free_gpu_memory, is_cuda_error, preload_cuda_libs
 from tapeback._isolated import transcribe_isolated
+from tapeback._models import expect_no_account
 from tapeback._timing import ProgressReporter, stage_timer
 from tapeback.models import Segment, Word
 from tapeback.settings import Settings
@@ -140,6 +141,7 @@ class Transcriber:
                 local_files_only=True,
             )
         except LocalEntryNotFoundError:
+            expect_no_account()
             return WhisperModel(
                 self._settings.stt_model,
                 device=device,

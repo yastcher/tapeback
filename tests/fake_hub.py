@@ -1,8 +1,9 @@
-"""The Hugging Face Hub, faked at hf_hub_download, the network boundary."""
+"""The Hugging Face Hub, faked at the two calls that reach it."""
 
 import hashlib
 from pathlib import Path
 
+from huggingface_hub import hf_hub_url
 from huggingface_hub.errors import LocalEntryNotFoundError
 
 from tapeback import _models
@@ -27,16 +28,27 @@ def pinned_weights(tmp_path: Path) -> tuple[Path, PinnedModel]:
     return blob, pin
 
 
-def hub(monkeypatch, blob: Path, *, cached: bool) -> list[tuple]:
-    """Serve `blob`, from the cache or by a download. Returns the calls hf_hub_download gets:
-    (repo, filename, revision, from the cache only)."""
+def hub(monkeypatch, blob: Path, *, cached: bool, down: Exception | None = None) -> list[tuple]:
+    """Serve `blob`, from the cache or by a download. With `down` the Hub does not answer, and
+    a download would try for minutes. Returns the calls hf_hub_download gets: (repo, filename,
+    revision, from the cache only)."""
     calls: list[tuple[str, str, str, bool]] = []
+    asked: list[str] = []
+
+    def metadata(url: str, *, timeout: float):
+        assert timeout == 10.0
+        asked.append(url)
+        if down is not None:
+            raise down
 
     def download(repo: str, filename: str, *, revision: str, local_files_only: bool = False):
         calls.append((repo, filename, revision, local_files_only))
         if local_files_only and not cached:
             raise LocalEntryNotFoundError("not in the cache")
+        # A download is begun only after the Hub answered about the same file.
+        assert local_files_only or asked[-1:] == [hf_hub_url(repo, filename, revision=revision)]
         return str(blob)
 
+    monkeypatch.setattr(_models, "get_hf_file_metadata", metadata)
     monkeypatch.setattr(_models, "hf_hub_download", download)
     return calls

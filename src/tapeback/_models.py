@@ -1,12 +1,32 @@
 """Model files fixed by revision and checksum, kept in the Hugging Face cache (ADR-012)."""
 
 import hashlib
+import logging
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from huggingface_hub import hf_hub_download
+from huggingface_hub import get_hf_file_metadata, hf_hub_download, hf_hub_url
 from huggingface_hub.errors import LocalEntryNotFoundError
+
+# How long the Hub may take to answer before a download is given up.
+REACH_SECONDS = 10.0
+
+
+class _NoAccountNeeded(logging.Filter):
+    """Drops the Hub's advice to set HF_TOKEN, sent with every anonymous download. The files
+    are public, and the line reads as if tapeback needed an account."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        return "unauthenticated requests" not in record.getMessage()
+
+
+_NO_ACCOUNT_NEEDED = _NoAccountNeeded()
+
+
+def expect_no_account() -> None:
+    """Call before a download from the Hub, Whisper's included."""
+    logging.getLogger("huggingface_hub.utils._http").addFilter(_NO_ACCOUNT_NEEDED)
 
 
 @dataclass(frozen=True)
@@ -22,7 +42,7 @@ class PinnedModel:
 
 
 class ModelUnavailable(RuntimeError):
-    """A pinned file cannot be used: it is another file than the one pinned."""
+    """A pinned file is not in the cache and cannot be downloaded now, or is another file."""
 
 
 def pinned_file(model: PinnedModel, report: Callable[[str], None]) -> Path:
@@ -41,16 +61,32 @@ def pinned_file(model: PinnedModel, report: Callable[[str], None]) -> Path:
     size = path.stat().st_size
     if size != model.size:
         raise ModelUnavailable(
-            f"{path} has {size} bytes, not the {model.size} pinned; delete it and retry."
+            f"{path} has {size} bytes, not the {model.size} pinned; delete it and retry"
         )
     return path
 
 
 def _download(model: PinnedModel, report: Callable[[str], None]) -> Path:
     report(f"Downloading the {model.what} {model.filename} ({model.size / 2**20:.0f} MiB), once...")
-    path = Path(hf_hub_download(model.repo, model.filename, revision=model.revision))
+    expect_no_account()
+    url = hf_hub_url(model.repo, model.filename, revision=model.revision)
+    try:
+        # One question first. Behind a firewall that swallows packets the download itself makes
+        # seven attempts, six and a half minutes, and would for every note.
+        get_hf_file_metadata(url, timeout=REACH_SECONDS)
+        path = Path(hf_hub_download(model.repo, model.filename, revision=model.revision))
+    except Exception as exc:
+        # The network, the Hub, its CDN and the disk each fail with a class of their own.
+        raise ModelUnavailable(
+            f"the {model.what} could not be downloaded from huggingface.co ({type(exc).__name__})"
+        ) from exc
     with path.open("rb") as file:
         checksum = hashlib.file_digest(file, "sha256").hexdigest()
     if checksum != model.sha256:
-        raise ModelUnavailable(f"{path} does not match its pinned checksum; delete it and retry.")
+        # A later start checks the size alone, and would take it. The cache holds a link to it.
+        for copy in {path, path.resolve()}:
+            copy.unlink()
+        raise ModelUnavailable(
+            f"the {model.what} from huggingface.co does not match its pinned checksum"
+        )
     return path
