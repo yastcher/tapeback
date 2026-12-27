@@ -34,3 +34,7 @@ CPU's 2.39x, and diarized at 0.86–1.20x the recording against 0.67x on the CPU
 **Consequences.** The check is retaken per stage, so a run returns to the GPU once the
 card recovers. A clamp that latches during a stage is not seen until the next one
 (BACKLOG §1, §6). Clock caps need root and stay a manual step (ADR-005).
+
+**Now (2026-12-26).** The default diarizer (ADR-023) reaches the card through Vulkan under the
+same rule, with a floor of 300 MiB; 1500 MiB stays pyannote's. It is 20 times faster than the
+call on the CPU, so moving there costs minutes, not the length of the call.

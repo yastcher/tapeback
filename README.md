@@ -1,7 +1,7 @@
 # tapeback
 
 Local meeting recorder for Linux. Records system audio + microphone via
-PipeWire/PulseAudio, transcribes with Whisper (local by default), identifies speakers,
+PipeWire/PulseAudio, transcribes with Whisper (local by default), tells the speakers apart,
 summarizes, and saves Markdown to your Obsidian vault. Transcription stays on your
 machine unless you opt into a remote STT backend (OpenAI today). The summary comes from
 the LLM provider you choose, or from a model on your machine with
@@ -17,7 +17,7 @@ Works with any video call platform: Google Meet, Zoom, Teams, Telegram, Discord,
 - **Platform-agnostic**: captures OS-level audio, works with any app
 - **Local transcription**: faster-whisper on CPU or CUDA GPU (default)
 - **Optional remote STT**: set `TAPEBACK_STT_BACKEND=openai` to use a remote transcription backend instead of local Whisper. OpenAI is the only remote backend today (requires `tapeback[stt]` + `TAPEBACK_STT_API_KEY`; meeting audio leaves the machine). Uploads retry on timeouts or transient errors. Finished chunks are cached against the prepared audio and settings.
-- **Speaker diarization**: pyannote tells remote voices apart. With `--diarize-mic` it also separates [the people in the room](#room-speakers)
+- **Speaker diarization out of the box**: up to eight people on the other side are told apart right after install, with no account and no token ([details](#speaker-diarization)). With `--diarize-mic` it also separates [the people in the room](#room-speakers)
 - **Known voices by name**: a speaker whose voice matches a voice profile is named in the note, the other person of a one-on-one call can be named in advance (`--with Anna`), and your own side can carry your name instead of "You" ([details](#speaker-names))
 - **Stereo channel separation**: your mic (left) vs. others (right) for "You" attribution by default
 - **Says when the other side is not recorded**: while you record, it names a meeting app that plays to an output tapeback does not record, with the command that moves it ([details](#the-other-side-is-missing-from-the-note))
@@ -27,21 +27,21 @@ Works with any video call platform: Google Meet, Zoom, Teams, Telegram, Discord,
 - **System tray**: start/stop recording from the tray icon, no terminal needed
 - **CLI-first**: `tapeback start`, Ctrl+C to stop, done
 
-tapeback is modular — the base package handles recording and transcription.
-Speaker diarization and LLM summaries are optional and installed separately.
+tapeback is modular — the base package records, transcribes and tells the speakers apart.
+The tray icon and LLM summaries are optional and installed separately.
 
 ## Installation
 
 ### Arch Linux (AUR)
 
 ```bash
-yay -S tapeback                              # recording + transcription
+yay -S tapeback                              # recording, transcription, speakers
 yay -S tapeback tapeback-tray                # + system tray icon
 yay -S tapeback tapeback-llm                 # + LLM summaries
 yay -S tapeback tapeback-llm-local           # + LLM summaries on this machine
-yay -S tapeback tapeback-diarize             # + speaker diarization
 yay -S tapeback tapeback-cuda                # + GPU transcription on CUDA 13 systems
-yay -S tapeback tapeback-tray tapeback-llm tapeback-llm-local tapeback-diarize tapeback-cuda  # everything
+yay -S tapeback tapeback-tray tapeback-llm tapeback-llm-local tapeback-cuda  # everything
+yay -S tapeback tapeback-diarize             # + pyannote, for more than eight speakers on one side
 ```
 
 All system dependencies (ffmpeg, PipeWire) are installed automatically.
@@ -60,8 +60,8 @@ sudo apt install ./tapeback_0.12.0_amd64.deb
 sudo apt install ./tapeback-tray_0.12.0_all.deb       # tray icon
 sudo apt install ./tapeback-llm_0.12.0_all.deb        # LLM summaries
 sudo apt install ./tapeback-llm-local_0.12.0_amd64.deb  # LLM summaries on this machine (needs tapeback-llm)
-sudo apt install ./tapeback-diarize_0.12.0_all.deb    # speaker diarization
 sudo apt install ./tapeback-cuda_0.12.0_all.deb       # GPU transcription on CUDA 13
+sudo apt install ./tapeback-diarize_0.12.0_all.deb    # pyannote, for more than eight speakers on one side
 ```
 
 The base package bundles its own Python interpreter (from
@@ -88,12 +88,12 @@ sudo dnf install python3 pipx ffmpeg pipewire-pulseaudio
 Then install tapeback:
 
 ```bash
-uv tool install tapeback                          # recording + transcription
+uv tool install tapeback                          # recording, transcription, speakers
 uv tool install "tapeback[tray]"                  # + system tray icon
 uv tool install "tapeback[stt]"                   # + remote OpenAI STT
 uv tool install "tapeback[llm]"                   # + LLM summaries (also installs openai)
-uv tool install "tapeback[diarize]"               # + speaker diarization
-uv tool install "tapeback[tray,stt,llm,diarize]"  # everything
+uv tool install "tapeback[tray,stt,llm]"          # everything
+uv tool install "tapeback[diarize]"               # + pyannote, for more than eight speakers on one side
 ```
 
 `tapeback[stt]` installs the openai SDK for remote transcription.
@@ -106,14 +106,14 @@ extra and llama.cpp's `llama-server` on PATH.
 ```bash
 # pipx
 pipx install tapeback
-pipx install "tapeback[tray,llm,diarize]"         # everything
+pipx install "tapeback[tray,llm]"                 # everything
 
 # Nix
 nix run github:yastcher/tapeback                  # basic
 nix run github:yastcher/tapeback#tray             # + system tray icon
 nix run github:yastcher/tapeback#llm              # + LLM summaries
-nix run github:yastcher/tapeback#diarize          # + speaker diarization
 nix run github:yastcher/tapeback#full             # everything
+nix run github:yastcher/tapeback#diarize          # + pyannote, for more than eight speakers on one side
 # local summaries also need llama.cpp's llama-server on PATH (nixpkgs: llama-cpp)
 ```
 
@@ -132,8 +132,8 @@ mkdir -p ~/.config/tapeback
 echo 'TAPEBACK_VAULT_PATH=~/Documents/obsidian/vault' >> ~/.config/tapeback/.env
 ```
 
-Diarization and the summary are optional: `tapeback setup` turns each on or off and
-says what it still needs (a token, a key, a package).
+Diarization is on and needs nothing; the summary needs an LLM. `tapeback setup` turns each
+on or off and says what is still missing.
 
 **Tip:** if you always meet in one language, pin it — auto-detection can misfire on a
 channel that starts silent (and even hallucinate). English terms inside another language
@@ -189,33 +189,48 @@ for background.
 
 ## Speaker diarization
 
-Speaker diarization identifies who said what in the recording. Without it,
-tapeback uses stereo channels: your mic is labeled "You", everything else
-is labeled "Other".
+tapeback tells the people on the other side apart, up to eight of them, right after
+install: no account, no token, nothing to set up. Without diarization
+(`TAPEBACK_DIARIZE=false`, `--no-diarize`) your mic is labeled "You" and everything else
+"Other".
 
-To enable diarization, you need a HuggingFace token with access to pyannote models:
+The first run downloads two models, 129 MiB together; after that it works offline.
+[Nemotron-3-Diarization](https://huggingface.co/handy-computer/Nemotron-3-Diarization-gguf),
+by NVIDIA, hears who speaks when, short replies included.
+[WeSpeaker](https://huggingface.co/Wespeaker/wespeaker-voxceleb-resnet34-LM) gives each
+speaker a voice, so that a [known one](#speaker-names) goes by name. If they cannot be
+downloaded, the note comes without speakers and says how to run it again; the second run
+takes the words from the first.
 
-1. Create account at [huggingface.co](https://huggingface.co)
-2. Accept license at [pyannote/speaker-diarization-3.1](https://huggingface.co/pyannote/speaker-diarization-3.1)
-3. Accept license at [pyannote/segmentation-3.0](https://huggingface.co/pyannote/segmentation-3.0)
-4. Create token at [huggingface.co/settings/tokens](https://huggingface.co/settings/tokens)
+An hour of a call takes about half a minute on a laptop graphics card, which is used through
+Vulkan, and about three minutes on the CPU. The CPU does it when the card is
+[held back by heat](#transcription-is-suddenly-very-slow-and-the-gpu-is-not-even-hot), has
+under 300 MiB free, fails, or shares the CPU's memory; the output says which one ran.
+
+Your own voice can come back faintly from the other side. A speaker with hardly a word under
+whom your microphone is many times louder is such an echo, and is left out of the note.
+
+### More than eight people on one side
+
+When Nemotron finds eight speakers, the most it can, the output says so. For more people
+there is [pyannote](https://github.com/pyannote/pyannote-audio). It takes a package with
+PyTorch, about 5 GB, an account, a token, and about fifteen times as long:
+
+1. Install `tapeback-diarize` (AUR, `.deb`) or `tapeback[diarize]` (pip, uv).
+2. Create an account at [huggingface.co](https://huggingface.co).
+3. Accept the license at [pyannote/speaker-diarization-3.1](https://huggingface.co/pyannote/speaker-diarization-3.1)
+   and at [pyannote/segmentation-3.0](https://huggingface.co/pyannote/segmentation-3.0).
+4. Create a token at [huggingface.co/settings/tokens](https://huggingface.co/settings/tokens).
 5. Add to `~/.config/tapeback/.env`:
 
 ```bash
+TAPEBACK_DIARIZE_ENGINE=pyannote
 TAPEBACK_HF_TOKEN=hf_your_token_here
 ```
 
-pyannote splits the other side into clusters and embeds each one's voice; tapeback
-tells the speakers apart by those embeddings. A small cluster — a few words garbled by a
-lagging connection, two people at once — joins the speaker whose voice it clearly is,
-or its words go to the nearest speaker, instead of showing up as a speaker of its own.
-
-> First run downloads the pyannote model (~1 GB). An NVIDIA GPU is strongly
-> recommended: on the CPU, diarization takes about two thirds of the recording's
-> length. A thermally clamped GPU is slower still, so tapeback checks for the clamp
-> before diarizing and moves to the CPU, as it does for transcription (see
-> [below](#transcription-is-suddenly-very-slow-and-the-gpu-is-not-even-hot)). It
-> prints the device it chose and its progress through the recording.
+Voices learned with either engine are known to the other. If you installed
+`tapeback-diarize` when it was the only way to tell speakers apart, you can remove it:
+`yay -R tapeback-diarize`, or `sudo dpkg -r tapeback-diarize`.
 
 ### Room speakers
 
@@ -225,10 +240,9 @@ Set `TAPEBACK_DIARIZE_MIC=true` to use it by default, including from the tray. Y
 also set it when running `tapeback stop`; an opt-in at start carries over to stop.
 
 The mic is `Room 1`, `Room 2` and so on instead of `You`. Speech without a matching
-voice is just `Room`. The system audio keeps its own labels. This can add a second
-local pyannote pass, so it is off by default. It needs the setup above and a
-transcription model that supports local diarization. `--no-diarize` turns both local
-passes off. A mono recording or live note works as before.
+voice is just `Room`. The system audio keeps its own labels. It is off by default: with one
+person at the microphone, "You" says more than "Room 1". It needs a transcription model
+that supports local diarization. `--no-diarize` turns both passes off. A mono recording or live note works as before.
 
 The summary keeps room labels separate from names. An unidentified room speaker can
 leave a task under "Unknown". Explicit mask terms still apply to the note and its labels.
@@ -263,11 +277,11 @@ option: `tapeback voices learn <note>` does that, with nothing to rename.
 
 A remote speaker whose voice tapeback knows goes by name. Voice profiles live in
 `~/.local/share/tapeback/voices/profiles.json`, readable by you alone: each holds a
-person's name and samples of their voice, pyannote's embeddings from past calls. A
-speaker whose voice reaches cosine 0.8 to one of a person's samples, and is clearly
+person's name and samples of their voice from past calls, as numbers a voice can be
+compared by. A speaker whose voice reaches cosine 0.8 to one of a person's samples, and is clearly
 closer to that person than to anyone else, takes their name; anyone else stays
 "Speaker N", counted among the speakers without a name, or takes the one given with
-`--with`. Two speakers can take one name: pyannote sometimes hears one person as two. The
+`--with`. Two speakers can take one name: the diarizer can hear one person as two. The
 processing output lists each speaker's similarity, without names, so the run record stays
 shareable.
 
@@ -282,7 +296,8 @@ remote speakers in the note yourself and give the note alone. Do not use renamed
 speakers for learning: it uses the system audio. Known voices gain a sample, which helps
 when someone's microphone changes. A voice nothing like the one known by that name is not
 learned: two people of one name need two names, and Ann and ann are one name. The system audio
-is diarized again.
+is diarized again, and a voice takes 15 seconds of the person's own speech with nobody talking
+over it, replies under two seconds not counted.
 `tapeback voices list` shows who is known, and `tapeback voices forget
 Anna` deletes a voice.
 
@@ -421,8 +436,7 @@ If you opt into OpenAI without choosing a model, tapeback uses `gpt-transcribe`.
 It keeps the microphone and system-audio channels separate. Each block starts at
 its upload's time offset, not the time of a particular word. OpenAI does not
 return word timings or speaker labels for this model, so local diarization is
-skipped. For word timings and speaker labels, use local Whisper and [set up
-pyannote](#speaker-diarization).
+skipped. For word timings and [speaker labels](#speaker-diarization), use local Whisper.
 
 OpenAI [plans to retire `whisper-1` and `gpt-4o-transcribe-diarize` on February 26,
 2027](https://developers.openai.com/api/docs/deprecations#upcoming-deprecations).
@@ -603,10 +617,10 @@ setting may start with `~`, your home directory.
 | `TAPEBACK_RESUME_CACHE` | `true` | Reuse a channel already transcribed from the same audio with the same output-affecting settings, so an interrupted run does not redo finished work. Changing the model, glossary, language or any decoding setting invalidates it |
 | `TAPEBACK_RESUME_CACHE_DIR` | *(XDG)* | Where reusable channel results go. Default `~/.local/share/tapeback/resume` |
 | `TAPEBACK_ISOLATE_TRANSCRIPTION` | `true` | Run transcription in a child process. A CUDA out-of-memory permanently leaks VRAM inside the process it happens in — a child can simply exit and the kernel reclaims it. Costs one process start and model load per run; set `false` to transcribe in-process |
-| `TAPEBACK_MIN_FREE_VRAM_MIB` | `1200` | Transcribe on the CPU rather than attempting a CUDA load below this much free VRAM. The smallest measured configuration needs ~1115 MiB; diarization's own floor is 1500 MiB |
+| `TAPEBACK_MIN_FREE_VRAM_MIB` | `1200` | Transcribe on the CPU rather than attempting a CUDA load below this much free VRAM. The smallest measured configuration needs ~1115 MiB; diarization has its own floor: 300 MiB, and 1500 MiB with pyannote |
 | `TAPEBACK_THERMAL_CLAMP_CHECK` | `true` | Look for a GPU thermal clamp before each transcription stage and before diarization, and let a local summary wait for it to release (`TAPEBACK_LLM_LOCAL_CLAMP_WAIT`). One `nvidia-smi` query, retaken per stage — which is what lets a run return to the GPU once the card recovers. See "Transcription is suddenly very slow" below |
 | `TAPEBACK_THERMAL_CLAMP_WAIT` | `0` | Seconds to wait for the clamp to release before giving up on the GPU for this stage. Default is not to wait: the clamp clears on *system* idle and the shortest release measured was 451 s, so any tolerable wait rarely succeeds while the CPU would already be transcribing. Raise it only if the machine will genuinely be idle |
-| `TAPEBACK_THERMAL_CLAMP_CPU_FALLBACK` | `true` | Transcribe and diarize on CPU when the clamp has not released. A clamped GPU measured ~8× slower than the CPU for transcription and ~1.5× for diarization, so falling back is the fast path, not a degradation |
+| `TAPEBACK_THERMAL_CLAMP_CPU_FALLBACK` | `true` | Transcribe and diarize on CPU when the clamp has not released. A clamped GPU measured ~8× slower than the CPU for transcription, so falling back is the fast path, not a degradation |
 | `TAPEBACK_STAGE_PAUSE_SECONDS` | `0` | Idle gap after each transcription stage, to shed heat instead of driving the chassis into a clamp. Try `60` on a laptop that clamps during long recordings |
 | `TAPEBACK_RUN_LOG` | `true` | Write one JSON record per run (settings used, every status line, outcome) so a failed or interrupted run can be diagnosed afterwards. Never contains credentials |
 | `TAPEBACK_RUN_LOG_DIR` | *(XDG)* | Where run records go. Default `~/.local/share/tapeback/runs` (honours `XDG_DATA_HOME`). Oldest records are pruned past 200 |
@@ -652,10 +666,10 @@ setting may start with `~`, your home directory.
 |---|---|---|
 | `TAPEBACK_DIARIZE` | `true` | Enable local speaker diarization |
 | `TAPEBACK_DIARIZE_MIC` | `false` | Also separate [room speakers](#room-speakers) on the mic |
-| `TAPEBACK_DIARIZE_ENGINE` | `nemotron` | `nemotron` comes with tapeback and tells up to eight people on one side apart; `pyannote` is for more, with its own package and token |
-| `TAPEBACK_HF_TOKEN` | *(empty)* | HuggingFace token ([setup](#speaker-diarization)) |
-| `TAPEBACK_MAX_SPEAKERS` | *(auto)* | Maximum number of speakers |
-| `TAPEBACK_CLUSTERING_THRESHOLD` | *(pyannote default)* | Speaker-clustering threshold passed to pyannote. Lower splits speakers more readily, higher merges them |
+| `TAPEBACK_DIARIZE_ENGINE` | `nemotron` | `nemotron` comes with tapeback and tells up to eight people on one side apart; `pyannote` is for [more](#more-than-eight-people-on-one-side), with its own package and token |
+| `TAPEBACK_HF_TOKEN` | *(empty)* | pyannote only: the Hugging Face token ([setup](#more-than-eight-people-on-one-side)) |
+| `TAPEBACK_MAX_SPEAKERS` | *(auto)* | pyannote only: the most speakers it may find |
+| `TAPEBACK_CLUSTERING_THRESHOLD` | *(pyannote default)* | pyannote only: its speaker-clustering threshold. Lower splits speakers more readily, higher merges them |
 
 ### LLM summarization
 
@@ -684,34 +698,33 @@ setting may start with `~`, your home directory.
 ### Reading the processing output
 
 Processing reports what it is doing, how long each stage took, and where each model
-actually ran. A recorded meeting on a 4 GB laptop GPU:
+actually ran. Ten minutes of a call on a 4 GB laptop GPU, two people on the other side:
 
 ```
-Stage 'load channels' took 1.1s
+Stage 'load channels' took 0.3s
 Splitting channels...
-Stage 'split' took 44.5s
-Stage 'gate mic' took 0.6s
+Stage 'split' took 30.9s
+Stage 'gate mic' took 0.4s
 Transcribing (this may take a few minutes)...
-Stage 'load model' took 0.2s
+Stage 'load model' took 0.9s
 Whisper: large-v3-turbo in an isolated worker
 Whisper: large-v3-turbo on cuda/int8_float16
-  transcribe monitor: 41% (8:13 / 20:03)
-Stage 'transcribe monitor' took 63.3s
+  transcribe monitor: 27% (2:44 / 10:03)
+  transcribe monitor: 58% (5:50 / 10:03)
+  transcribe monitor: 99% (9:59 / 10:03)
+Stage 'transcribe monitor' took 51.9s
 Whisper: large-v3-turbo on cuda/int8_float16
-  transcribe mic: 92% (18:29 / 20:03)
-Stage 'transcribe mic' took 81.5s
-GPU: sm 1345 MHz avg / 300 min, max 87°C, 1308 MiB peak, throttled 76% of 29 samples
+  transcribe mic: 89% (8:59 / 10:03)
+Stage 'transcribe mic' took 21.8s
+GPU: sm 1533 MHz avg / 300 min, max 68°C, 1112 MiB peak, throttled 73% of 15 samples
 Diarizing speakers...
-Diarization: pyannote/speaker-diarization-3.1 on cuda
-  diarize embeddings: 12% (2:18 / 20:03)
-  diarize embeddings: 99% (19:52 / 20:03)
-GPU: sm 373 MHz avg / 300 min, max 89°C, 2855 MiB peak, throttled 99% of 149 samples
-Stage 'diarize' took 815.0s
+Diarization: Nemotron-3-Diarization on vulkan
+GPU: sm 1920 MHz avg / 1920 min, max 65°C, 16 MiB peak, throttled 0% of 2 samples
+Voice profiles: SPEAKER_00 0.95 known, SPEAKER_01 0.90 known
+Stage 'diarize' took 7.4s
 Summarizing...
-GPU thermally clamped, waiting for it to release (0s of 600s)...
-GPU still thermally clamped after 600s — proceeding anyway. It clears on idle, so a busy machine may never release it.
 Summary added.
-Stage 'summarize' took 1171.8s
+Stage 'summarize' took 34.4s
 ```
 
 The monitor channel is transcribed first so its detected language can be reused for the
@@ -726,12 +739,9 @@ Lines worth watching:
 - **`transcribe monitor: NN%`** — progress through the audio, printed every 10 seconds.
   If the percentage stops advancing, the model is stuck in a repeat loop on that channel
   rather than working.
-- **`Diarization: <model> on <device>`** — where pyannote runs, chosen as Whisper's
-  device is: `cpu` follows a clamp or too little VRAM, with the reason just above. The
-  check is made before the stage; a clamp that latches during it, as above, slows the
-  stage instead.
-- **`diarize embeddings: NN%`** — diarization's progress through the recording; this
-  step takes most of its time.
+- **`Diarization: <model> on <device>`** — where the diarizer runs: `vulkan` is the graphics
+  card, and `cpu` follows a clamp, too little VRAM or a card Vulkan does not find, with
+  the reason beside it.
 - **`GPU thermally clamped, waiting for it to release`** — a local summary waiting up to
   `TAPEBACK_LLM_LOCAL_CLAMP_WAIT` for a cool card before its server starts.
 - **`GPU: sm … throttled NN%`** — a high throttled share together with a low minimum
@@ -837,8 +847,7 @@ last stage, and a clamped card read an hour's prompt ten times slower, so it wai
 `TAPEBACK_LLM_LOCAL_CLAMP_WAIT` (600 s) before the server starts.
 
 **The CPU is faster in this state** — 2.39× real time against 0.31× on the clamped GPU.
-Diarization took 0.67× the recording's length on the CPU, against 0.86–1.18× on the
-clamped card. tapeback checks before each stage, diarization included, and moves to
+Diarization on the CPU takes about a twentieth of the recording's length. tapeback checks before each stage, diarization included, and moves to
 the CPU, saying so. Disable with `TAPEBACK_THERMAL_CLAMP_CPU_FALLBACK=false`.
 
 **A run that fell back is not stuck there.** The check is retaken for every stage (each
@@ -865,7 +874,7 @@ so tapeback does not do it for you.
 If the log shows `Warning: CUDA runtime error, falling back to CPU: Library libcublas.so.12 is not found`,
 your system has CUDA 13 (e.g. recent Arch) but faster-whisper's ctranslate2 backend is
 built against CUDA 12 and can't find `libcublas.so.12` / `libcudnn.so.9`. Diarization
-(PyTorch) still uses the GPU, but transcription drops to slow CPU.
+still uses the GPU, through Vulkan, but transcription drops to the slow CPU.
 
 Install the CUDA 12 runtime libraries — tapeback preloads them automatically:
 
@@ -940,7 +949,7 @@ sudo dpkg -r tapeback-tray tapeback-diarize tapeback-llm-local tapeback-llm tape
 # pip / uv
 uv tool uninstall tapeback
 
-# Remove cached ML models: Whisper, pyannote and the local summary model (~5 GB)
+# Remove cached ML models: Whisper, the diarizer's and the local summary model (~5 GB)
 # Skip if you use HuggingFace for other projects
 rm -rf ~/.cache/huggingface/
 ```

@@ -69,7 +69,13 @@ others in 0.4% of tries, and six seconds of a person's speech came that near to 
 95%. `voices learn` does not take a voice under that 0.5 either: with two people of one name in a
 profile both went by it. For the same reason a note that writes one name two ways, Ann and ann, is
 refused before it is diarized. Beside a second voice nobody takes the name, nor when the merge
-of ADR-020 was not sure of a twentieth of the speech there. The one who says more was tried first,
-and between two who say about as much a pause or a phrase the note leaves out put the name on the
-wrong person.
+of ADR-020, with pyannote, was not sure of a twentieth of the speech there. The one who says more
+was tried first, and between two who say about as much a pause or a phrase the note leaves out put
+the name on the wrong person.
 The live note's monitor side goes by it too. It teaches no profile. See `tests/test_other_name.py`.
+
+**Now (2026-12-26).** The file names the voice model, WeSpeaker's ResNet34, instead of
+pyannote's pipeline, which runs the same one: older files are read as they are, and a voice
+learned with either engine is known to the other. `voices learn` takes 15 seconds of the
+person's own speech with nobody else talking: a sample made of scraps had given a stranger a
+known person's name (ADR-023).

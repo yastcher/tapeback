@@ -43,15 +43,22 @@ in [`docs/adr/`](adr/README.md).
   on a hot laptop; it clears only on system idle (ADR-004).
 - **Telemetry line**: `GPU: sm … throttled NN%`, what the card did during a stage
   (ADR-005).
-- **Diarization**: telling the remote speakers apart, with pyannote. Its labels are
-  **Speaker 1**, **Speaker 2** and so on; without it the monitor side is **Other**, or the name `--with` gave (ADR-021).
+- **Diarization**: telling the remote speakers apart. Its labels are **Speaker 1**,
+  **Speaker 2** and so on; without it the monitor side is **Other**, or the name `--with` gave (ADR-021).
+- **Engine** (the diarizer's): what hears who speaks when. Nemotron comes with tapeback and
+  runs in a process of its own; pyannote is an option for more than eight people on a side (ADR-023).
+- **Echo**: the user's own voice coming back faintly from the other side. To the engine it is
+  a speaker, one nearly without words, under whom the microphone is many times louder; it is
+  left out of the note (`drop_echo`) and is nobody's voice to learn.
+- **Voice**: a speaker's embedding, made from the pieces of the recording where they talk and
+  nobody else does (`_voice.py`).
 - **Voice merge**: deciding the speakers from pyannote's clusters by the voice embedding
   pyannote gives each (`speaker_merge.py`). A speaker holds a twentieth of the speech and
   has spoken ten seconds at a stretch, or has a voice like no one else's. A **fragment**
   (a minor cluster) is any other, usually garbled or overlapping; it joins the speaker
   whose voice it clearly is, or goes, its words falling to the nearest speaker.
-- **Voice profile**: a person's name and samples of their voice, pyannote's embeddings
-  from past calls (`voice_profiles.py`, ADR-021), learned from the speakers a note names
+- **Voice profile**: a person's name and samples of their voice from past calls
+  (`voice_profiles.py`, ADR-021), learned from the speakers a note names
   (`tapeback voices learn`). A speaker whose voice is clearly one profile's person takes
   that name in the note; any other stays **Speaker N**, or takes the name `--with` gave.
 - **Hallucination markers**: subtitle-corpus phrases Whisper invents on silence

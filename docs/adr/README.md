@@ -31,3 +31,4 @@ of the specs on 2026-10-28; each spec points here where the decision used to be.
 - [ADR-020](ADR-020-speakers-are-told-apart-by-pyannotes-voice-embeddings.md) — Speakers are told apart by pyannote's voice embeddings.
 - [ADR-021](ADR-021-known-voices-are-named-from-local-voice-profiles.md) — Known voices are named from local voice profiles.
 - [ADR-022](ADR-022-a-recording-session-lasts-until-it-is-processed.md) — A recording session lasts until it is processed.
+- [ADR-023](ADR-023-nemotron-tells-speakers-apart-and-pyannote-is-an-option.md) — Nemotron tells speakers apart out of the box, and pyannote is an option.

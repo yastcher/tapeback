@@ -204,7 +204,9 @@ warnings that bypassed the run record. 0.9.9 fixed only the bridging defect; the
 check, the telemetry and the warnings came on 2026-10-16. The rest belongs with
 pluggable diarization models, chosen from a bench table. Now (2026-11-23): pyannote's
 voice embeddings replaced the spectral merge (ADR-020); the bench and the pluggable
-models remain.
+models remain. Now (2026-12-26): Nemotron is the default and pyannote an option (ADR-023).
+The meetings with a known speaker for every word are what to measure the next engine on; a
+bench script that builds them from public recordings remains.
 
 Measured on 2026-10-16 with a recording of about an hour, before that check: the clamp
 latched three minutes into the first channel's transcription and held for the next
@@ -317,7 +319,7 @@ the recording. A check made before a stage cannot see a clamp that latches durin
   `gpt-4o-transcribe-diarize` remain pinned and warn about the 2027-02-26 shutdown.
 - Still open: word alignment or speaker labels for cloud text. `gpt-transcribe`
   returns neither, and adding Realtime would not restore them. Use local
-  Whisper and pyannote for now.
+  Whisper and diarization for now.
 - Found 2026-12-27, not planned: `gpt-4o-transcribe-diarize` letters its speakers anew in every
   upload, and `_stt_openai_chunks` joins them by letter, so ten minutes into a call "Speaker 1"
   can be somebody else. Voice samples in the request (`known_speaker_references`) would match
@@ -417,6 +419,9 @@ the recording. A check made before a stage cannot see a clamp that latches durin
 
 ## 18. Found 2026-11-24, naming known voices (ADR-021)
 
+Now (2026-12-26): the first point is pyannote's alone. Nemotron keeps everyone who spoke
+(ADR-023), and a mono file joins one person's labels, still without names.
+
 - **A participant under a twentieth of the speech loses their words** (ADR-020) even
   when a profile knows the voice: the voice merge drops the fragment before naming sees
   it. Naming could run first and keep a fragment that is clearly a known person.
@@ -424,6 +429,9 @@ the recording. A check made before a stage cannot see a clamp that latches durin
   names.** The mono path does no voice merge, and the live note does not diarize.
 
 ## 19. Found 2026-11-25, reprocessing a recorded call on the test laptop
+
+Now (2026-12-26): what is said of diarization here is pyannote's, an option since ADR-023.
+Nemotron loads the card for half a minute an hour and does the hour in three on the CPU.
 
 - **The clamp latches inside diarization and holds to its end.** The check runs once, as
   a stage starts (ADR-004). The embedded controller latched about a minute into
@@ -498,3 +506,98 @@ the recording. A check made before a stage cannot see a clamp that latches durin
   uses.** With `TAPEBACK_LLM_PROVIDER=local` on both sides and `TAPEBACK_LLM_LOCAL_MODEL` on the
   start's alone, the stop downloads the default model; 0.12.0 did the same. Owed: what the stop
   has not set is the start's, when both name one provider (`_told.at_the_stop`).
+
+## 22. Found 2026-12-26, choosing Nemotron for diarization (ADR-023)
+
+- **The diarizer hears a room better before its loudness is levelled.** On three AMI meetings
+  14–23% of the speech went to the wrong person instead of 17–24%, and all six rooms tried
+  were better or the same (`2026-12-26-nemotron-diarization.md`). It is given the 16 kHz files
+  made for Whisper, which `loudnorm` has been through; a file of its own costs half a second
+  of ffmpeg for 16 minutes. Calls were not compared, and a quiet one may lose by it.
+- **An integrated graphics card is not used.** The engine reaches one through Vulkan too, but
+  none could be measured here, and the CPU does an hour in three minutes.
+- **Diarization on the GPU is measured on one card**, a GTX 1650 Ti. Any other failure falls
+  back to the CPU and is quoted in the output; what users report there comes here.
+- **An echo loud enough to be transcribed stays a speaker.** It is told by having hardly a word
+  of its own (ADR-023). Where the other side plays the call on a loudspeaker, Whisper may hear
+  whole sentences of the user in it, and the note has them twice. The microphone would still be
+  several times louder; dropping a speaker by that alone would cost a quiet person beside a
+  noisy microphone all their words. No such recording is at hand.
+
+## 23. Found 2026-12-26: a reply under a second is dropped. Needs a decision
+
+The note leaves out every segment that lasted under a second as Whisper returned it
+(`formatter._is_vad_artifact`), taking it for noise that voice detection let through. On
+recorded calls that is one segment in ten. A quarter of these hold a plain answer (yes, no,
+fine), three in ten several words, a quarter one other word, and the rest are hums; Whisper was
+sure of 70% of them (mean word probability 0.7 or more), against 95% of the longer ones. So
+"Agreed?" stays in the note and "Yes." does not, unless both fell into one Whisper segment.
+Four in ten are said over the other side's speech and the rest into its pauses; the plain answers
+split evenly between the two, so the place alone does not tell an answer from a hum, and only
+Whisper says how sure it is. Keeping the answers and dropping the hums would add four to six short
+lines to a hundred. Open: whether notes should have them.
+
+Added 2026-12-27: the same rule drops a short piece that a pause cuts off a longer segment, so
+"No. [pause] Let us ship on Friday." loses its "No.". On recorded calls the microphone had one such
+piece for every eight segments, and Whisper was sure of four in five. With `whisper-1` they stay: its
+segments count as speech as a whole (`Segment.source_duration`), and the local ones could as well.
+How sure the model is tells an answer from a hum only with local Whisper: OpenAI's words, GigaAM's
+and Parakeet's come without it.
+
+## 24. Found 2026-12-26: under half of the tests cross a real boundary, and nothing measures it
+
+Counted once by Python's audit events, test by test: a quarter of them start a process or open a
+socket, a fifth more work with files, and the rest call functions alone. The aim is seven in ten
+crossing one. Open: a check with a floor that only rises, as coverage has.
+
+## 25. Found 2026-12-26, looking at mutants no test caught
+
+- **A mono file never has the two channels its path still looks for.** `process_file` sends every
+  stereo WAV the other way by the same check, so `_maybe_diarize_segments` gets no stereo source,
+  and `identify_user_speaker` and what `assign_speakers` does with `user_speaker` and `stereo_wav`
+  run in tests alone. They can go, with those tests, in a refactoring of their own.
+
+## 26. Found 2026-12-26: a session folder outlives its note
+
+A session whose processing failed or was stopped keeps its folder, so that nothing is lost (ADR-022).
+Nothing takes it away later: `tapeback process` on the same recording makes the note and leaves the
+folder, and no command says it is there. At 1.6 GB an hour they add up to gigabytes, and the sound of
+a meeting stays on the disk after its recording was deleted from the vault. Open: `tapeback status`
+could count them with their size, and a command remove the ones whose recording lies in the vault byte
+for byte.
+
+## 27. Found 2026-12-27: the silence filter judges the other side word by word
+
+`channel.filter_silent_segments` drops a silent word out of a segment that is loud as a whole. On the
+microphone that takes out the other side heard through it. Nothing leaks into the system audio, so
+there the check can only catch what Whisper invented; on recorded calls it dropped 0.6% of the words
+there, and Whisper was sure of four in five of these: it had timed them into a pause. Whole segments of
+a cloud model are kept or dropped whole. Open: do the same for local Whisper, once it is measured how
+many invented words would come back.
+
+## 28. Found 2026-12-27: a space between every two words where the language has none
+
+Local Whisper gives Chinese, Japanese, Thai and a few more languages in pieces without a space before
+them, and a stereo note joins the pieces with one (`filter_silent_segments` and `_build_sub_segments`
+in `channel.py`, `_mark_low_confidence_words` in `formatter.py`). Joined as they come, the words would
+be right in every language: Whisper puts a leading space where one belongs. The tests' words have none
+and would have to get it. With `whisper-1` a phrase without spaces is one word to tapeback, so two
+people inside it are not told apart.
+
+## 29. To look at: the lazy imports of Python 3.15
+
+tapeback imports its slow and its optional packages (faster-whisper, torch, pyannote, the LLM SDKs)
+inside functions, so that `tapeback --help` does not load them, and each such place is excused from
+ruff's PLC0415 by hand. Python 3.15 lets them stand at the top of the file: `lazy import x` loads the
+module at its first use ([PEP 810](https://peps.python.org/pep-0810/)). Tried on 3.13, 3.14 and
+3.15.0rc3:
+
+- `lazy` is a syntax error before 3.15, so it waits until 3.15 is the oldest Python supported.
+- `__lazy_modules__ = ["x"]` above a plain `import x` makes it lazy on 3.15 and means nothing before:
+  there the package would load at every start, and a missing optional one would stop it.
+- An import inside `try` is never lazy, and a missing module raises where it is first used. The
+  messages naming the extra to install are an `except ImportError` around the import, and would move.
+
+Open: what `PYTHON_LAZY_IMPORTS=all` gives with no code changed (`time tapeback --help` is half a
+second now); the `.deb` brings its own Python and could have it first. Then what is left of `_lazy.py`
+and of the exceptions from PLC0415. The tray has to run on 3.15 before any of it (§7).

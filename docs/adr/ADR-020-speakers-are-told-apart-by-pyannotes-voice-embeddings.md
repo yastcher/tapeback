@@ -56,3 +56,7 @@ whose voices were far apart, and a note showed one remote speaker where there we
 separate mic pass after the usual filter. Room labels are numbered independently,
 without profile matching. Each pass releases VRAM before the next starts, and a silent
 channel needs no pass. See the CLI flow in `tests/test_mic_diarization.py`.
+
+**Now (2026-12-26).** This describes the optional engine: Nemotron is the default, with rules
+of its own (ADR-023). pyannote's code is `src/tapeback/_pyannote.py`, and its merge now runs
+for a mono recording as well.
