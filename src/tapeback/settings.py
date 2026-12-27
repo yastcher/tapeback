@@ -6,8 +6,9 @@ from urllib.parse import urlsplit
 from warnings import warn
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from pydantic import Field, SecretStr, field_validator, model_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic import Field, SecretStr, ValidationError, field_validator, model_validator
+from pydantic_core import ErrorDetails
+from pydantic_settings import BaseSettings, SettingsConfigDict, SettingsError
 
 from tapeback import const
 from tapeback._speaker_name import other_name_problem, speaker_name_problem
@@ -346,8 +347,7 @@ class Settings(BaseSettings):
             ZoneInfo(value)
         except (ZoneInfoNotFoundError, ValueError) as exc:
             raise ValueError(
-                f"unknown time zone {value!r} in TAPEBACK_TIMEZONE; "
-                "use an IANA name such as Europe/Madrid or UTC"
+                f"unknown time zone {value!r}; use an IANA name such as Europe/Madrid or UTC"
             ) from exc
         return value
 
@@ -379,6 +379,23 @@ class Settings(BaseSettings):
             return False
 
 
+class SettingsRefused(ValueError):
+    """What is wrong with the user's settings, a line each, for them to read."""
+
+
 def get_settings() -> Settings:
-    """Load settings from env vars and .env files."""
-    return Settings()  # type: ignore[call-arg]
+    """Load settings from env vars and .env files. Raises SettingsRefused."""
+    try:
+        return Settings()  # type: ignore[call-arg]
+    except ValidationError as exc:
+        raise SettingsRefused("\n".join(map(_refusal, exc.errors()))) from None
+    except SettingsError:
+        # Only a list is read as JSON first, and this is the one there is.
+        why = "TAPEBACK_TEMPERATURE: Input should be a list in brackets, as [0.0, 0.2]"
+        raise SettingsRefused(why) from None
+
+
+def _refusal(error: ErrorDetails) -> str:
+    """A rule over several settings names them itself; one setting's error has its field."""
+    field = "".join(f"TAPEBACK_{str(name).upper()}: " for name in error["loc"][:1])
+    return field + error["msg"].removeprefix("Value error, ")

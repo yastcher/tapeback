@@ -26,7 +26,7 @@ from tapeback.recorder import (
     RecordingTooShort,
     detect_devices,
 )
-from tapeback.settings import Settings, get_settings
+from tapeback.settings import Settings, SettingsRefused, get_settings
 
 
 def _echo_status(msg: str) -> None:
@@ -107,7 +107,17 @@ def _settings_with(other_name: str | None) -> Settings:
     return settings
 
 
-@click.group()
+class _Cli(click.Group):
+    """A setting tapeback refuses ends in a line about it, not in a traceback."""
+
+    def invoke(self, ctx: click.Context) -> object:
+        try:
+            return super().invoke(ctx)
+        except SettingsRefused as exc:
+            raise click.ClickException(str(exc)) from exc
+
+
+@click.group(cls=_Cli)
 @click.version_option(_pkg_version("tapeback"), prog_name="tapeback")
 def cli() -> None:
     """tapeback — local meeting recorder for Obsidian.
