@@ -32,6 +32,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `tapeback process` that fails or is stopped with Ctrl+C no longer leaves a copy of the meeting's sound in `/tmp`.
 - Processing a recording again reuses the words of the last run, as the README said, so only the speakers and the summary take time. It used to transcribe the whole meeting again, and to pay for a cloud upload again.
 - A note links its own recording when the vault already had one of that name; it used to link the other meeting's.
+- The line about the graphics card (clock, temperature, memory, throttling) is back in the output: NVIDIA's driver 620 writes the temperature with a fraction, and tapeback dropped the whole line.
 - The speakers a cloud model told apart stay in the note when it gave the beginning of the call no speaker. The whole other side used to become "Other".
 - Speech on the other side that has no speaker is "Other" in the note, when the diarizer hears nobody and when a cloud model leaves a phrase without a label. It had no label at all, and when the diarizer heard nobody its short replies were left out.
 
