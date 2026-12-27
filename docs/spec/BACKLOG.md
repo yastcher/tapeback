@@ -227,16 +227,9 @@ the recording. A check made before a stage cannot see a clamp that latches durin
   the pacman-owned `/opt/tapeback`, and the AUR venv borrows undeclared system
   packages through `--system-site-packages`. Redesign undecided: build from the lock,
   or create the venv in `post_install`.
-- **The user's own short replies are dropped.** The VAD-artifact rule
-  (`formatter.py:138`, under a second) measures diarization's pieces by the segment
-  they were cut from, but not the mic's: pause splitting (`channel.py:249`) and the
-  trim to loud words (`channel.py:41`) leave a "Да." between the other side's turns
-  shorter than a second, and it is dropped. Needs a decision, not a fix: shown as lines
-  of their own, the user's backchannels cut the other side's speech into more blocks,
-  and noise Whisper took for a word would show as well.
 - **A note can open with Speaker 2.** Labels are numbered as diarization assigns them
-  (`diarizer.py:384`), before the formatter drops artifacts under a second, so an
-  artifact that carried a new voice first takes "Speaker 1" with it. Numbering by first
+  (`diarizer.py:384`), before the formatter leaves out hums and guesses under a second,
+  so one that carried a new voice first takes "Speaker 1" with it. Numbering by first
   appearance in the note would fix it.
 - The setup and local-LLM work and the defects it turned up: `2026-10-15-setup-and-local-llm.md`.
 
@@ -524,25 +517,9 @@ Nemotron loads the card for half a minute an hour and does the hour in three on 
   several times louder; dropping a speaker by that alone would cost a quiet person beside a
   noisy microphone all their words. No such recording is at hand.
 
-## 23. Found 2026-12-26: a reply under a second is dropped. Needs a decision
+## 23. Found 2026-12-26: a reply under a second was dropped. Fixed 2026-12-27
 
-The note leaves out every segment that lasted under a second as Whisper returned it
-(`formatter._is_vad_artifact`), taking it for noise that voice detection let through. On
-recorded calls that is one segment in ten. A quarter of these hold a plain answer (yes, no,
-fine), three in ten several words, a quarter one other word, and the rest are hums; Whisper was
-sure of 70% of them (mean word probability 0.7 or more), against 95% of the longer ones. So
-"Agreed?" stays in the note and "Yes." does not, unless both fell into one Whisper segment.
-Four in ten are said over the other side's speech and the rest into its pauses; the plain answers
-split evenly between the two, so the place alone does not tell an answer from a hum, and only
-Whisper says how sure it is. Keeping the answers and dropping the hums would add four to six short
-lines to a hundred. Open: whether notes should have them.
-
-Added 2026-12-27: the same rule drops a short piece that a pause cuts off a longer segment, so
-"No. [pause] Let us ship on Friday." loses its "No.". On recorded calls the microphone had one such
-piece for every eight segments, and Whisper was sure of four in five. With `whisper-1` they stay: its
-segments count as speech as a whole (`Segment.source_duration`), and the local ones could as well.
-How sure the model is tells an answer from a hum only with local Whisper: OpenAI's words, GigaAM's
-and Parakeet's come without it.
+What a note leaves out now, and the counts behind the rule: `2026-12-27-speech-models.md`.
 
 ## 24. Found 2026-12-26: under half of the tests cross a real boundary, and nothing measures it
 

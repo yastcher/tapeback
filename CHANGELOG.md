@@ -27,6 +27,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `tapeback voices learn` does not add a voice to a person it is nothing like: with two people of one name in a profile, both went by it in every later note. A name typed in other letters, `ann` for `Ann`, is the same person, and a note with both is refused.
 
 ### Fixed
+- **Short replies stay in the note.** Everything said in under a second was left out as noise, so "Agreed?" stood there and "Yes." did not, nor a "No." with a pause after it. Now only a hum ("mm-hmm"), however long, and a word Whisper was unsure of are left out. A reply that is a number stays, too.
 - **Two `tapeback start` at once both recorded, and a stop ended only one.** After a hotkey pressed twice the other one's recorders went on, the microphone included, until they were killed by hand. The second start is now refused.
 - **A recording could erase an earlier one of the same name.** When `daily` gets no note, because its processing failed or was interrupted, its audio stays. The next `tapeback start daily` recorded over it, then removed it. Every recording now has a directory of its own, and the note keeps the name you gave.
 - **A side that was not recorded at all was noticed only at the stop.** The sound server can give a recorder nothing, not even silence. After 10 seconds the terminal now says so, with the command that may bring the sound back, and the note says what was not recorded, up to the stop.

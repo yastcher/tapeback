@@ -159,13 +159,13 @@ def test_a_second_of_another_voice_is_a_speaker_of_its_own(reply_seconds, expect
     assert _transcript_lines(markdown) == expected
 
 
-def test_sub_second_segment_cut_by_diarization_is_still_dropped():
-    """An artifact stays one when its words straddle a change of speaker."""
+def test_a_hum_cut_by_diarization_is_still_dropped():
+    """It stays one when its sounds straddle a change of speaker."""
     blip = Segment(
         start=5.0,
         end=5.8,
-        text="Uh, okay.",
-        words=[_word(5.0, 5.4, "Uh,"), _word(5.5, 5.8, "okay.")],
+        text="Uh, hmm.",
+        words=[_word(5.0, 5.4, "Uh,"), _word(5.5, 5.8, "hmm.")],
     )
     speech = Segment(
         start=1.0,

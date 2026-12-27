@@ -9,6 +9,7 @@ from tapeback._quality import (
     count_repeated_words,
     find_hallucination_markers,
     has_speech,
+    is_hum,
     low_confidence_rate,
     punctuation_per_1000_words,
     strip_hallucinations,
@@ -164,11 +165,46 @@ def test_strip_hallucinations_can_empty_a_segment():
         ("", False),
         ("   ", False),
         ("... , ;", False),
-        ("123", False),
+        ("123", True),
     ],
 )
 def test_has_speech(text, expected):
     assert has_speech(text) is expected
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Mm-hmm.", True),
+        ("Угу, угу...", True),  # noqa: RUF001 -- Cyrillic is meant, here and below
+        ("Э-э-э", True),
+        ("Hmmm", True),
+        ("Uh, okay.", False),
+        ("Yeah.", False),
+        ("Ага.", False),  # noqa: RUF001
+        ("No", False),
+        ("15", False),
+        ("...", False),
+    ],
+)
+def test_is_hum(text, expected):
+    assert is_hum(text) is expected
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("У", False),  # noqa: RUF001
+        ("а", False),  # noqa: RUF001
+        ("О,", False),  # noqa: RUF001
+        ("угу", True),  # noqa: RUF001
+        ("м", True),
+        ("Uh", True),
+    ],
+)
+def test_one_letter_out_of_a_phrase_is_a_word(text, expected):
+    """In Russian some are, and the sentence the diarizer has cut it off lacks it."""
+    assert is_hum(text, cut_out=True) is expected
 
 
 def test_punctuation_per_1000_words():

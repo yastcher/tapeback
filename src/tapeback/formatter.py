@@ -1,15 +1,19 @@
 import re
 import shlex
 from dataclasses import dataclass, replace
+from statistics import fmean
 
 from tapeback import const
-from tapeback._quality import has_speech, strip_hallucinations
+from tapeback._quality import has_speech, is_hum, strip_hallucinations
 from tapeback.models import Gap, GapCause, Segment
 
 # Words with probability below this are marked as uncertain (italic in markdown).
 # 0.35 is tuned for multilingual speech: English loanwords inside Russian sentences
 # (code-switching) often come back with 0.3-0.5 probability even when correct.
 WORD_LOW_CONFIDENCE = 0.35
+# How sure Whisper has to be, on average, of the words of a line under const.MIN_SEGMENT_DURATION.
+# On recorded calls it was that sure of 70% of such lines and of 95% of the longer ones.
+SURE_OF_A_SHORT_LINE = 0.7
 # A transcript line as _format_segments_block writes it, `[01:02:03] **Name:** text`:
 # its hours, minutes, seconds and speaker, for the code that reads a note back.
 ROOM_SPEAKERS_FIELD = "room_speakers: true"
@@ -145,14 +149,23 @@ def _strip_hallucinated_text(segment: Segment) -> Segment:
     return replace(segment, text=cleaned, words=None)
 
 
-def _is_vad_artifact(segment: Segment) -> bool:
-    """Shorter than MIN_SEGMENT_DURATION as Whisper returned it.
+def _is_noise(segment: Segment) -> bool:
+    """A hum, or a guess too short to be believed.
 
     A piece diarization rebuilt from a segment's words is measured by that segment:
-    the words of a longer segment can span less than a second.
+    the words of a longer segment can span less than a second. Text without words comes
+    from a cloud model, which does not say how sure it is.
     """
-    duration = max(segment.end - segment.start, segment.source_duration or 0.0)
-    return duration < const.MIN_SEGMENT_DURATION
+    own = segment.end - segment.start
+    duration = max(own, segment.source_duration or 0.0)
+    if is_hum(segment.text, cut_out=duration > own):
+        return True
+    words = segment.words
+    return (
+        duration < const.MIN_SEGMENT_DURATION
+        and bool(words)
+        and fmean(w.probability for w in words) < SURE_OF_A_SHORT_LINE
+    )
 
 
 def _format_segments_block(segments: list[Segment]) -> list[str]:
@@ -160,7 +173,7 @@ def _format_segments_block(segments: list[Segment]) -> list[str]:
 
     Low-confidence words (probability < WORD_LOW_CONFIDENCE) are marked with *italics*.
     """
-    kept = [s for s in segments if not _is_vad_artifact(s)]
+    kept = [s for s in segments if not _is_noise(s)]
     kept = [_strip_hallucinated_text(s) for s in kept]
     kept = [s for s in kept if has_speech(s.text)]
     kept = [_mark_low_confidence_words(s) for s in kept]
@@ -232,7 +245,7 @@ def _session_date_time(session_name: str) -> tuple[str, str]:
 def format_markdown(segments: list[Segment], meta: TranscriptMeta) -> str:
     """Generate markdown with YAML front matter and one transcript.
 
-    Segments Whisper returned shorter than 1 second are filtered out (VAD artifacts).
+    Left out are hums, and guesses under a second (_is_noise).
     Each segment starts with [HH:MM:SS] timecode.
     """
     date_str, time_display = _session_date_time(meta.session_name)

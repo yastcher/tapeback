@@ -35,11 +35,11 @@ def test_seconds_render_across_minute_and_hour_boundaries(seconds, hms, human, t
 
 def test_format_markdown_pipeline():
     """format_markdown should produce complete markdown with frontmatter, timecodes,
-    speaker labels, short-segment filtering, and consecutive-speaker merging."""
+    speaker labels, without a short hum, and with consecutive speakers merged."""
     segments = [
-        # Short segment — should be filtered out (< 1s). Not at 0, where its end
-        # minus its start equals its end plus its start.
-        Segment(start=0.3, end=0.8, text="Too short.", speaker="You"),
+        # A hum under a second is left out. Not at 0, where its end minus its start equals
+        # its end plus its start.
+        Segment(start=0.3, end=0.8, text="Hmm.", speaker="You"),
         # Two consecutive "You" segments — should merge
         Segment(start=1.0, end=5.0, text="Hello there.", speaker="You"),
         Segment(start=5.0, end=10.0, text="How are you?", speaker="You"),
@@ -60,7 +60,7 @@ def test_format_markdown_pipeline():
         ),
     )
 
-    # The short segment is gone, and consecutive segments of a speaker merged.
+    # The hum is gone, and consecutive segments of a speaker merged.
     assert result == (
         "---\n"
         "date: 2026-03-17\n"

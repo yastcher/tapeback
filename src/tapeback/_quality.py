@@ -22,6 +22,19 @@ from tapeback import const
 # would let timecodes and numbers register as repeated "words".
 _WORD_RE = re.compile(r"[^\W\d_]+", re.UNICODE)
 
+# What a person hums while listening or looking for a word, as the models write it, with every
+# run of one letter cut to a single one: "hmmm" is "hm". An answer in slang, "yeah", is a word.
+_HUMS = frozenset(
+    [
+        *("м", "мхм", "хм", "гм", "угу", "э", "эм", "а", "о", "у"),  # noqa: RUF001 -- Cyrillic
+        *("m", "mhm", "hm", "uh", "um", "uhm", "huh", "ah", "oh", "eh", "erm"),
+        *("äh", "ähm", "euh"),
+    ]
+)
+
+# In Russian these are also "but", "about" and "at": a hum by itself, and in a phrase a word.
+_LETTER_WORDS = frozenset("аоу")  # noqa: RUF001 -- Cyrillic
+
 # A repeated run this long is a decoding loop, not natural emphasis. Russian and
 # English both allow a doubled word ("да да", "very very"); three in a row is where
 # it stops being speech.
@@ -87,7 +100,13 @@ def strip_hallucinations(text: str) -> str:
 
 def has_speech(text: str) -> bool:
     """True if anything but punctuation and whitespace remains."""
-    return bool(_WORD_RE.search(text))
+    return any(char.isalnum() for char in text)
+
+
+def is_hum(text: str, *, cut_out: bool = False) -> bool:
+    """True when nothing in the text is a word: "Mm-hmm.". One letter cut out of a phrase is."""
+    sounds = {re.sub(r"(.)\1+", r"\1", word) for word in re.findall(r"\w+", text.lower())}
+    return bool(sounds) and sounds <= (_HUMS - _LETTER_WORDS if cut_out else _HUMS)
 
 
 def count_repeated_words(text: str, min_run: int = MIN_REPEAT_RUN) -> int:
