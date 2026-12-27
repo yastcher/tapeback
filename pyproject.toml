@@ -107,6 +107,7 @@ max-args = 6  # Settings + 5 domain args is a common shape in this codebase
 "src/tapeback/cli_voices.py" = ["PLC0415"]
 # pyannote.audio + torch are `[diarize]` extras — must import inside functions
 # so users without the extra don't get ImportError on module load.
+"src/tapeback/_pyannote.py" = ["PLC0415"]
 "src/tapeback/diarizer.py" = ["PLC0415"]
 # anthropic/openai are `[llm]` extras — same lazy-import rationale as diarizer.
 "src/tapeback/_llm.py" = ["PLC0415"]

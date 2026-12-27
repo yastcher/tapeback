@@ -13,7 +13,7 @@ from tapeback import const
 from tapeback._speaker_name import is_numbered_label, is_room_label
 from tapeback._stt_caps import labels_speakers
 from tapeback.formatter import SPEAKER_LINE
-from tapeback.models import Diarization, DiarizationSegment, Segment
+from tapeback.models import Diarization, Segment
 from tapeback.speaker_merge import only_speaker
 from tapeback.voice_profiles import is_anothers, is_unlike
 
@@ -24,10 +24,7 @@ NO_WORDS = "no line of the note is theirs."
 
 
 def name_only_voice(
-    known: dict[str, str],
-    turns: list[DiarizationSegment],
-    diarization: Diarization,
-    settings: Settings,
+    known: dict[str, str], diarization: Diarization, settings: Settings
 ) -> tuple[dict[str, str], str]:
     """The names of the voices there: those the profiles know, and the one given for the only
     voice. And why the note may lack the one given. Of two voices nobody can tell whose it is, and
@@ -35,7 +32,7 @@ def name_only_voice(
     given = settings.other_name
     if not given or given.casefold() in {name.casefold() for name in known.values()}:
         return known, NO_WORDS
-    speakers = {turn.speaker for turn in turns}
+    speakers = {turn.speaker for turn in diarization.segments}
     if speakers <= known.keys():
         return known, "your voice profiles name that side already."
     voice = only_speaker(diarization)

@@ -50,23 +50,20 @@ def merge_speakers_by_voice(diarization: Diarization) -> list[DiarizationSegment
     ]
 
 
-def only_speaker(diarization: Diarization) -> str | None:
-    """The speaker merge_speakers_by_voice leaves when nobody else is heard; None when there is a
-    second one, or nobody. A cluster is theirs only when its voice is, and the merge says so: what
-    it gave them by a lesser likeness, or dropped, may be anyone's."""
-    speech = _speech(diarization.segments)
-    voices = _voices(diarization)
-    label = _labels(diarization)
-    main = max(speech, key=speech.__getitem__, default="")
-    others = sum(
-        seconds
-        for cluster, seconds in speech.items()
-        if label[cluster] != label[main]
-        or (cluster != main and not _same_voice(cluster, main, voices))
+def guessed_share(diarization: Diarization) -> float:
+    """How much of the speech merge_speakers_by_voice gave to a speaker by a lesser likeness than
+    one person's, or dropped, from 0 to 1: it may be anyone's."""
+    label, voices, speech = (
+        _labels(diarization),
+        _voices(diarization),
+        _speech(diarization.segments),
     )
-    if others >= MINOR_SPEECH_SHARE * sum(speech.values()):
-        return None
-    return label[main]
+    guessed = sum(
+        speech[cluster]
+        for cluster, owner in label.items()
+        if owner != cluster and (owner is None or not _same_voice(cluster, owner, voices))
+    )
+    return guessed / total if (total := sum(speech.values())) else 0.0
 
 
 def _labels(diarization: Diarization) -> dict[str, str | None]:
@@ -134,6 +131,16 @@ def _owner(
     if others and closest[owner] - max(others) < JOIN_MARGIN:
         return None
     return owner
+
+
+def only_speaker(diarization: Diarization) -> str | None:
+    """The speaker beside whom everyone else together says less than a speaker would, whoever is
+    only guessed to be this one among them; None when there is a second one, or nobody."""
+    speech = _speech(diarization.segments)
+    speaker = max(speech, key=speech.__getitem__, default=None)
+    others = sum(seconds for other, seconds in speech.items() if other != speaker)
+    may_be_others = MINOR_SPEECH_SHARE - diarization.unsure
+    return speaker if others < may_be_others * sum(speech.values()) else None
 
 
 def _same_voice(one: str, other: str, voices: dict[str, np.ndarray]) -> bool:

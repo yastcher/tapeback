@@ -6,6 +6,7 @@ import pytest
 
 from tapeback.diarizer import assign_speakers
 from tapeback.models import DiarizationSegment, Segment, Word
+from tests.fake_pyannote import by_pyannote
 
 
 def test_an_unmatched_word_preserves_folding_on_each_side():
@@ -28,7 +29,7 @@ def test_an_unmatched_word_preserves_folding_on_each_side():
         DiarizationSegment(start=4.1, end=5.3, speaker="B"),
     ]
 
-    result = assign_speakers([segment], turns, room=True)
+    result = assign_speakers([segment], by_pyannote(turns), room=True)
 
     assert [(s.start, s.end, s.speaker, s.text) for s in result] == [
         (0, 2.5, "Room 1", "Book the big room for Friday."),
@@ -39,7 +40,7 @@ def test_an_unmatched_word_preserves_folding_on_each_side():
 
 @pytest.mark.parametrize(("room", "label"), [(False, "Speaker 1"), (True, "Room")])
 def test_a_phrase_nobody_is_heard_in_is_of_the_nearest_on_a_call_alone(room, label):
-    turns = [DiarizationSegment("SPEAKER_00", 3.0, 4.0)]
+    turns = by_pyannote([DiarizationSegment("SPEAKER_00", 3.0, 4.0)])
 
     (said,) = assign_speakers([Segment(0.0, 2.0, "Right.")], turns, room=room)
 

@@ -19,10 +19,11 @@ from tapeback.diarizer import (
     merge_channel_segments,
 )
 from tapeback.formatter import TranscriptMeta, format_markdown
-from tapeback.models import DiarizationSegment, Segment
+from tapeback.models import Diarization, DiarizationSegment, Segment
 from tapeback.pipeline import _get_stereo_source, _maybe_diarize_segments
 from tapeback.settings import Settings
 from tapeback.vault import save_markdown_to_vault
+from tests import fake_pyannote
 from tests.fixtures import create_mono_wav, create_stereo_wav, create_stereo_wav_segments
 
 
@@ -96,7 +97,7 @@ def test_assign_speakers_then_format():
         DiarizationSegment(speaker="SPEAKER_00", start=10.0, end=15.0),
     ]
 
-    labeled = assign_speakers(segments, dsegs, user_speaker="SPEAKER_00")
+    labeled = assign_speakers(segments, Diarization(dsegs, {}), user_speaker="SPEAKER_00")
 
     assert labeled[0].speaker == "You"
     assert labeled[1].speaker == "Speaker 1"
@@ -196,7 +197,7 @@ def test_identify_and_assign_with_real_stereo(stereo_wav):
 
     labeled = assign_speakers(
         segments,
-        dsegs,
+        Diarization(dsegs, {}),
         user_speaker=user_speaker,
         stereo_wav=wav_path,
     )
@@ -262,24 +263,27 @@ def test_get_stereo_source_detection(tmp_path):
 # --- Optional diarization ---
 
 
-def test_diarization_unavailable_warning(tmp_vault):
-    """Pipeline should warn when diarize=True but pyannote not installed."""
-    settings = Settings(vault_path=tmp_vault, diarize=True, hf_token=SecretStr("hf_fake"))
+def test_diarization_unavailable_warning(tmp_vault, tmp_path, monkeypatch):
+    """Pipeline should warn when pyannote is not installed."""
+    settings = Settings(vault_path=tmp_vault, hf_token=SecretStr("hf_fake"))
     segments = [Segment(start=0.0, end=5.0, text="Hello.")]
     messages: list[str] = []
+    fake_pyannote.package(tmp_path, monkeypatch, installed=False)
 
-    with patch("tapeback.pipeline.diarization_available", return_value=False):
-        result = _maybe_diarize_segments(
-            segments,
-            settings,
-            mono_16k_path=tmp_vault / "fake.wav",
-            stereo_path=None,
-            diarize=True,
-            on_status=messages.append,
-        )
+    result = _maybe_diarize_segments(
+        segments,
+        settings,
+        mono_16k_path=tmp_vault / "fake.wav",
+        stereo_path=None,
+        diarize=True,
+        on_status=messages.append,
+    )
 
     assert result == segments
-    assert any("uv pip install tapeback[diarize]" in m for m in messages)
+    assert messages == [
+        "Warning: speakers are not told apart: pyannote needs its package: tapeback-diarize, or "
+        "tapeback[diarize] with pip or uv."
+    ]
 
 
 # --- Atomic markdown write ---

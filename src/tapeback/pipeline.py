@@ -15,7 +15,7 @@ if TYPE_CHECKING:
 
 from tapeback import _session, const
 from tapeback._gpu import free_gpu_memory, sample_gpu
-from tapeback._lazy import load_transcriber
+from tapeback._lazy import engine_lacks, load_transcriber
 from tapeback._other_side import label_the_rest, name_only_voice, why_unnamed
 from tapeback._runlog import run_log
 from tapeback._speaker_name import is_room_label
@@ -33,13 +33,12 @@ from tapeback.audio import (
 )
 from tapeback.channel import identify_user_speaker, load_stereo_channels
 from tapeback.diarizer import (
-    Diarizer,
     assign_speakers,
-    diarization_available,
+    find_speakers,
     merge_channel_segments,
 )
 from tapeback.formatter import TranscriptMeta, format_markdown
-from tapeback.models import Diarization, DiarizationSegment, Gap, Segment
+from tapeback.models import Diarization, Gap, Segment
 from tapeback.recorder import (
     ProcessingFailed,
     Recorder,
@@ -47,7 +46,6 @@ from tapeback.recorder import (
     validate_session_name,
 )
 from tapeback.settings import Settings
-from tapeback.speaker_merge import merge_speakers_by_voice
 from tapeback.summarizer import maybe_summarize
 from tapeback.vault import remove_live_markdown, save_audio_to_vault, save_markdown_to_vault
 from tapeback.voice_profiles import ProfileError, load_profiles, name_speakers
@@ -269,22 +267,21 @@ def process_stereo_file(
 
     want_diarize = diarize and settings.diarize
     room = want_diarize and settings.diarize_mic and bool(mic_segments)
-    room_turns: list[DiarizationSegment] = []
+    in_room = Diarization([], {})
     if want_diarize and _can_diarize_stereo(settings, room, monitor_silent, on_status):
         if not monitor_silent:
             on_status("Diarizing speakers...")
             with stage_timer("diarize", on_status):
-                diarization = _diarize(settings, monitor_16k, on_status)
-                turns = merge_speakers_by_voice(diarization)
-                names = _known_speakers(turns, diarization, on_status, room=room)
-                names, info["why_unnamed"] = name_only_voice(names, turns, diarization, settings)
-                monitor_segments = assign_speakers(monitor_segments, turns, names=names)
+                found = _diarize(settings, monitor_16k, on_status)
+                names = _known_speakers(found, on_status, room=room)
+                names, info["why_unnamed"] = name_only_voice(names, found, settings)
+                monitor_segments = assign_speakers(monitor_segments, found, names=names)
         if room:
             on_status("Diarizing room speakers...")
             with stage_timer("diarize mic", on_status):
-                room_turns = merge_speakers_by_voice(_diarize(settings, mic_16k, on_status))
+                in_room = _diarize(settings, mic_16k, on_status)
     if room:
-        mic_segments = assign_speakers(mic_segments, room_turns, room=True)
+        mic_segments = assign_speakers(mic_segments, in_room, room=True)
         info["room_speakers"] = True
 
     monitor_segments = label_the_rest(monitor_segments, settings)
@@ -301,31 +298,24 @@ def _can_diarize_stereo(
         on_status(f"Skipping {scope}diarization: the system audio is silent.")
         if not room:
             return False
+    return _can_diarize(settings, on_status)
+
+
+def _can_diarize(settings: Settings, on_status: StatusCallback) -> bool:
     if not allows_local_diarize(settings.stt_backend, settings.stt_model):
         on_status(
             "Skipping local diarization — remote STT model "
             f"'{settings.stt_model}' provides text only or remote speakers."
         )
         return False
-    if not settings.hf_token.get_secret_value():
-        if room:
-            on_status("Warning: set TAPEBACK_HF_TOKEN to diarize the microphone.")
-        return False
-    if not diarization_available():
-        on_status(
-            "Warning: pyannote-audio not installed, skipping diarization. "
-            "Install with: uv pip install tapeback[diarize]"
-        )
+    if lack := engine_lacks(settings):
+        on_status(f"Warning: speakers are not told apart: {lack}.")
         return False
     return True
 
 
 def _known_speakers(
-    turns: list[DiarizationSegment],
-    diarization: Diarization,
-    on_status: StatusCallback,
-    *,
-    room: bool = False,
+    diarization: Diarization, on_status: StatusCallback, *, room: bool = False
 ) -> dict[str, str]:
     """The speakers whose voices are in the voice profiles, by name.
 
@@ -336,7 +326,7 @@ def _known_speakers(
         profiles = load_profiles()
         if not profiles:
             return {}
-        names, closest = name_speakers(turns, diarization.voices, profiles)
+        names, closest = name_speakers(diarization.segments, diarization.voices, profiles)
         if room:
             names = {label: name for label, name in names.items() if not is_room_label(name)}
     except ProfileError as exc:
@@ -412,65 +402,38 @@ def _maybe_diarize_segments(
     diarize: bool,
     on_status: StatusCallback = _noop_status,
 ) -> list[Segment]:
-    """Run diarization if enabled, configured, and token available."""
-    if not diarize or not settings.diarize:
-        return segments
-
-    if not allows_local_diarize(settings.stt_backend, settings.stt_model):
-        on_status(
-            "Skipping local diarization — remote STT model "
-            f"'{settings.stt_model}' provides text only or remote speakers."
-        )
-        return segments
-
-    if not settings.hf_token.get_secret_value():
-        on_status(
-            "Warning: TAPEBACK_HF_TOKEN not set, skipping diarization. "
-            "See README for setup instructions."
-        )
-        return segments
-
-    if not diarization_available():
-        on_status(
-            "Warning: pyannote-audio not installed, skipping diarization. "
-            "Install with: uv pip install tapeback[diarize]"
-        )
+    """Run diarization if it is enabled and the engine has what it needs."""
+    if not diarize or not settings.diarize or not _can_diarize(settings, on_status):
         return segments
 
     on_status("Diarizing speakers...")
     with stage_timer("diarize", on_status):
-        diarization_segments = _diarize(settings, mono_16k_path, on_status).segments
-
+        found = _diarize(settings, mono_16k_path, on_status)
         user_speaker = None
         if stereo_path is not None:
-            user_speaker = identify_user_speaker(diarization_segments, stereo_path)
-
-        result = assign_speakers(segments, diarization_segments, user_speaker, stereo_path)
-    return result
+            user_speaker = identify_user_speaker(found.segments, stereo_path)
+        return assign_speakers(segments, found, user_speaker, stereo_path)
 
 
 def voices_of_recording(
-    stereo_path: Path, settings: Settings, on_status: StatusCallback = _noop_status
-) -> tuple[list[DiarizationSegment], Diarization]:
-    """The other side of a recording diarized as for its note: the speakers after the
-    voice merge, and pyannote's own output with their voices."""
+    recording: Path, settings: Settings, on_status: StatusCallback = _noop_status
+) -> Diarization:
+    """The other side of a recording diarized as for its note."""
     with _working_folder() as tmp_dir:
-        _mic_16k, monitor_16k = split_channels_16k(stereo_path, tmp_dir)
-        diarization = _diarize(settings, monitor_16k, on_status)
-    return merge_speakers_by_voice(diarization), diarization
+        _mic_16k, monitor_16k = split_channels_16k(recording, tmp_dir)
+        return _diarize(settings, monitor_16k, on_status)
 
 
 def _diarize(settings: Settings, audio_path: Path, on_status: StatusCallback) -> Diarization:
-    """Run pyannote, with the GPU sampled as for Whisper, then give its VRAM back.
+    """Run the engine, with the GPU sampled as for Whisper, then give its VRAM back.
 
-    The Diarizer is the only reference to the pyannote pipeline, so it is garbage as
-    soon as diarize() returns, but torch's caching allocator keeps its memory until
-    asked. A long-lived process, the tray, would sit on it, and the next recording's
-    Whisper would find too little VRAM and fall back to the CPU.
+    pyannote's pipeline is garbage as soon as its run returns, but torch's caching allocator
+    keeps its memory until asked. A long-lived process, the tray, would sit on it, and the
+    next recording's Whisper would find too little VRAM and fall back to the CPU.
     """
     try:
         with sample_gpu(on_status, enabled=_gpu_telemetry_enabled(settings)):
-            return Diarizer(settings, on_status).diarize(audio_path)
+            return find_speakers(settings, audio_path, on_status)
     finally:
         free_gpu_memory()
 

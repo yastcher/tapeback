@@ -11,6 +11,7 @@ from pathlib import Path
 import click
 
 from tapeback import const
+from tapeback._lazy import engine_lacks
 from tapeback._speaker_name import is_room_label, speaker_name_problem
 from tapeback.settings import get_settings
 
@@ -78,7 +79,6 @@ def learn(note: Path, renames: tuple[str, ...]) -> None:
     speakers in the note first and give the note alone. Several at once learn in one go.
     The note's recording is diarized again, about as long as its diarization took.
     """
-    from tapeback.diarizer import diarization_available
     from tapeback.models import VoiceSample
     from tapeback.pipeline import voices_of_recording
     from tapeback.vault import replace_note
@@ -102,32 +102,26 @@ def learn(note: Path, renames: tuple[str, ...]) -> None:
     recording = note_recording(markdown)
     if recording is None or not (settings.vault_path / recording).is_file():
         raise click.ClickException(f"{note} names no recording in {settings.vault_path}.")
-    if not settings.hf_token.get_secret_value():
-        raise click.ClickException(
-            "Learning a voice diarizes the recording: set TAPEBACK_HF_TOKEN."
-        )
-    if not diarization_available():
-        raise click.ClickException(
-            "Learning a voice diarizes the recording: install tapeback-diarize or "
-            "tapeback[diarize]."
-        )
+    if lack := engine_lacks(settings):
+        raise click.ClickException(f"Learning a voice diarizes the recording: {lack}.")
     try:
         profiles = load_profiles()
     except ProfileError as exc:
         raise click.ClickException(str(exc)) from exc
 
-    turns, diarization = voices_of_recording(settings.vault_path / recording, settings, _status)
+    found_there = voices_of_recording(settings.vault_path / recording, settings, _status)
+    turns, voices_there = found_there.segments, found_there.voices
     end = max((turn.end for turn in turns), default=0.0)
     named = {label: spans for label, spans in note_speakers(renamed, end).items() if label in names}
-    found, missed = voices_for_names(named, turns, diarization.voices)
-    for name in [n for n, label in found.items() if is_unlike(n, diarization.voices[label])]:
+    found, missed = voices_for_names(named, turns, voices_there)
+    for name in [n for n, label in found.items() if is_unlike(n, voices_there[label])]:
         del found[name]
         missed[name] = (
             "their voice is nothing like the one known by that name. Give another person another "
             "name; if the voice known is the wrong one, `tapeback voices forget` it first"
         )
     samples = {
-        name: VoiceSample(vector=diarization.voices[label], session=note.stem, speaker=label)
+        name: VoiceSample(vector=voices_there[label], session=note.stem, speaker=label)
         for name, label in found.items()
     }
     if samples:

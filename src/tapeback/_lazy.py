@@ -1,4 +1,4 @@
-"""Lazy loaders for heavy ML dependencies.
+"""Lazy loaders for heavy ML dependencies, and what can be asked about them without loading.
 
 Loading `tapeback.transcriber` drags in `faster_whisper` and `torch`
 (~10 seconds cold-start). Keep the import inside the call so that
@@ -9,6 +9,7 @@ separate branch.
 
 from __future__ import annotations
 
+from importlib.util import find_spec
 from typing import TYPE_CHECKING, Protocol
 
 from tapeback.models import Segment
@@ -53,3 +54,20 @@ def load_transcriber(settings: Settings) -> TranscriberLike:
     from tapeback.transcriber import Transcriber  # noqa: PLC0415 — 10s ML import, must stay lazy
 
     return Transcriber(settings)
+
+
+def engine_lacks(settings: Settings) -> str | None:
+    """What the diarizer needs and does not have, for a person to read; None when it can run."""
+    if not settings.hf_token.get_secret_value():
+        return "pyannote needs a Hugging Face token in TAPEBACK_HF_TOKEN"
+    if not _pyannote_installed():
+        return "pyannote needs its package: tapeback-diarize, or tapeback[diarize] with pip or uv"
+    return None
+
+
+def _pyannote_installed() -> bool:
+    """Asked without importing it: the import loads torch, hundreds of megabytes."""
+    try:
+        return find_spec("pyannote.audio") is not None
+    except ModuleNotFoundError:  # no `pyannote` package at all
+        return False

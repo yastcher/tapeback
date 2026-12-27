@@ -19,7 +19,7 @@ from tapeback.formatter import TranscriptMeta, format_markdown
 from tapeback.models import DiarizationSegment, Segment, Word
 from tapeback.pipeline import process_file
 from tapeback.settings import Settings
-from tests.fake_pyannote import FakeAnnotation
+from tests.fake_pyannote import FakeAnnotation, by_pyannote
 from tests.fixtures import (
     create_mono_wav,
     create_stereo_wav_segments,
@@ -108,7 +108,7 @@ def test_a_short_piece_opening_a_segment_joins_the_speech_after_it():
     )
     turns = [_turn("SPEAKER_00", 0.0, 0.45), _turn("SPEAKER_01", 0.45, 3.0)]
 
-    markdown = format_markdown(assign_speakers([segment], turns), META)
+    markdown = format_markdown(assign_speakers([segment], by_pyannote(turns)), META)
 
     assert _transcript_lines(markdown) == ["[00:00:00] **Speaker 1:** Okay, let us begin."]
 
@@ -154,7 +154,7 @@ def test_a_second_of_another_voice_is_a_speaker_of_its_own(reply_seconds, expect
         _turn("SPEAKER_00", reply_end + 0.05, 6.0),
     ]
 
-    markdown = format_markdown(assign_speakers([segment], turns), META)
+    markdown = format_markdown(assign_speakers([segment], by_pyannote(turns)), META)
 
     assert _transcript_lines(markdown) == expected
 
@@ -162,10 +162,10 @@ def test_a_second_of_another_voice_is_a_speaker_of_its_own(reply_seconds, expect
 def test_sub_second_segment_cut_by_diarization_is_still_dropped():
     """An artifact stays one when its words straddle a change of speaker."""
     blip = Segment(
-        start=0.0,
-        end=0.8,
+        start=5.0,
+        end=5.8,
         text="Uh, okay.",
-        words=[_word(0.0, 0.4, "Uh,"), _word(0.5, 0.8, "okay.")],
+        words=[_word(5.0, 5.4, "Uh,"), _word(5.5, 5.8, "okay.")],
     )
     speech = Segment(
         start=1.0,
@@ -174,12 +174,12 @@ def test_sub_second_segment_cut_by_diarization_is_still_dropped():
         words=[_word(1.0, 2.0, "Let"), _word(2.0, 3.0, "us"), _word(3.0, 4.0, "begin.")],
     )
     turns = [
-        _turn("SPEAKER_00", 0.0, 0.45),
-        _turn("SPEAKER_01", 0.45, 0.8),
         _turn("SPEAKER_00", 1.0, 4.0),
+        _turn("SPEAKER_00", 5.0, 5.45),
+        _turn("SPEAKER_01", 5.45, 5.8),
     ]
 
-    markdown = format_markdown(assign_speakers([blip, speech], turns), META)
+    markdown = format_markdown(assign_speakers([speech, blip], by_pyannote(turns)), META)
 
     assert _transcript_lines(markdown) == ["[00:00:01] **Speaker 1:** Let us begin."]
 
@@ -192,7 +192,7 @@ def test_segments_whose_words_span_under_a_second_survive_consolidation():
     turns = [_turn("SPEAKER_00", 0.0, 2.4)]
 
     segments = merge_channel_segments(
-        [], assign_speakers([first, second], turns), pause_threshold=1.0
+        [], assign_speakers([first, second], by_pyannote(turns)), pause_threshold=1.0
     )
 
     assert _transcript_lines(format_markdown(segments, META)) == [

@@ -6,13 +6,18 @@ near 0.6 to its speaker, one person split in two near 0.95.
 """
 
 from collections.abc import Mapping
+from dataclasses import replace
 
 import numpy as np
 import pytest
 
 from tapeback import speaker_merge
 from tapeback.models import Diarization, DiarizationSegment
-from tapeback.speaker_merge import merge_speakers_by_voice, only_speaker
+from tapeback.speaker_merge import (
+    guessed_share,
+    merge_speakers_by_voice,
+    only_speaker,
+)
 
 A = (1.0, 0.0, 0.0)
 B = (0.25, 0.968, 0.0)  # 0.25 to A: a different person
@@ -324,6 +329,9 @@ IN_SHORT_TURNS = [(ANN, float(start), start + 8.0) for start in range(0, 48, 8)]
 )
 def test_the_only_speaker_has_all_the_speech_but_a_fragment(turns, speaker):
     """Whoever the merge joined to a speaker without being sure, or left out, may be a stranger."""
-    heard = Diarization([DiarizationSegment(*turn) for turn in turns], HEARD)
+    clusters = Diarization([DiarizationSegment(*turn) for turn in turns], HEARD)
+    people = merge_speakers_by_voice(clusters)
+
+    heard = replace(clusters, segments=people, unsure=guessed_share(clusters))
 
     assert only_speaker(heard) == speaker

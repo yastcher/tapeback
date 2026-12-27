@@ -44,6 +44,8 @@ class Diarization:
 
     segments: list[DiarizationSegment]
     voices: Mapping[str, tuple[float, ...]]
+    # The share of the speech whose speaker is a guess: pyannote's clusters made people.
+    unsure: float = 0.0
 
 
 @dataclass(frozen=True)

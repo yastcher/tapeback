@@ -266,7 +266,7 @@ def test_process_stereo_file_function(tmp_path, tmp_vault):
 
 
 def test_maybe_diarize_skips_and_warns(tmp_path, tmp_vault):
-    """_maybe_diarize returns segments unchanged when disabled or token missing."""
+    """_maybe_diarize returns segments unchanged when disabled or pyannote has no token."""
     segments = [Segment(start=0.0, end=5.0, text="Hello")]
 
     # Disabled
@@ -277,11 +277,16 @@ def test_maybe_diarize_skips_and_warns(tmp_path, tmp_vault):
     assert result is segments
 
     # No token
-    settings_no_token = Settings(vault_path=tmp_vault, hf_token=SecretStr(""), diarize=True)
+    no_token = Settings(vault_path=tmp_vault)
+    said: list[str] = []
     result = _maybe_diarize_segments(
-        segments, settings_no_token, tmp_path / "a.wav", None, diarize=True
+        segments, no_token, tmp_path / "a.wav", None, diarize=True, on_status=said.append
     )
     assert result is segments
+    assert said == [
+        "Warning: speakers are not told apart: pyannote needs a Hugging Face token in "
+        "TAPEBACK_HF_TOKEN."
+    ]
 
 
 def test_maybe_diarize_skips_for_remote_text_model(tmp_path, tmp_vault):

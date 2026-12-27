@@ -12,6 +12,7 @@ import pytest
 from tapeback.cli import cli
 from tapeback.diarizer import assign_speakers
 from tapeback.models import DiarizationSegment, Segment, Word
+from tests.fake_pyannote import by_pyannote
 from tests.fixtures import create_stereo_wav_segments, mock_whisper_by_channel
 
 
@@ -91,6 +92,6 @@ def test_they_stay_with_who_said_them(words, first, room):
         DiarizationSegment("SPEAKER_01", 1.64, 3.0),
     ]
 
-    labeled = assign_speakers([_said(*words)], turns, room=room)
+    labeled = assign_speakers([_said(*words)], by_pyannote(turns), room=room)
 
     assert [s.text for s in labeled] == [first, words[-1][2]]

@@ -5,9 +5,13 @@ test process that collects the module, so the fake mirrors the parts tapeback re
 no more: a MagicMock would answer any attribute and hide one tapeback must not touch.
 """
 
+import sys
+from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
+
+from tapeback.models import Diarization, DiarizationSegment
 
 
 class FakeAnnotation:
@@ -41,3 +45,21 @@ def pyannote_output(
         exclusive_speaker_diarization=annotation,
         speaker_embeddings=np.array(rows, dtype=float),
     )
+
+
+def package(tmp_path: Path, monkeypatch, *, installed: bool) -> None:
+    """The package there or not, whatever this machine has. An empty stand-in will do: tapeback
+    asks whether it is installed and does not import it."""
+    if installed:
+        stand_in = tmp_path / "site" / "pyannote" / "audio.py"
+        stand_in.parent.mkdir(parents=True)
+        stand_in.touch()
+        monkeypatch.syspath_prepend(stand_in.parent.parent)
+    else:
+        monkeypatch.delitem(sys.modules, "pyannote.audio", raising=False)
+        monkeypatch.setitem(sys.modules, "pyannote", None)  # an import of it finds no module
+
+
+def by_pyannote(turns: list[DiarizationSegment]) -> Diarization:
+    """Turns pyannote found, whose short runs `assign_speakers` folds (ADR-020)."""
+    return Diarization(turns, {})

@@ -259,7 +259,10 @@ def test_learning_without_a_token_says_what_it_needs(runner, vault_env):
     result = runner.invoke(cli, ["voices", "learn", _note(vault_env)])
 
     assert result.exit_code == 1
-    assert "Learning a voice diarizes the recording: set TAPEBACK_HF_TOKEN." in result.output
+    assert (
+        "Learning a voice diarizes the recording: pyannote needs a Hugging Face token in "
+        "TAPEBACK_HF_TOKEN."
+    ) in result.output
 
 
 def test_the_list_names_each_person_and_where_their_voice_was_heard(runner):

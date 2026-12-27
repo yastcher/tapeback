@@ -234,7 +234,7 @@ def test_room_mode_without_hf_token_stays_anonymous(runner, vault_env, tmp_path)
     model = mock_whisper_by_channel(MIC, REMOTE)
     with patch("tapeback.transcriber.WhisperModel", return_value=model):
         result = _run(runner, "process", str(audio), "--diarize-mic", "--no-summarize")
-    assert "set TAPEBACK_HF_TOKEN to diarize the microphone" in result.output
+    assert "speakers are not told apart: pyannote needs a Hugging Face token" in result.output
     assert _transcript(vault_env)[0] == "[00:00:00] **Room:** Bring the red folder."
 
 
