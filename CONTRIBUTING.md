@@ -56,8 +56,8 @@ a path the packaging workflows watch, such as `src/` or `packaging/` (the full l
   The test documents the exact failure and stops it coming back.
 - **Tests assert exact values**, not ranges: `assert count == 2`, not `>= 1`. A loose
   assertion usually means the test is measuring the wrong thing.
-- **Fixtures live in `tests/fixtures.py`**, never in a test file. Regression tests for a
-  specific bug go in `tests/regressions/`.
+- **Fixtures several files use live in `tests/fixtures.py`**; one that a single file needs
+  stays in it. Regression tests for a specific bug go in `tests/regressions/`.
 - **No magic numbers.** Thresholds, limits and ratios belong in `settings.py` as a
   `TAPEBACK_` setting, or in `const.py` — not as an inline literal or a default argument.
 - **No local imports inside functions**, except where an optional extra requires it
