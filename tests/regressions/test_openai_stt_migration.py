@@ -201,7 +201,7 @@ def test_vendor_key_without_opt_in_does_not_move_transcription(runner, vault_env
     )
     with stt_endpoint(monkeypatch, []) as calls:
         monkeypatch.delenv("TAPEBACK_STT_BACKEND")
-        with patch("tapeback.transcriber.WhisperModel", return_value=model):
+        with patch("tapeback._whisper.WhisperModel", return_value=model):
             result = _process(runner, SYNTHETIC_STEREO)
 
     assert result.exit_code == 0, result.output

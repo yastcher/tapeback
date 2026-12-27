@@ -48,7 +48,7 @@ def test_process_mono_pipeline(runner, tmp_path, monkeypatch, vault_env):
         ]
     )
 
-    with patch("tapeback.transcriber.WhisperModel", return_value=mock_model):
+    with patch("tapeback._whisper.WhisperModel", return_value=mock_model):
         result = runner.invoke(cli, ["process", str(audio), "--no-diarize"])
 
     assert result.exit_code == 0, result.output + str(result.exception or "")
@@ -69,7 +69,7 @@ def test_process_mono_pipeline(runner, tmp_path, monkeypatch, vault_env):
     create_silent_wav(audio2, duration=2.0)
     mock_model2 = mock_whisper_transcribe([(0.0, 5.0, "Speech.")])
 
-    with patch("tapeback.transcriber.WhisperModel", return_value=mock_model2):
+    with patch("tapeback._whisper.WhisperModel", return_value=mock_model2):
         result2 = runner.invoke(
             cli, ["process", str(audio2), "--name", "my-meeting", "--no-diarize"]
         )
@@ -92,7 +92,7 @@ def test_process_with_diarization(runner, tmp_path, monkeypatch, vault_env):
     annotation = FakeAnnotation([(0.0, 5.0, "SPEAKER_00"), (5.0, 10.0, "SPEAKER_01")])
 
     with (
-        patch("tapeback.transcriber.WhisperModel", return_value=mock_model),
+        patch("tapeback._whisper.WhisperModel", return_value=mock_model),
         patch("pyannote.audio.Pipeline") as mock_pipeline_cls,
     ):
         mock_pipeline = MagicMock()
@@ -124,7 +124,7 @@ def test_process_stereo_dual_channel(runner, tmp_path, monkeypatch, vault_env):
         ]
     )
 
-    with patch("tapeback.transcriber.WhisperModel", return_value=mock_model):
+    with patch("tapeback._whisper.WhisperModel", return_value=mock_model):
         result = runner.invoke(cli, ["process", str(audio), "--no-diarize"])
 
     assert result.exit_code == 0, result.output + str(result.exception or "")
@@ -203,7 +203,7 @@ def test_stop_and_process_pipeline(tmp_vault, session_wavs):
     annotation = FakeAnnotation([(0.0, 2.0, "SPEAKER_00")])
 
     with (
-        patch("tapeback.transcriber.WhisperModel", return_value=mock_model),
+        patch("tapeback._whisper.WhisperModel", return_value=mock_model),
         patch("pyannote.audio.Pipeline") as mock_pipeline_cls,
     ):
         mock_pipeline = MagicMock()
@@ -231,7 +231,7 @@ def test_stop_and_process_no_diarize(tmp_vault, session_wavs):
     mock_model = mock_whisper_transcribe([(0.0, 5.0, "No diarize.")])
     said: list[str] = []
 
-    with patch("tapeback.transcriber.WhisperModel", return_value=mock_model):
+    with patch("tapeback._whisper.WhisperModel", return_value=mock_model):
         stop_and_process(mock_recorder, settings, diarize=False, on_status=said.append)
 
     assert not [line for line in said if "diariz" in line.lower() or "speakers" in line]
@@ -254,7 +254,7 @@ def test_process_stereo_file_function(tmp_path, tmp_vault):
 
     mock_model = mock_whisper_transcribe([(0.0, 1.0, "Speech.")])
 
-    with patch("tapeback.transcriber.WhisperModel", return_value=mock_model):
+    with patch("tapeback._whisper.WhisperModel", return_value=mock_model):
         segments, _info = process_stereo_file(stereo, output_dir, settings, diarize=False)
 
     assert len(segments) > 0
@@ -348,7 +348,7 @@ def test_process_with_summarization(runner, tmp_path, monkeypatch, vault_env):
     mock_model = mock_whisper_transcribe([(0.0, 5.0, "Hello from the meeting.")])
 
     with (
-        patch("tapeback.transcriber.WhisperModel", return_value=mock_model),
+        patch("tapeback._whisper.WhisperModel", return_value=mock_model),
         patch("tapeback._llm.call", return_value=VALID_LLM_RESPONSE_MINIMAL),
     ):
         result = runner.invoke(cli, ["process", str(audio), "--no-diarize"])
@@ -370,7 +370,7 @@ def test_process_no_summarize_flag(runner, tmp_path, monkeypatch, vault_env):
     mock_model = mock_whisper_transcribe([(0.0, 5.0, "Speech.")])
 
     with (
-        patch("tapeback.transcriber.WhisperModel", return_value=mock_model),
+        patch("tapeback._whisper.WhisperModel", return_value=mock_model),
         patch("tapeback._llm.call") as mock_llm,
     ):
         result = runner.invoke(cli, ["process", str(audio), "--no-diarize", "--no-summarize"])
@@ -392,7 +392,7 @@ def test_stop_and_process_summarization_failure(tmp_vault, session_wavs):
     mock_model = mock_whisper_transcribe([(0.0, 5.0, "Important content.")])
 
     with (
-        patch("tapeback.transcriber.WhisperModel", return_value=mock_model),
+        patch("tapeback._whisper.WhisperModel", return_value=mock_model),
         patch("pyannote.audio.Pipeline"),
         patch("tapeback._llm.call", side_effect=RuntimeError("API error")),
     ):

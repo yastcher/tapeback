@@ -304,7 +304,7 @@ def test_a_recording_whose_system_audio_is_silent_says_so_and_skips_diarization(
     create_stereo_wav_segments(audio, 48000, [(1.0, 0.8, 0.0), (1.0, 0.8, 0.0)])
     model = mock_whisper_transcribe([(0.0, 2.0, "Hello, can you hear me?")])
 
-    with patch("tapeback.transcriber.WhisperModel", return_value=model):
+    with patch("tapeback._whisper.WhisperModel", return_value=model):
         result = runner.invoke(cli, ["process", str(audio), "--no-summarize", *room])
 
     assert result.exit_code == 0, result.output

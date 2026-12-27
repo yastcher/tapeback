@@ -70,7 +70,7 @@ def test_a_meeting_recorded_here_is_diarized(
     )
     model = mock_whisper_by_channel([MINE], [said((2.0, 3.0, "Yes."), (3.0, 4.0, "Go on."))])
 
-    with patch("tapeback.transcriber.WhisperModel", return_value=model):
+    with patch("tapeback._whisper.WhisperModel", return_value=model):
         result = runner.invoke(cli, ["start", SESSION, "--no-summarize", "--no-live"])
 
     assert result.exit_code == 0, result.output + repr(result.exception)

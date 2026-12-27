@@ -72,7 +72,7 @@ def test_diarization_gives_its_vram_back(tmp_path, source):
 
     with (
         patch(
-            "tapeback.transcriber.WhisperModel",
+            "tapeback._whisper.WhisperModel",
             return_value=mock_whisper_transcribe([(0.0, 1.0, "Speech.")]),
         ),
         patch("pyannote.audio.Pipeline.from_pretrained", side_effect=from_pretrained),

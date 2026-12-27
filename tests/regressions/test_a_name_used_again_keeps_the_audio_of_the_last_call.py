@@ -36,7 +36,7 @@ def test_the_next_call_records_beside_it(runner, vault_env, recording_started, c
     monkeypatch.setenv("TAPEBACK_LIVE", "true")
     ctrl_c(after_recorders=4)
     today = mock_whisper_by_channel([(0.0, 2.0, "Good morning.")], [(2.0, 4.0, "Morning.")])
-    with patch("tapeback.transcriber.WhisperModel", return_value=today):
+    with patch("tapeback._whisper.WhisperModel", return_value=today):
         result = runner.invoke(cli, ["start", "daily", "--no-diarize", "--no-summarize"])
 
     assert result.exit_code == 0, result.output + repr(result.exception)

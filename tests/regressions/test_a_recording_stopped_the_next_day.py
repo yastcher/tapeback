@@ -71,7 +71,7 @@ def stopped_later(runner, vault_env, fake_audio, fake_parecord, recording_starte
         file.write_text(json.dumps(session))
 
         model = mock_whisper_by_channel([(2, 5, "Hello.")], [(5, 9, "Good evening.")])
-        with patch("tapeback.transcriber.WhisperModel", return_value=model):
+        with patch("tapeback._whisper.WhisperModel", return_value=model):
             result = runner.invoke(cli, ["stop"])
         assert result.exit_code == 0, result.output + repr(result.exception)
 

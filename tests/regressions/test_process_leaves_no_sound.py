@@ -37,7 +37,7 @@ def test_a_run_that_does_not_finish_takes_its_copies_with_it(
         copies.extend(path.name for path in scratch.rglob("*.wav"))
         raise ending
 
-    with patch("tapeback.transcriber.WhisperModel", side_effect=load_model):
+    with patch("tapeback._whisper.WhisperModel", side_effect=load_model):
         result = runner.invoke(cli, ["process", str(audio), "--no-diarize"])
 
     assert result.exit_code == 1

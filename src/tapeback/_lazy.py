@@ -1,11 +1,5 @@
-"""Lazy loaders for heavy ML dependencies, and what can be asked about them without loading.
-
-Loading `tapeback.transcriber` drags in `faster_whisper` and `torch`
-(~10 seconds cold-start). Keep the import inside the call so that
-`tapeback --help` and `tapeback status` stay fast. Remote STT backends
-(see ``remote_stt``) only need their vendor SDK, so they stay on a
-separate branch.
-"""
+"""The transcription backend, loaded on demand, and what can be asked about heavy packages
+without loading them: `tapeback --help` and `tapeback status` must stay fast."""
 
 from __future__ import annotations
 
@@ -13,6 +7,7 @@ from importlib.util import find_spec
 from typing import TYPE_CHECKING, Protocol
 
 from tapeback.models import Segment
+from tapeback.transcriber import Transcriber
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -45,14 +40,11 @@ class TranscriberLike(Protocol):
 
 
 def load_transcriber(settings: Settings) -> TranscriberLike:
-    """Import and instantiate the configured STT backend on demand."""
+    """The configured STT backend. A remote one imports its vendor's SDK."""
     if settings.stt_backend != "local":
         from tapeback.remote_stt import load_remote_transcriber  # noqa: PLC0415
 
         return load_remote_transcriber(settings)
-
-    from tapeback.transcriber import Transcriber  # noqa: PLC0415 — 10s ML import, must stay lazy
-
     return Transcriber(settings)
 
 

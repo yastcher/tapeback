@@ -44,7 +44,7 @@ def test_what_start_was_told_of_the_summary_holds_for_a_stop_elsewhere(
         try:
             assert wait_until(lambda: len(fake_parecord()) == 2 or started.poll() is not None)
             assert started.poll() is None, started.communicate()
-            with patch("tapeback.transcriber.WhisperModel", return_value=heard):
+            with patch("tapeback._whisper.WhisperModel", return_value=heard):
                 result = runner.invoke(cli, ["stop"])
             started.communicate(timeout=5)
         finally:

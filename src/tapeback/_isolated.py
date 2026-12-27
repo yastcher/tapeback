@@ -1,7 +1,7 @@
 """Parent side of out-of-process transcription.
 
 Spawns `tapeback._worker`, streams its events back, and converts them into the same
-`(segments, info)` a direct `Transcriber.transcribe` call returns — so callers do not
+`(segments, info)` a direct `Whisper.transcribe` call returns — so callers do not
 have to know which side of a process boundary the work happened on.
 
 Why this exists is in `_worker`'s docstring: a CUDA out-of-memory permanently leaks
@@ -52,12 +52,6 @@ def job_settings(settings: Settings) -> dict[str, Any]:
     for name in WORKER_SETTINGS:
         value = getattr(settings, name)
         payload[name] = list(value) if isinstance(value, tuple) else value
-    # Load-bearing: the worker builds a Transcriber of its own, and inheriting this
-    # would have it spawn another worker, and that one another, without end.
-    payload["isolate_transcription"] = False
-    # The parent stores the result; a child writing it too would be a second, racier
-    # writer of the same file for no benefit.
-    payload["resume_cache"] = False
     return payload
 
 
@@ -75,6 +69,36 @@ def _to_segment(data: dict[str, Any]) -> Segment:
         words=words,
         speaker=data.get("speaker"),
     )
+
+
+class IsolatedWhisper:
+    """Whisper in a process of its own for each channel."""
+
+    def __init__(self, settings: Settings) -> None:
+        self._settings = settings
+        # The one asked for. The worker resolves the real one: doing it here as well would
+        # wait out the thermal clamp twice.
+        self.device = settings.device
+
+    def describe(self) -> str:
+        """The worker reports the device it got as a status line of its own."""
+        return f"Whisper: {self._settings.stt_model} in an isolated worker"
+
+    def transcribe(
+        self,
+        audio_path: Path,
+        *,
+        stage: str,
+        on_status: Callable[[str], None],
+        language_override: str | None = None,
+    ) -> tuple[list[Segment], dict[str, Any]]:
+        return transcribe_isolated(
+            audio_path,
+            self._settings,
+            stage=stage,
+            on_status=on_status,
+            language_override=language_override,
+        )
 
 
 def transcribe_isolated(

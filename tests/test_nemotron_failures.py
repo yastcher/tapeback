@@ -78,7 +78,7 @@ def test_running_it_again_as_the_note_says_adds_the_speakers_to_the_same_words(
     monkeypatch.chdir(vault_env)
 
     model = mock_whisper_by_channel([], [])
-    with patch("tapeback.transcriber.WhisperModel", return_value=model):
+    with patch("tapeback._whisper.WhisperModel", return_value=model):
         result = runner.invoke(cli, [*shlex.split(command), "--no-summarize"])
 
     assert result.exit_code == 0, result.output + repr(result.exception)

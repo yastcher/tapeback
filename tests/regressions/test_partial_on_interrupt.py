@@ -51,7 +51,7 @@ def test_interrupt_keeps_the_segments_already_decoded(settings, gpu_ready):
     """
     s = settings.model_copy(update={"device": "cuda"})
 
-    with patch("tapeback.transcriber.WhisperModel") as mock_model_cls:
+    with patch("tapeback._whisper.WhisperModel") as mock_model_cls:
         instance = mock_model_cls.return_value
         instance.transcribe.return_value = (_interrupting_segments(3), _info())
 
@@ -65,7 +65,7 @@ def test_interrupt_keeps_the_segments_already_decoded(settings, gpu_ready):
 def test_uninterrupted_run_is_not_marked_partial(settings, gpu_ready):
     s = settings.model_copy(update={"device": "cuda"})
 
-    with patch("tapeback.transcriber.WhisperModel") as mock_model_cls:
+    with patch("tapeback._whisper.WhisperModel") as mock_model_cls:
         instance = mock_model_cls.return_value
         instance.transcribe.return_value = (iter([_segment(0.0, 5.0, "готово")]), _info())
 
@@ -79,7 +79,7 @@ def test_interrupt_in_the_second_channel_keeps_the_first(settings, gpu_ready):
     """Monitor runs first; losing it because the mic was interrupted wastes the lot."""
     s = settings.model_copy(update={"device": "cuda"})
 
-    with patch("tapeback.transcriber.WhisperModel") as mock_model_cls:
+    with patch("tapeback._whisper.WhisperModel") as mock_model_cls:
         instance = mock_model_cls.return_value
         instance.transcribe.side_effect = [
             (iter([_segment(0.0, 5.0, "монитор")]), _info()),
@@ -99,7 +99,7 @@ def test_interrupt_in_the_first_channel_skips_the_second(settings, gpu_ready):
     """Ctrl+C means stop, so the remaining channel must not be started."""
     s = settings.model_copy(update={"device": "cuda"})
 
-    with patch("tapeback.transcriber.WhisperModel") as mock_model_cls:
+    with patch("tapeback._whisper.WhisperModel") as mock_model_cls:
         instance = mock_model_cls.return_value
         instance.transcribe.side_effect = [
             (_interrupting_segments(1), _info()),
@@ -123,7 +123,7 @@ def test_ctrl_c_while_transcribing_ends_in_a_note_marked_partial(
     audio = tmp_path / "call.wav"
     create_mono_wav(audio, duration=20.0)
 
-    with patch("tapeback.transcriber.WhisperModel") as model:
+    with patch("tapeback._whisper.WhisperModel") as model:
         model.return_value.transcribe.return_value = (_interrupting_segments(2), _info())
         result = runner.invoke(cli, ["process", str(audio), "--no-diarize", "--no-summarize"])
 
@@ -198,7 +198,7 @@ def test_second_interrupt_still_propagates(settings, gpu_ready):
         yield _segment(0.0, 5.0, "one")
         raise KeyboardInterrupt
 
-    with patch("tapeback.transcriber.WhisperModel") as mock_model_cls:
+    with patch("tapeback._whisper.WhisperModel") as mock_model_cls:
         instance = mock_model_cls.return_value
         instance.transcribe.return_value = (_double_interrupt(), _info())
         transcriber = Transcriber(s)
@@ -207,7 +207,7 @@ def test_second_interrupt_still_propagates(settings, gpu_ready):
         # A later interrupt (e.g. during saving) is a fresh one and must not be eaten.
         instance.transcribe.return_value = (_double_interrupt(), _info())
         with (
-            patch.object(transcriber, "_collect_segments", side_effect=KeyboardInterrupt),
+            patch("tapeback._whisper.Whisper._collect_segments", side_effect=KeyboardInterrupt),
             pytest.raises(KeyboardInterrupt),
         ):
             transcriber.transcribe(Path("/fake/audio.wav"))

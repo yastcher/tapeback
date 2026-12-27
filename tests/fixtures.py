@@ -380,7 +380,7 @@ def recorded(runner, vault_env, fake_audio, fake_parecord, cpu_only, monkeypatch
         call = SimulatedCall(fake_parecord, said, seconds, **troubles)
         call.plays(monkeypatch)
         model = mock_whisper_by_channel(call.words("mic"), call.words("monitor"))
-        with patch("tapeback.transcriber.WhisperModel", return_value=model):
+        with patch("tapeback._whisper.WhisperModel", return_value=model):
             result = runner.invoke(cli_module.cli, call.START)
         assert [process_state(it.pid) for it in fake_parecord()] == [None] * len(fake_parecord())
         note = vault_env / "meetings" / f"{call.NAME}.md"

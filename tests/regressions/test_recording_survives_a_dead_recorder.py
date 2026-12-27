@@ -131,7 +131,7 @@ def test_a_ctrl_c_that_ends_the_recorders_first_still_gives_the_note(
         monitor_segments=[(2.0, 4.0, "Thanks, see you Friday.")],
     )
 
-    with patch("tapeback.transcriber.WhisperModel", return_value=model):
+    with patch("tapeback._whisper.WhisperModel", return_value=model):
         result = runner.invoke(cli, START)
 
     assert result.exit_code == 0, result.output + repr(result.exception)
@@ -190,7 +190,7 @@ def test_the_silence_warning_reads_the_take_a_restarted_monitor_recorder_writes(
     model = mock_whisper_by_channel(mic_segments=[(0.0, 2.0, "Hello?")], monitor_segments=[])
 
     with (
-        patch("tapeback.transcriber.WhisperModel", return_value=model),
+        patch("tapeback._whisper.WhisperModel", return_value=model),
         # No pactl to ask which output is recorded: the warning names none.
         patch("shutil.which", lambda name: None if name == "pactl" else which(name)),
     ):
@@ -270,7 +270,7 @@ def test_a_stop_from_another_terminal_while_a_recorder_is_down_gives_one_note(
         monitor_segments=[(2.0, 4.0, "Thanks, see you Friday.")],
     )
 
-    with patch("tapeback.transcriber.WhisperModel", return_value=model):
+    with patch("tapeback._whisper.WhisperModel", return_value=model):
         result = runner.invoke(cli, START)
         # Inside the patch: start returns once the stop has claimed the session, while
         # the stop is still processing with the fake model.
@@ -332,7 +332,7 @@ def test_a_stop_whose_processing_fails_says_where_the_audio_stays(runner, record
     model = MagicMock()
     model.transcribe.side_effect = RuntimeError("decoder exploded")
 
-    with patch("tapeback.transcriber.WhisperModel", return_value=model):
+    with patch("tapeback._whisper.WhisperModel", return_value=model):
         result = runner.invoke(cli, ["stop"])
 
     assert result.exit_code == 1

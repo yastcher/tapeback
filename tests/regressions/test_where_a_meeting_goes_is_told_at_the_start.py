@@ -41,7 +41,7 @@ def stop(runner, vault_env, monkeypatch):
     heard = mock_whisper_by_channel([(0.0, 2.0, SAID)], [(2.0, 4.0, "The offer is ready.")])
 
     def run() -> str:
-        with patch("tapeback.transcriber.WhisperModel", return_value=heard):
+        with patch("tapeback._whisper.WhisperModel", return_value=heard):
             result = runner.invoke(cli, ["stop"])
         assert result.exit_code == 0, result.output + repr(result.exception)
         assert SAID in (vault_env / "meetings" / f"{SESSION}.md").read_text()

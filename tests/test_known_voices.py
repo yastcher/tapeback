@@ -52,7 +52,7 @@ def test_the_mic_side_goes_by_your_name(
         monitor_segments=[(2.0, 4.0, "Thanks, see you Friday.")],
     )
 
-    with patch("tapeback.transcriber.WhisperModel", return_value=meeting):
+    with patch("tapeback._whisper.WhisperModel", return_value=meeting):
         result = runner.invoke(
             cli, ["start", SESSION, "--no-diarize", "--no-summarize", "--no-live"]
         )
@@ -98,7 +98,7 @@ def test_a_voice_the_profiles_know_is_named_and_the_rest_count_from_one(
     )
 
     with (
-        patch("tapeback.transcriber.WhisperModel", return_value=meeting),
+        patch("tapeback._whisper.WhisperModel", return_value=meeting),
         patch("pyannote.audio.Pipeline.from_pretrained", return_value=lambda *_a, **_k: output),
     ):
         result = runner.invoke(cli, ["start", SESSION, "--no-summarize", "--no-live"])

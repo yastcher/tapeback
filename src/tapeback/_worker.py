@@ -82,14 +82,13 @@ def run_job(job: dict[str, Any], stdout: Any) -> int:
     """Transcribe one file, streaming events to ``stdout``. Returns an exit code."""
     # Imported here, not at module scope: the parent spawns this module for its side
     # effect of isolating a ~10s ML import that must not run when the job is invalid.
+    from tapeback._whisper import Whisper  # noqa: PLC0415
     from tapeback.settings import Settings  # noqa: PLC0415
-    from tapeback.transcriber import Transcriber  # noqa: PLC0415
 
-    settings = Settings(**job["settings"])
-    transcriber = Transcriber(settings)
-    emit(stdout, EVENT_STATUS, message=transcriber.describe())
+    whisper = Whisper(Settings(**job["settings"]))
+    emit(stdout, EVENT_STATUS, message=whisper.describe())
 
-    segments, info = transcriber.transcribe(
+    segments, info = whisper.transcribe(
         Path(job["audio_path"]),
         stage=job.get("stage", "transcribe"),
         on_status=lambda message: emit(stdout, EVENT_STATUS, message=message),

@@ -32,7 +32,7 @@ def test_process_stereo_times_every_heavy_stage(tmp_path):
     mock_model = mock_whisper_transcribe([(0.0, 1.0, "Speech.")])
 
     messages: list[str] = []
-    with patch("tapeback.transcriber.WhisperModel", return_value=mock_model):
+    with patch("tapeback._whisper.WhisperModel", return_value=mock_model):
         process_stereo_file(stereo, output_dir, settings, diarize=False, on_status=messages.append)
 
     timed = {m.split("'")[1] for m in messages if m.startswith("Stage '")}
@@ -60,7 +60,7 @@ def test_process_stereo_reports_resolved_device(tmp_path):
     mock_model = mock_whisper_transcribe([(0.0, 1.0, "Speech.")])
 
     messages: list[str] = []
-    with patch("tapeback.transcriber.WhisperModel", return_value=mock_model):
+    with patch("tapeback._whisper.WhisperModel", return_value=mock_model):
         process_stereo_file(stereo, output_dir, settings, diarize=False, on_status=messages.append)
 
     assert any(m == "Whisper: large-v3-turbo on cpu/int8" for m in messages)

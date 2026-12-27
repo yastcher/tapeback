@@ -31,7 +31,7 @@ def test_they_reach_the_note_from_both_channels(runner, vault_env, tmp_path, the
     mine = [(0.0, 1.0, "not"), (1.0, 1.0, "on"), (1.0, 3.0, "Friday")]
     model = mock_whisper_by_channel([(0.0, 3.0, "", mine)], [(3.0, 6.0, "", theirs)])
 
-    with patch("tapeback.transcriber.WhisperModel", return_value=model):
+    with patch("tapeback._whisper.WhisperModel", return_value=model):
         result = runner.invoke(cli, ["process", str(audio), "--no-diarize", "--no-summarize"])
 
     assert result.exit_code == 0, result.output + repr(result.exception)
@@ -50,7 +50,7 @@ def test_one_heard_from_the_loudspeaker_is_not_yours(runner, vault_env, tmp_path
     mine = [(0.0, 2.0, "Shall we ship?"), (*yes, [yes])]
     model = mock_whisper_by_channel(mine, [(2.4, 4.0, "Yes, on Friday.")])
 
-    with patch("tapeback.transcriber.WhisperModel", return_value=model):
+    with patch("tapeback._whisper.WhisperModel", return_value=model):
         result = runner.invoke(cli, ["process", str(audio), "--no-diarize", "--no-summarize"])
 
     assert result.exit_code == 0, result.output + repr(result.exception)

@@ -1,7 +1,7 @@
 # ADR-002 — Decoding defaults come from measurement, and the anti-hallucination set stays whole
 
 **Status:** accepted 2026-08-05 (`settings.py`: `chunk_length`, `temperature`,
-`batch_size`, `vad_filter`, `condition_on_previous_text`; `transcriber.py`:
+`batch_size`, `vad_filter`, `condition_on_previous_text`; `_whisper.py`:
 `_batched_warning`).
 
 **Context.** `chunk_length` had been lowered to 7, and locally to 2, to fight

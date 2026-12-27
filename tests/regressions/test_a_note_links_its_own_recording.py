@@ -18,7 +18,7 @@ pytestmark = pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg requi
 
 def _process(runner, audio, name: str) -> None:
     model = mock_whisper_transcribe([(0.0, 1.0, "Hello there.")])
-    with patch("tapeback.transcriber.WhisperModel", return_value=model):
+    with patch("tapeback._whisper.WhisperModel", return_value=model):
         command = ["process", str(audio), "--name", name, "--no-diarize", "--no-summarize"]
         result = runner.invoke(cli, command)
     assert result.exit_code == 0, result.output + repr(result.exception)
@@ -51,7 +51,7 @@ def test_when_a_recording_is_started_under_a_taken_name(
     create_mono_wav(stored, 1.0)
 
     model = mock_whisper_transcribe([(0.0, 1.0, "Hello there.")])
-    with patch("tapeback.transcriber.WhisperModel", return_value=model):
+    with patch("tapeback._whisper.WhisperModel", return_value=model):
         command = ["start", "weekly", "--no-live", "--no-diarize", "--no-summarize"]
         result = runner.invoke(cli, command)
 

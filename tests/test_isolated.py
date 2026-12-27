@@ -78,11 +78,6 @@ def test_credentials_never_reach_the_worker(settings):
     assert json.dumps(payload)  # must be JSON-serialisable
 
 
-def test_worker_settings_disable_further_isolation(settings):
-    """Without this the worker spawns a worker, forever."""
-    assert job_settings(settings)["isolate_transcription"] is False
-
-
 def test_segments_and_info_come_back(settings, spawn):
     spawn(
         [

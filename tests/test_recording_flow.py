@@ -48,7 +48,7 @@ def _sessions_root() -> Path:
 def test_start_then_ctrl_c_records_transcribes_and_cleans_up(
     runner, vault_env, fake_parecord, ctrl_c_while_recording
 ):
-    with patch("tapeback.transcriber.WhisperModel", return_value=_meeting()):
+    with patch("tapeback._whisper.WhisperModel", return_value=_meeting()):
         result = runner.invoke(cli, START)
 
     assert result.exit_code == 0, result.output + repr(result.exception)
@@ -109,7 +109,7 @@ def test_a_diarized_meeting_writes_its_transcript_once(
     turns = FakeAnnotation([(2.0, 3.0, "SPEAKER_00"), (3.0, 4.0, "SPEAKER_01")])
 
     with (
-        patch("tapeback.transcriber.WhisperModel", return_value=meeting),
+        patch("tapeback._whisper.WhisperModel", return_value=meeting),
         patch("pyannote.audio.Pipeline.from_pretrained", return_value=lambda *_a, **_k: turns),
     ):
         result = runner.invoke(cli, ["start", SESSION, "--no-summarize", "--no-live"])
@@ -151,7 +151,7 @@ def test_a_local_summary_loads_its_model_once_diarization_gives_the_gpu_back(
     turns = FakeAnnotation([(2.0, 4.0, "SPEAKER_00")])
 
     with (
-        patch("tapeback.transcriber.WhisperModel", return_value=meeting),
+        patch("tapeback._whisper.WhisperModel", return_value=meeting),
         patch("pyannote.audio.Pipeline.from_pretrained", return_value=lambda *_a, **_k: turns),
     ):
         result = runner.invoke(cli, ["start", SESSION, "--no-live"])
@@ -175,7 +175,7 @@ def test_failed_processing_keeps_the_recording_for_recovery(
     model = MagicMock()
     model.transcribe.side_effect = RuntimeError("decoder exploded")
 
-    with patch("tapeback.transcriber.WhisperModel", return_value=model):
+    with patch("tapeback._whisper.WhisperModel", return_value=model):
         result = runner.invoke(cli, START)
 
     session = _sessions_root() / SESSION
@@ -207,7 +207,7 @@ def test_start_records_only_into_a_directory_no_one_else_can_reach(
     chosen.chmod(mode)
     monkeypatch.setenv("TAPEBACK_SESSIONS_DIR", str(chosen))
 
-    with patch("tapeback.transcriber.WhisperModel", return_value=_meeting()):
+    with patch("tapeback._whisper.WhisperModel", return_value=_meeting()):
         result = runner.invoke(cli, START)
 
     if mode == 0o700:

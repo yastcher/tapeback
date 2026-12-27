@@ -66,7 +66,7 @@ def _pyannote(first_voice: list[float]):
 
 def _record(runner, session: str, first_voice: list[float]):
     with (
-        patch("tapeback.transcriber.WhisperModel", return_value=_meeting()),
+        patch("tapeback._whisper.WhisperModel", return_value=_meeting()),
         _pyannote(first_voice),
     ):
         result = runner.invoke(cli, ["start", session, "--no-summarize", "--no-live"])
@@ -97,7 +97,7 @@ def test_a_voice_learned_from_one_note_is_named_in_the_next(
 
     # The next call, processed from a recording: the fixtures stop one recording a test.
     recording = vault_env / "attachments" / "audio" / f"{FIRST}.wav"
-    with patch("tapeback.transcriber.WhisperModel", return_value=_meeting()), _pyannote(ANN):
+    with patch("tapeback._whisper.WhisperModel", return_value=_meeting()), _pyannote(ANN):
         result = runner.invoke(cli, ["process", str(recording), "--name", SECOND, "--no-summarize"])
     assert result.exit_code == 0, result.output + repr(result.exception)
     assert (
@@ -204,7 +204,7 @@ def test_two_people_written_ann_and_ann_do_not_share_a_profile(
     assert learned.exit_code == 0, learned.output + repr(learned.exception)
 
     recording = vault_env / "attachments" / "audio" / f"{FIRST}.wav"
-    with patch("tapeback.transcriber.WhisperModel", return_value=_meeting()), _pyannote(ANN):
+    with patch("tapeback._whisper.WhisperModel", return_value=_meeting()), _pyannote(ANN):
         runner.invoke(cli, ["process", str(recording), "--name", SECOND, "--no-summarize"])
     assert (
         "**Ann:** Thanks a lot.\n\n[00:00:03] **Boris:** See you Friday."

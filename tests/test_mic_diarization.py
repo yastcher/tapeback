@@ -71,7 +71,7 @@ def _model(audio, **_kwargs):
 def _local_models(diarize=_model, whisper=None):
     model = whisper if whisper is not None else mock_whisper_by_channel(MIC, REMOTE)
     with (
-        patch("tapeback.transcriber.WhisperModel", return_value=model),
+        patch("tapeback._whisper.WhisperModel", return_value=model),
         patch("pyannote.audio.Pipeline.from_pretrained", return_value=diarize) as load,
     ):
         yield load
@@ -236,7 +236,7 @@ def test_room_mode_without_pyannotes_token_stays_anonymous(
     monkeypatch.setenv("TAPEBACK_DIARIZE_ENGINE", "pyannote")
     audio = _stereo(tmp_path)
     model = mock_whisper_by_channel(MIC, REMOTE)
-    with patch("tapeback.transcriber.WhisperModel", return_value=model):
+    with patch("tapeback._whisper.WhisperModel", return_value=model):
         result = _run(runner, "process", str(audio), "--diarize-mic", "--no-summarize")
     assert "speakers are not told apart: pyannote needs a Hugging Face token" in result.output
     assert _transcript(vault_env)[0] == "[00:00:00] **Room:** Bring the red folder."

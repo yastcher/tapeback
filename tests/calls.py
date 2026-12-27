@@ -34,7 +34,7 @@ def talk(start: float, end: float, text: str) -> tuple:
 
 def process(runner, audio: Path, mic: list, monitor: list, *args: str):
     model = mock_whisper_by_channel(mic, monitor)
-    with patch("tapeback.transcriber.WhisperModel", return_value=model):
+    with patch("tapeback._whisper.WhisperModel", return_value=model):
         result = runner.invoke(
             cli, ["process", str(audio), "--name", SESSION, "--no-summarize", *args]
         )

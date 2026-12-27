@@ -1,7 +1,8 @@
 """Transcriber tests — Whisper integration and segment processing."""
 
-import locale
 import os
+import subprocess
+import sys
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -10,6 +11,7 @@ from huggingface_hub.errors import LocalEntryNotFoundError
 
 from tapeback._device import resolve_compute_type
 from tapeback.transcriber import Transcriber
+from tests.fixtures import mock_whisper_transcribe
 
 
 @pytest.mark.parametrize(
@@ -37,17 +39,22 @@ def testresolve_compute_type(requested, device, expected):
 
 
 def test_lc_messages_set_for_pyav_locale_workaround():
-    """Transcriber module must set LC_MESSAGES=C to prevent PyAV crash on non-ASCII locales.
+    """Loading Whisper must set LC_MESSAGES=C to prevent PyAV crash on non-ASCII locales.
 
     PyAV's Cython code uses c_string_encoding=ascii. On non-English locales,
     FFmpeg's av_strerror() may return non-ASCII text via strerror_r(), causing
     UnicodeDecodeError in PyAV's err_check().
     Both env var and C locale must be set — env var alone is not enough.
     """
-    assert os.environ.get("LC_MESSAGES") == "C"
-    lc = locale.getlocale(locale.LC_MESSAGES)
-    # locale.getlocale returns (None, None) for "C" locale
-    assert lc == (None, None) or lc[0] == "C"
+    code = (
+        "import locale, os, tapeback._whisper\n"
+        "print(os.environ['LC_MESSAGES'], locale.setlocale(locale.LC_MESSAGES))"
+    )
+    env = os.environ | {"LC_MESSAGES": "ru_RU.UTF-8", "LC_ALL": ""}
+    fresh = subprocess.run(
+        [sys.executable, "-c", code], env=env, capture_output=True, text=True, check=True
+    )
+    assert fresh.stdout == "C C\n"
 
 
 def test_transcribe_stereo_pipeline(settings):
@@ -76,7 +83,7 @@ def test_transcribe_stereo_pipeline(settings):
     mock_info.language_probability = 0.99
     mock_info.duration = 5.0
 
-    with patch("tapeback.transcriber.WhisperModel") as mock_model_cls:
+    with patch("tapeback._whisper.WhisperModel") as mock_model_cls:
         instance = mock_model_cls.return_value
         # Monitor is transcribed FIRST so its detected language can be reused for the
         # gated mic channel — see tests/regressions/test_language_detection.py.
@@ -113,7 +120,7 @@ def test_transcribe_stereo_pipeline(settings):
 
 def test_load_model_prefers_local_cache(settings):
     """Model load tries the local cache first — no HuggingFace round-trip per start."""
-    with patch("tapeback.transcriber.WhisperModel") as mock_model_cls:
+    with patch("tapeback._whisper.WhisperModel") as mock_model_cls:
         Transcriber(settings)
 
     assert mock_model_cls.call_count == 1
@@ -122,15 +129,16 @@ def test_load_model_prefers_local_cache(settings):
 
 def test_load_model_downloads_when_not_cached(settings):
     """If the model isn't cached, fall back to a network download (local_files_only=False)."""
-    instance = MagicMock()
-    with patch("tapeback.transcriber.WhisperModel") as mock_model_cls:
-        mock_model_cls.side_effect = [LocalEntryNotFoundError("not cached"), instance]
+    downloaded = mock_whisper_transcribe([(0.0, 1.0, "Hello.")])
+    with patch("tapeback._whisper.WhisperModel") as mock_model_cls:
+        mock_model_cls.side_effect = [LocalEntryNotFoundError("not cached"), downloaded]
         transcriber = Transcriber(settings)
 
     assert mock_model_cls.call_count == 2
     assert mock_model_cls.call_args_list[0].kwargs["local_files_only"] is True
     assert mock_model_cls.call_args_list[1].kwargs["local_files_only"] is False
-    assert transcriber._model is instance
+    segments, _info = transcriber.transcribe(Path("/fake/audio.wav"))
+    assert [s.text for s in segments] == ["Hello."]
 
 
 def test_transcribe_stereo_reports_per_channel_timings(settings):
@@ -146,7 +154,7 @@ def test_transcribe_stereo_reports_per_channel_timings(settings):
     mon_seg.start, mon_seg.end, mon_seg.text, mon_seg.words = 0.0, 2.0, "theirs", []
 
     messages: list[str] = []
-    with patch("tapeback.transcriber.WhisperModel") as mock_model_cls:
+    with patch("tapeback._whisper.WhisperModel") as mock_model_cls:
         instance = mock_model_cls.return_value
         instance.transcribe.side_effect = [
             (iter([mic_seg]), mock_info),
@@ -174,7 +182,7 @@ def test_transcribe_passes_language_and_hallucination_settings(settings):
     info = MagicMock()
     info.language, info.language_probability, info.duration = "en", 0.9, 1.0
 
-    with patch("tapeback.transcriber.WhisperModel") as mock_model_cls:
+    with patch("tapeback._whisper.WhisperModel") as mock_model_cls:
         instance = mock_model_cls.return_value
         instance.transcribe.return_value = (iter([]), info)
 
@@ -192,7 +200,7 @@ def test_transcribe_passes_beam_size_and_temperature(settings):
     info = MagicMock()
     info.language, info.language_probability, info.duration = "en", 0.9, 1.0
 
-    with patch("tapeback.transcriber.WhisperModel") as mock_model_cls:
+    with patch("tapeback._whisper.WhisperModel") as mock_model_cls:
         instance = mock_model_cls.return_value
         instance.transcribe.return_value = (iter([]), info)
 
@@ -210,8 +218,8 @@ def test_batched_inference_used_when_batch_size_positive(settings):
     info.language, info.language_probability, info.duration = "en", 0.9, 1.0
 
     with (
-        patch("tapeback.transcriber.WhisperModel") as mock_model_cls,
-        patch("tapeback.transcriber.BatchedInferencePipeline") as mock_batched_cls,
+        patch("tapeback._whisper.WhisperModel") as mock_model_cls,
+        patch("tapeback._whisper.BatchedInferencePipeline") as mock_batched_cls,
     ):
         batched = mock_batched_cls.return_value
         batched.transcribe.return_value = (iter([]), info)
@@ -228,7 +236,7 @@ def test_hotwords_reach_whisper_when_configured(settings):
     info = MagicMock()
     info.language, info.language_probability, info.duration = "ru", 0.9, 1.0
 
-    with patch("tapeback.transcriber.WhisperModel") as mock_model_cls:
+    with patch("tapeback._whisper.WhisperModel") as mock_model_cls:
         instance = mock_model_cls.return_value
         instance.transcribe.return_value = (iter([]), info)
 
@@ -250,7 +258,7 @@ def test_hotwords_omitted_when_empty(settings):
     info = MagicMock()
     info.language, info.language_probability, info.duration = "ru", 0.9, 1.0
 
-    with patch("tapeback.transcriber.WhisperModel") as mock_model_cls:
+    with patch("tapeback._whisper.WhisperModel") as mock_model_cls:
         instance = mock_model_cls.return_value
         instance.transcribe.return_value = (iter([]), info)
 
@@ -270,8 +278,8 @@ def test_batching_warns_which_settings_it_drops(settings, capsys):
         }
     )
     with (
-        patch("tapeback.transcriber.WhisperModel"),
-        patch("tapeback.transcriber.BatchedInferencePipeline"),
+        patch("tapeback._whisper.WhisperModel"),
+        patch("tapeback._whisper.BatchedInferencePipeline"),
     ):
         Transcriber(s)
 
@@ -287,7 +295,7 @@ def test_batching_warns_which_settings_it_drops(settings, capsys):
 
 def test_no_batching_warning_when_batching_is_off(settings, capsys):
     s = settings.model_copy(update={"device": "cpu", "batch_size": 0})
-    with patch("tapeback.transcriber.WhisperModel"):
+    with patch("tapeback._whisper.WhisperModel"):
         Transcriber(s)
 
     assert "TAPEBACK_BATCH_SIZE" not in capsys.readouterr().err
@@ -303,7 +311,7 @@ def test_describe_reports_resolved_device_and_compute_type(settings):
             "batch_size": 0,
         }
     )
-    with patch("tapeback.transcriber.WhisperModel"):
+    with patch("tapeback._whisper.WhisperModel"):
         description = Transcriber(s).describe()
 
     assert description == "Whisper: large-v3 on cpu/int8"
@@ -315,8 +323,8 @@ def test_describe_mentions_batch_size_when_batching_enabled(settings):
         update={"device": "cpu", "compute_type": "int8", "stt_model": "tiny", "batch_size": 8}
     )
     with (
-        patch("tapeback.transcriber.WhisperModel"),
-        patch("tapeback.transcriber.BatchedInferencePipeline"),
+        patch("tapeback._whisper.WhisperModel"),
+        patch("tapeback._whisper.BatchedInferencePipeline"),
     ):
         description = Transcriber(s).describe()
 
@@ -329,7 +337,7 @@ def test_describe_reflects_cpu_fallback_after_cuda_failure(settings):
     info = MagicMock()
     info.language, info.language_probability, info.duration = "en", 0.9, 1.0
 
-    with patch("tapeback.transcriber.WhisperModel") as mock_model_cls:
+    with patch("tapeback._whisper.WhisperModel") as mock_model_cls:
         instance = mock_model_cls.return_value
         instance.transcribe.side_effect = [
             RuntimeError("CUDA failed with error out of memory"),
@@ -356,7 +364,7 @@ def test_transcribe_reports_progress_through_on_status(settings):
         segs.append(seg)
 
     messages: list[str] = []
-    with patch("tapeback.transcriber.WhisperModel") as mock_model_cls:
+    with patch("tapeback._whisper.WhisperModel") as mock_model_cls:
         instance = mock_model_cls.return_value
         instance.transcribe.return_value = (iter(segs), info)
         # min_interval defaults to 10s of wall clock; a fake clock makes every
@@ -381,7 +389,7 @@ def test_transcribe_progress_silent_by_default(settings):
     seg = MagicMock()
     seg.start, seg.end, seg.text, seg.words = 0.0, 60.0, "text", []
 
-    with patch("tapeback.transcriber.WhisperModel") as mock_model_cls:
+    with patch("tapeback._whisper.WhisperModel") as mock_model_cls:
         instance = mock_model_cls.return_value
         instance.transcribe.return_value = (iter([seg]), info)
         segments, _info = Transcriber(s).transcribe(Path("/fake/audio.wav"))
@@ -396,8 +404,8 @@ def test_plain_inference_when_batch_size_zero(settings):
     info.language, info.language_probability, info.duration = "en", 0.9, 1.0
 
     with (
-        patch("tapeback.transcriber.WhisperModel") as mock_model_cls,
-        patch("tapeback.transcriber.BatchedInferencePipeline") as mock_batched_cls,
+        patch("tapeback._whisper.WhisperModel") as mock_model_cls,
+        patch("tapeback._whisper.BatchedInferencePipeline") as mock_batched_cls,
     ):
         instance = mock_model_cls.return_value
         instance.transcribe.return_value = (iter([]), info)

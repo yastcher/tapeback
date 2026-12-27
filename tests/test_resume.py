@@ -165,7 +165,7 @@ def test_processing_a_recording_again_does_not_transcribe_it_again(
     model = mock_whisper_transcribe([(0.0, 1.0, "Hello there.")])
     command = ["process", str(audio), "--name", "call", "--no-diarize", "--no-summarize"]
 
-    with patch("tapeback.transcriber.WhisperModel", return_value=model):
+    with patch("tapeback._whisper.WhisperModel", return_value=model):
         first = runner.invoke(cli, command)
         again = runner.invoke(cli, command)
 
@@ -181,7 +181,7 @@ def test_processing_a_recording_again_does_not_transcribe_it_again(
 def test_second_run_reuses_the_first(cached_settings, audio):
     """The point: an interrupted run must not redo a channel it already finished."""
     messages: list[str] = []
-    with patch("tapeback.transcriber.WhisperModel") as mock_model_cls:
+    with patch("tapeback._whisper.WhisperModel") as mock_model_cls:
         instance = mock_model_cls.return_value
         instance.transcribe.return_value = (
             iter([_whisper_segment(0.0, 5.0, "готово")]),
@@ -207,7 +207,7 @@ def test_partial_results_are_not_cached(cached_settings, audio, tmp_path):
         yield _whisper_segment(0.0, 5.0, "начало")
         raise KeyboardInterrupt
 
-    with patch("tapeback.transcriber.WhisperModel") as mock_model_cls:
+    with patch("tapeback._whisper.WhisperModel") as mock_model_cls:
         instance = mock_model_cls.return_value
         instance.transcribe.return_value = (_interrupting(), _info())
         segments, info = Transcriber(cached_settings).transcribe(audio, stage="transcribe")
@@ -221,7 +221,7 @@ def test_cache_can_be_disabled(settings, audio, tmp_path):
     s = settings.model_copy(
         update={"device": "cpu", "resume_cache": False, "resume_cache_dir": tmp_path / "resume"}
     )
-    with patch("tapeback.transcriber.WhisperModel") as mock_model_cls:
+    with patch("tapeback._whisper.WhisperModel") as mock_model_cls:
         instance = mock_model_cls.return_value
         instance.transcribe.return_value = (iter([_whisper_segment(0.0, 5.0, "x")]), _info())
         Transcriber(s).transcribe(audio)

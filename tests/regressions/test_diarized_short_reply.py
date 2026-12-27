@@ -87,7 +87,7 @@ def test_a_short_piece_keeps_its_words_and_adds_no_speaker(tmp_path, source):
 
     with (
         patch(
-            "tapeback.transcriber.WhisperModel",
+            "tapeback._whisper.WhisperModel",
             return_value=mock_whisper_by_channel([], [EXCHANGE]),
         ),
         patch("pyannote.audio.Pipeline.from_pretrained", return_value=_FakePipeline()),

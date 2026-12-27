@@ -453,7 +453,7 @@ Nemotron loads the card for half a minute an hour and does the hour in three on 
   hook runs between batches, so a pause in it leaves the GPU without kernels; whether the
   controller counts a loaded CUDA context as idle is not measured.
 - **The run record cannot say why a channel left the GPU.** The transcription worker
-  reports its device choice to stderr (`transcriber.py`), which `_isolated.py` does not
+  reports its device choice to stderr (`_whisper.py`), which `_isolated.py` does not
   capture. Telemetry's "throttled" counts the power cap (0x4) with the thermal bits, so
   "throttled 100%" does not tell a latch from ordinary power limiting, and the P-state is
   not recorded.

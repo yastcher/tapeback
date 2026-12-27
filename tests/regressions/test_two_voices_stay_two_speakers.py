@@ -50,7 +50,7 @@ def test_two_voices_pyannote_tells_apart_stay_two_speakers(
     )
 
     with (
-        patch("tapeback.transcriber.WhisperModel", return_value=meeting),
+        patch("tapeback._whisper.WhisperModel", return_value=meeting),
         patch("pyannote.audio.Pipeline.from_pretrained", return_value=lambda *_a, **_k: output),
     ):
         result = runner.invoke(cli, ["start", SESSION, "--no-summarize", "--no-live"])

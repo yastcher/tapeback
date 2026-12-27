@@ -102,7 +102,7 @@ def test_the_configured_template_applies_when_processing_audio(
     create_silent_wav(audio, duration=2.0, sample_rate=48000)
     model = mock_whisper_transcribe([(0.0, 2.0, "We still need to decide who owns rollout.")])
 
-    with patch("tapeback.transcriber.WhisperModel", return_value=model):
+    with patch("tapeback._whisper.WhisperModel", return_value=model):
         result = runner.invoke(cli, ["process", str(audio), "--name", "call", "--no-diarize"])
 
     assert result.exit_code == 0, result.output
@@ -414,7 +414,7 @@ def test_automatic_summary_warns_without_exposing_the_provider_reply(
     create_silent_wav(audio, duration=2.0, sample_rate=48000)
     model = mock_whisper_transcribe([(0.0, 2.0, "We still need to decide who owns rollout.")])
 
-    with patch("tapeback.transcriber.WhisperModel", return_value=model):
+    with patch("tapeback._whisper.WhisperModel", return_value=model):
         result = runner.invoke(cli, ["process", str(audio), "--name", "call", "--no-diarize"])
 
     assert result.exit_code == 0, result.output

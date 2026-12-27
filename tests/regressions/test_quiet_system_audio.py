@@ -64,7 +64,7 @@ def _write_recording(
 def _process(runner, vault, path, monitor, *, diarize=False, pad=0):
     mic = [(start + pad, end + pad, text) for start, end, text in MIC]
     model = mock_whisper_by_channel(mic_segments=mic, monitor_segments=monitor)
-    with patch("tapeback.transcriber.WhisperModel", return_value=model):
+    with patch("tapeback._whisper.WhisperModel", return_value=model):
         args = ["process", str(path), "--name", "quiet-test", "--no-summarize"]
         result = runner.invoke(cli, args if diarize else [*args, "--no-diarize"])
     assert result.exit_code == 0, result.output + repr(result.exception)
