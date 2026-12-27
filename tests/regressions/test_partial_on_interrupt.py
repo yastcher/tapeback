@@ -1,13 +1,16 @@
 """Regression tests for keeping work when transcription is interrupted."""
 
+import shutil
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
 
+from tapeback.cli import cli
 from tapeback.formatter import TranscriptMeta, format_markdown
 from tapeback.models import Segment
 from tapeback.transcriber import Transcriber
+from tests.fixtures import create_mono_wav
 
 
 def _info(duration: float = 600.0):
@@ -111,6 +114,24 @@ def test_interrupt_in_the_first_channel_skips_the_second(settings, gpu_ready):
     assert mic == []
     assert info["partial"] is True
     assert instance.transcribe.call_count == 1
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg required")
+def test_ctrl_c_while_transcribing_ends_in_a_note_marked_partial(
+    runner, vault_env, cpu_only, tmp_path
+):
+    audio = tmp_path / "call.wav"
+    create_mono_wav(audio, duration=20.0)
+
+    with patch("tapeback.transcriber.WhisperModel") as model:
+        model.return_value.transcribe.return_value = (_interrupting_segments(2), _info())
+        result = runner.invoke(cli, ["process", str(audio), "--no-diarize", "--no-summarize"])
+
+    assert result.exit_code == 0, result.output + repr(result.exception)
+    note = (vault_env / "meetings" / "call.md").read_text()
+    assert "partial: true" in note.splitlines()
+    assert "> [!warning] Interrupted — this transcript covers only part of the" in note
+    assert "реплика 1" in note
 
 
 def test_partial_transcript_is_marked_in_the_note():

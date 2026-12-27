@@ -39,7 +39,7 @@ from tapeback.diarizer import (
     merge_channel_segments,
 )
 from tapeback.formatter import TranscriptMeta, format_markdown
-from tapeback.models import Diarization, DiarizationSegment, Segment
+from tapeback.models import Diarization, DiarizationSegment, Gap, Segment
 from tapeback.recorder import (
     ProcessingFailed,
     Recorder,
@@ -113,23 +113,8 @@ def stop_and_process(
             stereo_path, output_dir, settings, diarize=diarize, on_status=report
         )
 
-        audio_rel_path = f"{settings.attachments_dir}/{audio_dest.name}"
-
-        markdown = format_markdown(
-            segments=segments,
-            meta=TranscriptMeta(
-                session_name=session_name,
-                audio_rel_path=audio_rel_path,
-                duration_seconds=float(info.get("duration", 0.0)),
-                language=str(info.get("language", settings.language)),
-                partial=bool(info.get("partial")),
-                monitor_silent=bool(info.get("monitor_silent")),
-                gaps=tuple(gaps),
-                room_speakers=bool(info.get("room_speakers")),
-            ),
-        )
-
-        md_path = _save_note(markdown, info, settings, session_name, report)
+        meta = _note_meta(session_name, audio_dest, info, settings, tuple(gaps))
+        md_path = _save_note(format_markdown(segments, meta), info, settings, session_name, report)
 
         if live_transcriber is not None:
             remove_live_markdown(settings, output_dir.name)
@@ -169,27 +154,32 @@ def process_file(
                 audio_path, tmp_dir, settings, diarize=diarize, on_status=report
             )
 
-        audio_rel_path = f"{settings.attachments_dir}/{audio_dest.name}"
-
-        markdown = format_markdown(
-            segments=segments,
-            meta=TranscriptMeta(
-                session_name=name,
-                audio_rel_path=audio_rel_path,
-                duration_seconds=float(info.get("duration", 0.0)),
-                language=str(info.get("language", settings.language)),
-                partial=bool(info.get("partial")),
-                monitor_silent=bool(info.get("monitor_silent")),
-                room_speakers=bool(info.get("room_speakers")),
-            ),
-        )
-
-        md_path = _save_note(markdown, info, settings, name, report)
+        meta = _note_meta(name, audio_dest, info, settings)
+        md_path = _save_note(format_markdown(segments, meta), info, settings, name, report)
 
         if do_summarize:
             _maybe_summarize(md_path, settings, report)
 
     return md_path
+
+
+def _note_meta(
+    name: str,
+    audio: Path,
+    info: dict[str, str | float],
+    settings: Settings,
+    gaps: tuple[Gap, ...] = (),
+) -> TranscriptMeta:
+    return TranscriptMeta(
+        session_name=name,
+        audio_rel_path=f"{settings.attachments_dir}/{audio.name}",
+        duration_seconds=float(info["duration"]),
+        language=str(info["language"]),
+        partial=bool(info.get("partial")),
+        monitor_silent=bool(info.get("monitor_silent")),
+        gaps=gaps,
+        room_speakers=bool(info.get("room_speakers")),
+    )
 
 
 @contextlib.contextmanager
