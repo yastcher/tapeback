@@ -23,6 +23,8 @@ depends:
 
 recommends:
   - nvidia-utils-560
+  # Diarization on the GPU. ffmpeg brings it everywhere but on Ubuntu 22.04.
+  - libvulkan1
 
 contents:
   - src: ./build/opt/tapeback

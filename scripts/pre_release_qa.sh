@@ -10,8 +10,8 @@
 #   2. CRAP            — scripts/crap.py over the coverage the gate's pytest wrote
 #   3. e2e quality     — tests/test_e2e_quality.py on real audio and real models.
 #                        Needs the recordings in tests/data/, TAPEBACK_HF_TOKEN
-#                        in the project's .env for pyannote, read as tapeback
-#                        reads it, and ideally a GPU; takes minutes.
+#                        in the project's .env for the optional engine, pyannote,
+#                        read as tapeback reads it, and ideally a GPU; takes minutes.
 #   4. mutation        — scripts/mutation.sh: mutmut over the slice in [tool.mutmut],
 #                        from scratch, in a memory-capped scope; about an hour with
 #                        two workers

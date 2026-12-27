@@ -13,7 +13,7 @@ cd tapeback
 uv sync --group dev
 ```
 
-The dev group pulls in the optional extras (pyannote, torch, anthropic, openai,
+The dev group pulls in the optional extras (pyannote with torch, anthropic, openai,
 dbus-next) so the whole suite runs without further setup. Recording itself needs
 PulseAudio or PipeWire, but no test records anything.
 

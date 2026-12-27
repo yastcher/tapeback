@@ -12,7 +12,7 @@ depends=(
     'pulse-native-provider'
 )
 optdepends=(
-    'cuda: GPU-accelerated transcription and diarization'
+    'cuda: GPU-accelerated transcription'
 )
 makedepends=('python-pip')
 # The venv holds prebuilt wheels with no debug symbols to split out: with makepkg's

@@ -2,7 +2,7 @@
 pkgname=tapeback-diarize
 pkgver=0.12.0
 pkgrel=1
-pkgdesc="Speaker diarization support for tapeback (pyannote + PyTorch)"
+pkgdesc="pyannote for tapeback: more than eight speakers on one side of a call"
 arch=('any')
 url="https://github.com/yastcher/tapeback"
 license=('Apache-2.0')
@@ -15,7 +15,9 @@ install=tapeback-diarize.install
 
 package() {
     install -Dm644 /dev/stdin "$pkgdir/usr/share/doc/$pkgname/README" <<EOF
-tapeback-diarize: speaker diarization support for tapeback.
+tapeback-diarize: pyannote and PyTorch, for more than eight speakers on one side of a call.
+tapeback tells up to eight apart without this package. To use pyannote, set
+TAPEBACK_DIARIZE_ENGINE=pyannote and TAPEBACK_HF_TOKEN.
 Pip dependencies installed into /opt/tapeback/ venv by install hook.
 EOF
 }
