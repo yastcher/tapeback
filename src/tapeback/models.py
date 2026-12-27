@@ -49,7 +49,8 @@ class Diarization:
     segments: list[DiarizationSegment]
     voices: Mapping[str, tuple[float, ...]]
     engine: DiarizeEngine
-    # The share of the speech whose speaker is a guess: pyannote's clusters made people.
+    # The share of the speech that is anyone's: pyannote's clusters made people by a guess, or a
+    # voice the speech model heard no word of.
     unsure: float = 0.0
 
 

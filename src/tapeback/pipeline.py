@@ -7,8 +7,11 @@ import shutil
 import tempfile
 from collections.abc import Callable, Iterator
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING
+
+import numpy as np
 
 if TYPE_CHECKING:
     from tapeback.live import LiveTranscriber
@@ -31,11 +34,14 @@ from tapeback.audio import (
     get_channel_count,
     split_channels_16k,
 )
-from tapeback.channel import identify_user_speaker, load_stereo_channels
+from tapeback.channel import identify_user_speaker, load_stereo_channels, times_louder
 from tapeback.diarizer import (
+    Louder,
     SpeakersUnknown,
     assign_speakers,
+    drop_echo,
     find_speakers,
+    likely_echoes,
     merge_channel_segments,
 )
 from tapeback.formatter import TranscriptMeta, format_markdown
@@ -285,6 +291,9 @@ def process_stereo_file(
                 on_status("Diarizing speakers...")
                 with stage_timer("diarize", on_status):
                     found = _diarize(settings, monitor_16k, on_status)
+                    monitor_segments, found = drop_echo(
+                        monitor_segments, found, _louder(mic_raw, monitor_raw, raw_sr), on_status
+                    )
                     names = _known_speakers(found, on_status, room=room)
                     names, info["why_unnamed"] = name_only_voice(names, found, settings)
                     monitor_segments = assign_speakers(monitor_segments, found, names=names)
@@ -293,6 +302,9 @@ def process_stereo_file(
                 on_status("Diarizing room speakers...")
                 with stage_timer("diarize mic", on_status):
                     in_room = _diarize(settings, mic_16k, on_status)
+                    mic_segments, in_room = drop_echo(
+                        mic_segments, in_room, _louder(monitor_raw, mic_raw, raw_sr), on_status
+                    )
     except SpeakersUnknown as exc:
         _go_on_without_speakers(who, exc, info, on_status)
     if room:
@@ -431,6 +443,7 @@ def _maybe_diarize_segments(
     on_status("Diarizing speakers...")
     with stage_timer("diarize", on_status):
         found = _diarize(settings, mono_16k_path, on_status)
+        segments, found = drop_echo(segments, found, None, on_status)
         user_speaker = None
         if stereo_path is not None:
             user_speaker = identify_user_speaker(found.segments, stereo_path)
@@ -439,11 +452,19 @@ def _maybe_diarize_segments(
 
 def voices_of_recording(
     recording: Path, settings: Settings, on_status: StatusCallback = _noop_status
-) -> Diarization:
-    """The other side of a recording diarized as for its note."""
+) -> tuple[Diarization, set[str]]:
+    """The other side of a recording diarized as for its note, and the labels which are likely the
+    user's own echo. In a file of one channel there is nothing to tell them by."""
     with _working_folder() as tmp_dir:
         _mic_16k, monitor_16k = split_channels_16k(recording, tmp_dir)
-        return _diarize(settings, monitor_16k, on_status)
+        found = _diarize(settings, monitor_16k, on_status)
+    if not is_stereo(recording):
+        return found, set()
+    return found, likely_echoes(found.segments, _louder(*load_stereo_channels(recording)))
+
+
+def _louder(channel: np.ndarray, than: np.ndarray, sample_rate: int) -> Louder:
+    return partial(times_louder, channel=channel, than=than, sample_rate=sample_rate)
 
 
 def _diarize(settings: Settings, audio_path: Path, on_status: StatusCallback) -> Diarization:

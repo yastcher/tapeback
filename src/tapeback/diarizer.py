@@ -2,7 +2,7 @@
 
 import contextlib
 import wave
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 from itertools import groupby
 from pathlib import Path
@@ -13,12 +13,25 @@ from tapeback import const
 from tapeback.channel import classify_segment_by_channel, load_stereo_channels
 from tapeback.models import Diarization, DiarizationSegment, Segment, Word
 from tapeback.settings import Settings
+from tapeback.speaker_merge import own_speech, speech_share
+
+# A label is an echo when it has fewer words of its own a second than this, for people have two
+# at least, and an echo one in eight seconds at most...
+ECHO_WORDS_PER_SECOND = 0.5
+# ...and the other channel is this many times louder while it sounds: at most 1.2 under people on
+# recorded calls, and 12 under the user's own echo.
+ECHO_LOUDNESS = 4.0
+
+# How many times louder the other channel is while these last (channel.times_louder).
+type Louder = Callable[[Sequence[DiarizationSegment | Segment | Word]], float]
 
 __all__ = [
     "SpeakersUnknown",
     "assign_speakers",
     "consolidate_segments",
+    "drop_echo",
     "find_speakers",
+    "likely_echoes",
     "merge_channel_segments",
 ]
 
@@ -173,6 +186,118 @@ def _resegment_by_words(
             )
 
     return result if result else [(segment, None)]
+
+
+def drop_echo(
+    segments: list[Segment],
+    diarization: Diarization,
+    louder: Louder | None,
+    on_status: Callable[[str], None],
+) -> tuple[list[Segment], Diarization]:
+    """The words and the speakers without an echo: a label with hardly a word of its own under
+    which the other channel is much louder. `louder` is None in a mono recording.
+
+    The user's own voice comes back faintly from the other side. Nemotron takes it for a
+    person, and the few words heard in it are the user's, which the microphone has already. A
+    word is not the echo's when somebody else's turn holds it too, or when it is louder than
+    the user: that is an answer given over the echo. A label without a word goes as well, and
+    nothing of the note with it: a word between two turns must not land on it. It may have been
+    a person all the same, and so leaves a doubt (`unsure`). pyannote's speakers pass as they
+    are (ADR-023).
+    """
+    if diarization.engine == "pyannote" or not segments:
+        return segments, diarization
+    turns = diarization.segments
+    held = [
+        (1 if isinstance(span, Word) else len(span.text.split()), _holders(span, turns))
+        for segment in segments
+        for span in segment.words or [segment]
+    ]
+    speaking = {speaker for _, holders in held for speaker in holders}
+    echoes: set[str] = set()
+    if louder is not None:
+        while echo := _clearest_echo(turns, held, speaking - echoes, echoes, louder):
+            speaker, seconds, own, times = echo
+            echoes.add(speaker)
+            on_status(
+                f"Left out {speaker} as an echo: {own / seconds:.2f} words a second over "
+                f"{seconds:.0f} s, and the other channel is {times:.0f} times louder meanwhile."
+            )
+        if echoes:
+            segments = _without_echo(segments, turns, echoes, louder)
+    kept = [turn for turn in turns if turn.speaker in speaking - echoes]
+    wordless = {turn.speaker for turn in turns} - speaking
+    if louder is not None:
+        wordless -= likely_echoes(turns, louder)
+    return segments, replace(diarization, segments=kept, unsure=speech_share(turns, wordless))
+
+
+def _clearest_echo(
+    turns: list[DiarizationSegment],
+    held: list[tuple[int, set[str]]],
+    speakers: set[str],
+    echoes: set[str],
+    louder: Louder,
+) -> tuple[str, float, int, float] | None:
+    """The echo that sounds alone the longest, of these speakers: who, how long, with how many
+    words of its own, and how many times louder the other channel is.
+
+    `echoes` are set aside already, and so the next is looked for: somebody who only ever spoke
+    over the user has hardly a moment of their own until the echo under it is gone.
+    """
+    left = [turn for turn in turns if turn.speaker not in echoes]
+    found = []
+    for speaker in sorted(speakers):
+        alone = _alone(left, speaker)
+        seconds = sum(turn.end - turn.start for turn in alone)
+        own = sum(words for words, holders in held if holders - echoes == {speaker})
+        if own < ECHO_WORDS_PER_SECOND * seconds and (times := louder(alone)) >= ECHO_LOUDNESS:
+            found.append((speaker, seconds, own, times))
+    return max(found, key=lambda echo: echo[1], default=None)
+
+
+def _alone(turns: list[DiarizationSegment], speaker: str) -> list[DiarizationSegment]:
+    """Where a speaker talks and nobody else does: over an echo, somebody's answer is loud."""
+    return [DiarizationSegment(speaker, start, end) for start, end in own_speech(turns, speaker)]
+
+
+def _holders(span: Word | Segment, turns: list[DiarizationSegment]) -> set[str]:
+    """Everyone who is speaking at some moment of a word, which may have no length."""
+    return {
+        turn.speaker
+        for turn in turns
+        if turn.start <= span.start < turn.end or span.start < turn.start < span.end
+    }
+
+
+def _without_echo(
+    segments: list[Segment], turns: list[DiarizationSegment], echoes: set[str], louder: Louder
+) -> list[Segment]:
+    """The segments without the echoes' words, and without those nothing is left of."""
+
+    def echoed(span: Word | Segment) -> bool:
+        holders = _holders(span, turns)
+        return bool(holders) and holders <= echoes and louder([span]) > 1
+
+    result = []
+    for segment in segments:
+        if not segment.words:
+            result += [] if echoed(segment) else [segment]
+            continue
+        words = [word for word in segment.words if not echoed(word)]
+        if len(words) == len(segment.words):
+            result.append(segment)
+        elif words:
+            text = "".join(word.word for word in words).strip()
+            result.append(replace(segment, words=words, text=text))
+    return result
+
+
+def likely_echoes(turns: list[DiarizationSegment], louder: Louder) -> set[str]:
+    """The speakers under whom the other channel is much louder. That is the user's own voice as a
+    rule, and there are no words here to tell it by: a quiet person may be among them."""
+    speakers = {turn.speaker for turn in turns}
+    return {who for who in speakers if louder(_alone(turns, who)) >= ECHO_LOUDNESS}
 
 
 def _run_seconds(words: list[Word]) -> float:

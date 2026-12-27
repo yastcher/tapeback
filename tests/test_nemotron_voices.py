@@ -23,6 +23,7 @@ from tests.calls import (
     lines,
     process,
     said,
+    talk,
     two_long_speeches,
     voice,
 )
@@ -116,6 +117,78 @@ def test_a_voice_learned_from_a_note_is_named_in_the_next(runner, vault_env, nem
         "[00:00:02] **Boris:** I will start with the numbers.",
         "[00:00:20] **Ann:** And I with the plan.",
     ]
+
+
+def test_the_users_own_echo_is_not_learned_as_somebody(runner, vault_env, nemotron, tmp_path):
+    """Ann puts a word in at the start of two long stories. A line of the note lasts until the
+    next one, so the user's echo fills most of hers."""
+    talk = [(0.0, 0.8), (2.1, 11.6), (11.8, 12.6), (13.9, 23.4)]
+    hers = [(0.9, 2.0, "Do tell."), (12.7, 13.8, "Go on."), (23.6, 38.8, "Now let me tell you.")]
+    audio = record(
+        tmp_path / "call.wav",
+        39.0,
+        [(start, end, "Me", LOUD) for start, end in talk],
+        [(start, end, "Me", 0.03) for start, end in talk]
+        + [(start, end, "Ann", LOUD) for start, end, _ in hers],
+    )
+    stories = [said((0.0, 11.6, "It began in May.")), said((11.8, 23.4, "Then came June."))]
+    process(runner, audio, stories, [said(words) for words in hers])
+    whose = [line.split("**")[1] for line in lines(vault_env)]
+    assert whose == ["You:", "Speaker 1:", "You:", "Speaker 1:", "Speaker 1:"]
+
+    learned = runner.invoke(
+        cli, ["voices", "learn", str(vault_env / "meetings" / f"{SESSION}.md"), "Speaker 1=Ann"]
+    )
+
+    assert learned.exit_code == 0, learned.output + repr(learned.exception)
+    (ann,) = load_profiles()
+    assert float(np.dot(ann.samples[0].vector, voice("Ann", tmp_path))) > 0.99
+
+
+def test_a_quiet_person_does_not_get_somebody_elses_voice(runner, vault_env, nemotron, tmp_path):
+    """People talk beside the microphone while Ann speaks quietly, and by loudness alone she is
+    the user's echo. The last word of Boris's lies within the second her line begins at."""
+    audio = record(
+        tmp_path / "call.wav",
+        39.0,
+        [(0.0, 2.0, "Me", LOUD), (20.7, 38.5, "Me", LOUD)],
+        [(2.0, 20.6, "Boris", LOUD), (20.7, 38.5, "Ann", 0.1)],
+    )
+    plans = "And I will tell you all about the plans we have."
+    process(runner, audio, [MINE], [said((2.0, 20.6, "Numbers.")), talk(20.7, 38.5, plans)])
+    assert lines(vault_env)[1:] == [
+        "[00:00:02] **Speaker 1:** Numbers.",
+        f"[00:00:20] **Speaker 2:** {plans}",
+    ]
+    note = vault_env / "meetings" / f"{SESSION}.md"
+
+    learned = runner.invoke(cli, ["voices", "learn", str(note), "Speaker 2=Ann"])
+
+    assert learned.exit_code == 1
+    assert (
+        "Not learned, Ann: the voice in their lines is heard longer in Speaker 1's."
+        in learned.output
+    )
+    assert not profiles_path().exists()
+
+
+def test_speech_over_the_echo_does_not_make_a_voice_longer(runner, vault_env, nemotron, tmp_path):
+    """Ann's voice is made of the seven seconds she spoke alone, not of the thirteen spoken over
+    the user's echo as well."""
+    audio = record(
+        tmp_path / "call.wav",
+        27.0,
+        [(10.0, 26.5, "Me", LOUD)],
+        [(2.0, 9.0, "Ann", LOUD), (10.0, 26.5, "Me", 0.03), (12.0, 25.0, "Ann", LOUD)],
+    )
+    hers = [said((2.0, 9.0, "The report is ready.")), said((12.0, 25.0, "No, no, no."))]
+    process(runner, audio, [said((10.0, 26.5, "Then we ship."))], hers)
+    note = vault_env / "meetings" / f"{SESSION}.md"
+
+    learned = runner.invoke(cli, ["voices", "learn", str(note), "Speaker 1=Ann"])
+
+    assert learned.exit_code == 1
+    assert "Not learned, Ann: their voice is made of 6 s of speech" in learned.output
 
 
 @pytest.mark.parametrize("kind", ["wav", "flac"])

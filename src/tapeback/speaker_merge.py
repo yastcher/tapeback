@@ -65,17 +65,20 @@ def merge_speakers_by_voice(diarization: Diarization) -> list[DiarizationSegment
 def guessed_share(diarization: Diarization) -> float:
     """How much of the speech merge_speakers_by_voice gave to a speaker by a lesser likeness than
     one person's, or dropped, from 0 to 1: it may be anyone's."""
-    label, voices, speech = (
-        _labels(diarization),
-        _voices(diarization),
-        _speech(diarization.segments),
-    )
-    guessed = sum(
-        speech[cluster]
+    label, voices = _labels(diarization), _voices(diarization)
+    guessed = [
+        cluster
         for cluster, owner in label.items()
         if owner != cluster and (owner is None or not _same_voice(cluster, owner, voices))
-    )
-    return guessed / total if (total := sum(speech.values())) else 0.0
+    ]
+    return speech_share(diarization.segments, guessed)
+
+
+def speech_share(segments: Iterable[DiarizationSegment], speakers: Iterable[str]) -> float:
+    """How much of the speech is theirs, from 0 to 1."""
+    speech = _speech(segments)
+    total = sum(speech.values())
+    return sum(speech[speaker] for speaker in speakers) / total if total else 0.0
 
 
 def _labels(diarization: Diarization) -> dict[str, str | None]:

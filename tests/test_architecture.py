@@ -59,7 +59,7 @@ MAX_LINES = 500
 # Files already over the limit, each capped at its size on 2026-10-29: one may shrink,
 # never grow past its cap, and leaves the list once it is under the limit.
 LONG_FILES = {
-    "tests/fixtures.py": 1016,
+    "tests/fixtures.py": 1014,
     "tests/test_cli.py": 659,
     "tests/test_diarizer.py": 750,
     "tests/test_stt_openai.py": 663,

@@ -101,6 +101,34 @@ def test_people_in_one_room_are_told_apart_too(runner, vault_env, nemotron, tmp_
     assert "\nroom_speakers: true\n---\n" in note(vault_env)
 
 
+def test_a_word_said_over_the_loudspeaker_is_the_rooms(
+    runner, vault_env, nemotron, tmp_path, monkeypatch
+):
+    """The microphone, taken as it is, hears Cyril from the loudspeaker. He began first, and what
+    Ann says over him is hers all the same."""
+    monkeypatch.setenv("TAPEBACK_GATE_MIC_SILENCE", "false")
+    ann = [(0.0, 2.0, "Ann", LOUD), (10.0, 11.5, "Ann", LOUD), (22.5, 24.0, "Ann", LOUD)]
+    audio = record(
+        tmp_path / "loudspeaker.wav",
+        24.5,
+        [*ann, (2.5, 22.0, "Cyril", 0.04)],
+        [(2.5, 22.0, "Cyril", 0.3)],
+    )
+    room = [said((0.0, 2.0, "Go on.")), said((10.0, 11.5, "Wait.")), said((22.5, 24.0, "Fine."))]
+
+    result = process(
+        runner, audio, room, [said((2.5, 22.0, "It is a long story."))], "--diarize-mic"
+    )
+
+    assert lines(vault_env) == [
+        "[00:00:00] **Room 1:** Go on.",
+        "[00:00:02] **Speaker 1:** It is a long story.",
+        "[00:00:10] **Room 1:** Wait.",
+        "[00:00:22] **Room 1:** Fine.",
+    ]
+    assert "Left out SPEAKER_01 as an echo" in result.output
+
+
 @pytest.mark.parametrize(
     ("until", "labels"),
     [(7.4, ["Ann", "Speaker 1", "Ann"]), (8.0, ["Speaker 1", "Speaker 2", "Speaker 1"])],
@@ -122,6 +150,31 @@ def test_a_name_given_in_advance_goes_to_the_only_speaker(
 
     assert [line.split("**")[1] for line in lines(vault_env)[1:]] == [f"{x}:" for x in labels]
     assert ("other side is not used: more than one" in result.output) == ("Ann" not in labels)
+
+
+@pytest.mark.usefixtures("nemotron")
+@pytest.mark.parametrize(
+    ("second", "level", "label"),
+    [("Boris", LOUD, "Speaker 1"), ("Me", 0.03, "Ann")],
+    ids=["a person", "the user's echo"],
+)
+def test_a_name_given_in_advance_minds_a_voice_without_words(
+    runner, vault_env, tmp_path, second, level, label
+):
+    """Boris speaks a language the model writes nothing of, and the name may well be his."""
+    audio = record(
+        tmp_path / "call.wav",
+        12.0,
+        [(0.0, 5.0, "Me", LOUD)],
+        [(0.5, 5.5, second, level), (6.0, 11.5, "Ann", LOUD)],
+    )
+    mine, hers = said((0.0, 5.0, "Shall we start?")), said((6.0, 11.5, "We ship on Friday."))
+
+    result = process(runner, audio, [mine], [hers], "--with", "Ann")
+
+    assert lines(vault_env)[1:] == [f"[00:00:06] **{label}:** We ship on Friday."]
+    doubt = "other side is not used: some of the speech there may be somebody else's."
+    assert (doubt in result.output) == (second == "Boris")
 
 
 def test_words_where_the_engine_hears_nobody_are_the_other_sides(
@@ -181,6 +234,53 @@ def test_a_doubtful_word_stays_marked_under_its_speaker(runner, vault_env, nemot
     assert lines(vault_env)[1:] == [
         "[00:00:02] **Speaker 1:** The *report* is ready.",
         "[00:00:05] **Speaker 2:** Then we ship on Friday.",
+    ]
+
+
+def test_an_echo_is_not_a_person(runner, vault_env, nemotron, tmp_path):
+    """Scenario: the user's own voice comes back faintly, almost without words."""
+    audio = record(
+        tmp_path / "call.wav",
+        33.0,
+        [(6.0, 28.0, "Me", LOUD)],
+        [(0.0, 5.0, "Ann", LOUD), (6.5, 28.5, "Me", 0.03), (29.0, 32.0, "Ann", LOUD)],
+    )
+    mine = said((6.0, 16.0, "It is a long story,"), (16.0, 28.0, "so bear with me."))
+    theirs = [
+        said((0.0, 5.0, "How did it go?"), (16.5, 17.0, "bear")),
+        said((29.0, 32.0, "I see.")),
+    ]
+
+    result = process(runner, audio, [mine], theirs)
+
+    assert lines(vault_env) == [
+        "[00:00:00] **Speaker 1:** How did it go?",
+        "[00:00:06] **You:** It is a long story, so bear with me.",
+        "[00:00:29] **Speaker 1:** I see.",
+    ]
+    assert (
+        "Left out SPEAKER_01 as an echo: 0.05 words a second over 22 s, and the other channel "
+        "is 16 times louder meanwhile."
+    ) in result.output
+
+
+def test_an_answer_over_the_echo_reaches_the_note(runner, vault_env, nemotron, tmp_path):
+    """The user talks on, their voice comes back faintly, and Ann objects over both."""
+    audio = record(
+        tmp_path / "call.wav",
+        40.0,
+        [(0.0, 25.0, "Me", LOUD)],
+        [(0.5, 25.5, "Me", 0.03), (10.0, 12.0, "Ann", LOUD), (27.0, 39.0, "Ann", LOUD)],
+    )
+    mine = said((0.0, 9.0, "I would move the release"), (13.0, 25.0, "to Friday."))
+    hers = [said((10.0, 12.0, "Not Friday!")), said((27.0, 39.0, "As I said, Monday."))]
+
+    process(runner, audio, [mine], hers)
+
+    assert lines(vault_env) == [
+        "[00:00:00] **You:** I would move the release to Friday.",
+        "[00:00:10] **Speaker 1:** Not Friday!",
+        "[00:00:27] **Speaker 1:** As I said, Monday.",
     ]
 
 

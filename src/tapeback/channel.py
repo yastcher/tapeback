@@ -1,7 +1,7 @@
 """Stereo channel analysis — RMS energy, silence detection, speaker identification."""
 
 import wave
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from itertools import pairwise
 from math import ceil
 from pathlib import Path
@@ -422,11 +422,32 @@ def classify_segment_by_channel(
     return None
 
 
+def times_louder(
+    spans: Iterable[DiarizationSegment | Segment | Word],
+    channel: np.ndarray,
+    than: np.ndarray,
+    sample_rate: int,
+) -> float:
+    """How many times louder one channel is than the other while the spans last; 0 when none
+    of them lies inside the recording."""
+    loud = quiet = 0.0
+    samples = 0
+    for span in spans:
+        start, end = _heard(span) if isinstance(span, Word) else (span.start, span.end)
+        first, last = max(0, int(start * sample_rate)), max(0, int(end * sample_rate))
+        loud += float(np.sum(_squared_samples(channel[first:last])))
+        quiet += float(np.sum(_squared_samples(than[first:last])))
+        samples += len(channel[first:last])
+    if not samples:
+        return 0.0
+    return (loud / samples) ** 0.5 / ((quiet / samples) ** 0.5 + const.CHANNEL_EPSILON)
+
+
 def identify_user_speaker(
     diarization_segments: list[DiarizationSegment],
     stereo_wav: Path,
 ) -> str | None:
-    """Determine which pyannote speaker is the user (mic channel).
+    """Determine which diarized speaker is the user (mic channel).
 
     Compares RMS energy on mic (left) vs monitor (right) channel
     for each speaker's segments. The speaker with the highest
@@ -450,32 +471,12 @@ def identify_user_speaker(
     mic_channel = np.ascontiguousarray(interleaved[:, 0])  # left = mic
     monitor_channel = np.ascontiguousarray(interleaved[:, 1])  # right = monitor
 
-    ratios: dict[str, float] = {}
-
-    for speaker in speakers:
-        speaker_segs = [s for s in diarization_segments if s.speaker == speaker]
-
-        mic_energy = 0.0
-        monitor_energy = 0.0
-        total_frames = 0
-
-        for seg in speaker_segs:
-            start_frame = max(0, min(int(seg.start * sample_rate), len(mic_channel)))
-            end_frame = max(0, min(int(seg.end * sample_rate), len(mic_channel)))
-
-            if end_frame <= start_frame:
-                continue
-
-            mic_energy += float(np.sum(_squared_samples(mic_channel[start_frame:end_frame])))
-            monitor_energy += float(
-                np.sum(_squared_samples(monitor_channel[start_frame:end_frame]))
-            )
-            total_frames += end_frame - start_frame
-
-        if total_frames > 0:
-            mic_rms = (mic_energy / total_frames) ** 0.5
-            monitor_rms = (monitor_energy / total_frames) ** 0.5
-            ratios[speaker] = mic_rms / (monitor_rms + const.CHANNEL_EPSILON)
+    turns = {who: [s for s in diarization_segments if s.speaker == who] for who in speakers}
+    ratios = {
+        who: ratio
+        for who, theirs in turns.items()
+        if (ratio := times_louder(theirs, mic_channel, monitor_channel, sample_rate))
+    }
 
     if not ratios:
         return None

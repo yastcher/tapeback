@@ -25,6 +25,13 @@ def said(*words: tuple[float, float, str]) -> tuple:
     return words[0][0], words[-1][1], text, list(words)
 
 
+def talk(start: float, end: float, text: str) -> tuple:
+    """A Whisper segment of these words, one after another."""
+    words = text.split()
+    share = (end - start) / len(words)
+    return said(*((start + n * share, start + (n + 1) * share, w) for n, w in enumerate(words)))
+
+
 def process(runner, audio: Path, mic: list, monitor: list, *args: str):
     model = mock_whisper_by_channel(mic, monitor)
     with patch("tapeback.transcriber.WhisperModel", return_value=model):

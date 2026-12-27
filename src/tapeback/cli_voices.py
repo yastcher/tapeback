@@ -112,7 +112,7 @@ def learn(note: Path, renames: tuple[str, ...]) -> None:
         raise click.ClickException(str(exc)) from exc
 
     try:
-        there = voices_of_recording(settings.vault_path / recording, settings, _status)
+        there, echoes = voices_of_recording(settings.vault_path / recording, settings, _status)
     except SpeakersUnknown as exc:
         raise click.ClickException(f"The speakers are not told apart: {exc}.") from exc
     lines = {
@@ -125,10 +125,11 @@ def learn(note: Path, renames: tuple[str, ...]) -> None:
     named = {label for label in lines if label in names}
     heard, missed = voices_for_names(
         {label: lines[label] for label in named},
-        there.segments,
+        [turn for turn in there.segments if turn.speaker not in echoes],
         there.voices,
         others={label: lines[label] for label in lines.keys() - named},
     )
+    # A voice is made of every turn there was, the echo's among them.
     found, scraps = worth_learning(heard, there.segments)
     for name in [n for n, label in found.items() if is_unlike(n, there.voices[label])]:
         del found[name]
