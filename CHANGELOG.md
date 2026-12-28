@@ -35,6 +35,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **A side that was not recorded at all was noticed only at the stop.** The sound server can give a recorder nothing, not even silence. After 10 seconds the terminal now says so, with the command that may bring the sound back, and the note says what was not recorded, up to the stop.
 - **The two sides of a call could stand seconds apart in the note.** A device that woke up late, or a break in its sound, moved all its later words earlier. What each side said now stands where it was heard.
 - **Words went missing from stereo notes, about one in a hundred:** Whisper gives some words no length, and the silence filter took them for silence. "Not on Friday" could become "not Friday". In a mono recording such a word could stand under the next speaker.
+- **Ctrl+C while Whisper transcribes keeps what it has heard by then.** The note came out without a word, and a Whisper that ran out of memory half-way left no note at all. Now the note has everything up to that moment, and your side of the call too when only the other one broke off.
 - A phrase Whisper gave without its words is no longer lost when the same person speaks right before or after it.
 - Your own voice coming back faintly from the other side is no longer a speaker in the note.
 - `tapeback process` that fails or is stopped with Ctrl+C no longer leaves a copy of the meeting's sound in `/tmp`.

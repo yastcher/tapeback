@@ -65,8 +65,8 @@ class Transducer:
         with wave.open(str(audio_path), "rb") as wav:
             duration = wav.getnframes() / wav.getframerate()
 
-        def run_on(device: str) -> tuple[list[Word], float | None]:
-            """The words, and how many seconds were speech; None when the run stopped early."""
+        def run_on(device: str) -> tuple[list[Word], dict[str, float | bool]]:
+            """The words, and how the run ended."""
             words: list[Word] = []
             progress = ProgressReporter(stage, duration, on_status)
 
@@ -80,7 +80,7 @@ class Transducer:
                 )
             except KeyboardInterrupt:
                 on_status(f"Interrupted during '{stage}': keeping the {len(words)} words heard.")
-                return words, None
+                return words, {"partial": True, "interrupted": True}
             except _engine.EngineFailed as exc:
                 if device == "gpu" or not words:
                     raise
@@ -88,17 +88,13 @@ class Transducer:
                     f"Warning: transcription stopped early, keeping the {len(words)} words "
                     f"heard: {exc}"
                 )
-                return words, None
+                return words, {"partial": True}
             self.device = "cuda" if device == "gpu" else device
-            return words, answer["speech"]
+            return words, {"speech": answer["speech"], "partial": False}
 
-        words, speech = _engine.card_then_cpu(self._engine, self._settings, on_status, run_on)
-        return segments_of(words), {
-            "language": self._language(words),
-            "duration": duration,
-            "speech": speech or 0.0,
-            "partial": speech is None,
-        }
+        words, end = _engine.card_then_cpu(self._engine, self._settings, on_status, run_on)
+        language = self._language(words)
+        return segments_of(words), {"language": language, "duration": duration, "speech": 0.0} | end
 
     def _language(self, words: list[Word]) -> str:
         """The pinned one. Else the alphabet, which tells Russian from English and no more."""

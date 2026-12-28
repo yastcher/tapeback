@@ -11,14 +11,18 @@ back is for the process to end.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import subprocess
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from tapeback._session import interrupts_held
 from tapeback._worker import (
+    EVENT_DONE,
     EVENT_ERROR,
     EVENT_INFO,
     EVENT_SEGMENT,
@@ -101,6 +105,49 @@ class IsolatedWhisper:
         )
 
 
+def _event(line: str) -> dict[str, Any]:
+    """Empty for anything the worker's dependencies printed to stdout: not ours to interpret, but
+    not worth failing over either."""
+    event = None
+    with contextlib.suppress(ValueError):
+        event = json.loads(line)
+    return event if isinstance(event, dict) else {}
+
+
+def _listen(stdout: Iterable[str], lines: list[str], on_status: Callable[[str], None]) -> None:
+    """Each line is kept before it is read: Ctrl+C in between would lose a phrase."""
+    for line in stdout:
+        lines.append(line)
+        event = _event(line)
+        if event.get("type") == EVENT_STATUS:
+            on_status(event["message"])
+
+
+@dataclass
+class _Heard:
+    """What the worker has said of the channel."""
+
+    segments: list[Segment] = field(default_factory=list)
+    info: dict[str, Any] = field(default_factory=dict)
+    done: bool = False
+    error: str | None = None
+
+
+def _heard(lines: Iterable[str]) -> _Heard:
+    heard = _Heard()
+    for event in map(_event, lines):
+        kind = event.get("type")
+        if kind == EVENT_INFO:
+            heard.segments, heard.info = [], event["data"]
+        elif kind == EVENT_SEGMENT:
+            heard.segments.append(_to_segment(event["data"]))
+        elif kind == EVENT_DONE:
+            heard.done = True
+        elif kind == EVENT_ERROR:
+            heard.error = event["message"]
+    return heard
+
+
 def transcribe_isolated(
     audio_path: Path,
     settings: Settings,
@@ -124,11 +171,6 @@ def transcribe_isolated(
             "language_override": language_override,
         }
     )
-
-    segments: list[Segment] = []
-    info: dict[str, Any] = {}
-    error: str | None = None
-
     process = subprocess.Popen(
         worker_command("tapeback._worker"),
         stdin=subprocess.PIPE,
@@ -141,52 +183,34 @@ def transcribe_isolated(
         stop_process(process)
         raise WorkerFailed("transcription worker pipes were not created")
 
+    lines: list[str] = []
     try:
         stdin.write(job)
         stdin.close()
-
-        for line in stdout:
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                event = json.loads(line)
-            except ValueError:
-                # Anything the worker's dependencies printed to stdout. Not ours to
-                # interpret, but not worth failing over either.
-                continue
-            kind = event.get("type")
-            if kind == EVENT_STATUS:
-                on_status(event["message"])
-            elif kind == EVENT_SEGMENT:
-                segments.append(_to_segment(event["data"]))
-            elif kind == EVENT_INFO:
-                info = event["data"]
-            elif kind == EVENT_ERROR:
-                error = event["message"]
+        _listen(stdout, lines, on_status)
     except KeyboardInterrupt:
-        stop_process(process)
-        on_status(f"Interrupted — keeping the {len(segments)} segments the worker sent.")
-        info = dict(info)
-        info["partial"] = True
-        return segments, info
+        with contextlib.suppress(KeyboardInterrupt), interrupts_held():  # again means the same
+            stop_process(process)
+            _listen(stdout, lines, on_status)  # what was on its way
+        heard = _heard(lines)
+        on_status(f"Interrupted — keeping the {len(heard.segments)} segments the worker sent.")
+        return heard.segments, heard.info | {"partial": True, "interrupted": True}
     finally:
         stop_process(process)
         stdout.close()
 
-    if info:
-        return segments, info
+    heard = _heard(lines)
+    if heard.done:
+        return heard.segments, heard.info | {"partial": False}
 
-    # No info event means the worker never finished. Segments already received are
-    # still worth keeping — this is the out-of-memory path the isolation exists for.
-    if segments:
-        on_status(
-            f"Worker stopped early ({error or f'exit code {process.returncode}'}) — "
-            f"keeping the {len(segments)} segments it produced."
-        )
-        return segments, {"partial": True, "language": "", "duration": 0.0}
-
-    raise WorkerFailed(error or f"transcription worker exited with code {process.returncode}")
+    why = heard.error or f"transcription worker exited with code {process.returncode}"
+    if not heard.segments:
+        raise WorkerFailed(why)
+    # Still worth keeping: this is the out-of-memory path the isolation exists for.
+    on_status(
+        f"Worker stopped early ({why}) — keeping the {len(heard.segments)} segments it produced."
+    )
+    return heard.segments, heard.info | {"partial": True}
 
 
 def stop_process(process: subprocess.Popen[Any]) -> None:

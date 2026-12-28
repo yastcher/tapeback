@@ -210,7 +210,7 @@ def test_second_interrupt_still_propagates(settings, gpu_ready):
         # A later interrupt (e.g. during saving) is a fresh one and must not be eaten.
         instance.transcribe.return_value = (_double_interrupt(), _info())
         with (
-            patch("tapeback._whisper.Whisper._collect_segments", side_effect=KeyboardInterrupt),
+            patch("tapeback._whisper.Whisper.transcribe", side_effect=KeyboardInterrupt),
             pytest.raises(KeyboardInterrupt),
         ):
             transcriber.transcribe(Path("/fake/audio.wav"))

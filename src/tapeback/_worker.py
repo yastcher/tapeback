@@ -10,8 +10,8 @@ Nothing reachable from Python can release it. A separate process can simply die,
 the kernel reclaims the device memory with it.
 
 The protocol is deliberately plain text so the parent can keep whatever arrived before
-a crash: every segment is a complete line, so a worker killed mid-run still leaves the
-parent holding everything it had decoded.
+a crash: every segment is a complete line, sent as soon as it is decoded, so a worker killed
+mid-run still leaves the parent holding everything it had decoded.
 """
 
 from __future__ import annotations
@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any
 
 from tapeback._stt_models import WHISPER_SETTINGS
+from tapeback.models import Segment
 
 # Settings the worker needs. An explicit list, not the whole model: credentials have no
 # business crossing into a process that only transcribes audio.
@@ -38,8 +39,11 @@ WORKER_SETTINGS = (
 )
 
 EVENT_STATUS = "status"
-EVENT_SEGMENT = "segment"
+# The language and duration of the channel, before its segments. A second one opens them anew:
+# CUDA failed half-way, and the CPU began from the start.
 EVENT_INFO = "info"
+EVENT_SEGMENT = "segment"
+EVENT_DONE = "done"
 EVENT_ERROR = "error"
 
 
@@ -53,7 +57,7 @@ def emit(stream: Any, event: str, **payload: Any) -> None:
     stream.flush()
 
 
-def _segment_payload(segment: Any) -> dict[str, Any]:
+def _segment_payload(segment: Segment) -> dict[str, Any]:
     words = None
     if segment.words:
         words = [
@@ -79,15 +83,17 @@ def run_job(job: dict[str, Any], stdout: Any) -> int:
     whisper = Whisper(Settings(**job["settings"]))
     emit(stdout, EVENT_STATUS, message=whisper.describe())
 
-    segments, info = whisper.transcribe(
+    for said in whisper.hear(
         Path(job["audio_path"]),
         stage=job.get("stage", "transcribe"),
         on_status=lambda message: emit(stdout, EVENT_STATUS, message=message),
         language_override=job.get("language_override"),
-    )
-    for segment in segments:
-        emit(stdout, EVENT_SEGMENT, data=_segment_payload(segment))
-    emit(stdout, EVENT_INFO, data=info)
+    ):
+        if isinstance(said, Segment):
+            emit(stdout, EVENT_SEGMENT, data=_segment_payload(said))
+        else:
+            emit(stdout, EVENT_INFO, data=said)
+    emit(stdout, EVENT_DONE)
     return 0
 
 
@@ -100,9 +106,7 @@ def main() -> int:
         return 2
     try:
         return run_job(job, sys.stdout)
-    except KeyboardInterrupt:
-        # The parent already has every segment emitted so far; say so and leave.
-        emit(sys.stdout, EVENT_STATUS, message="Worker interrupted")
+    except KeyboardInterrupt:  # the parent has every segment, and says so
         return 130
     except BaseException as exc:  # the process boundary: report, never traceback
         emit(sys.stdout, EVENT_ERROR, message=f"{type(exc).__name__}: {exc}")

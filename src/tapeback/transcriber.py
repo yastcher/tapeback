@@ -3,12 +3,14 @@ other, and what is kept when the user stops it half-way."""
 
 import sys
 import time
+import wave
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Protocol
 
 from tapeback import _resume, const
-from tapeback._isolated import IsolatedWhisper
+from tapeback._engine import EngineFailed
+from tapeback._isolated import IsolatedWhisper, WorkerFailed
 from tapeback._stt_models import ENGINE_MODELS
 from tapeback._timing import stage_timer
 from tapeback._transducer import Transducer
@@ -78,6 +80,9 @@ class Transcriber:
         segments, info = self._model.transcribe(
             audio_path, stage=stage, on_status=on_status, language_override=language_override
         )
+        if "duration" not in info:  # stopped before the model said a thing about the channel
+            with wave.open(str(audio_path), "rb") as wav:
+                info |= {"language": "unknown", "duration": wav.getnframes() / wav.getframerate()}
         if not segments and not info.get("partial"):
             print("Warning: No speech detected in audio", file=sys.stderr)
         self._store_resume(key, segments, info)
@@ -135,19 +140,24 @@ class Transcriber:
 
         mic_segments: list[Segment] = []
         mic_info: dict[str, str | float | bool] = {}
-        if monitor_info.get("partial"):
+        if monitor_info.get("interrupted"):
             # Ctrl+C means stop, not "stop this channel". Starting the second one would
             # make the user interrupt twice; the monitor's work is already kept.
             on_status("Skipping the mic channel — transcription was interrupted.")
         else:
             self._pace(on_status)
-            with stage_timer("transcribe mic", on_status):
-                mic_segments, mic_info = self.transcribe(
-                    mic_16k,
-                    stage="transcribe mic",
-                    on_status=on_status,
-                    language_override=mic_language,
-                )
+            try:
+                with stage_timer("transcribe mic", on_status):
+                    mic_segments, mic_info = self.transcribe(
+                        mic_16k,
+                        stage="transcribe mic",
+                        on_status=on_status,
+                        language_override=mic_language,
+                    )
+            except (EngineFailed, WorkerFailed) as exc:
+                if not monitor_info.get("partial"):
+                    raise  # the next run finds the whole monitor in the cache
+                on_status(f"Warning: your side is not transcribed: {exc}")
 
         # Assign speaker="You" to mic segments
         mic_segments = [
@@ -164,7 +174,7 @@ class Transcriber:
         # Pick info from channel with more speech
         mic_speech = sum(s.end - s.start for s in mic_segments)
         monitor_speech = sum(s.end - s.start for s in monitor_segments)
-        info = mic_info if mic_speech >= monitor_speech else monitor_info
+        info = mic_info if mic_info and mic_speech >= monitor_speech else monitor_info
         # Partiality belongs to the run, not to whichever channel happened to be
         # picked for its language — a transcript missing one channel is partial.
         info = dict(info)

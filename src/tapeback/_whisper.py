@@ -3,7 +3,7 @@
 import locale
 import os
 import sys
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -29,6 +29,8 @@ locale.setlocale(locale.LC_MESSAGES, "C")
 
 
 DOWNLOADING = "Downloading the speech model {}, once..."
+
+type Info = dict[str, str | float | bool]  # of a channel: its language, its duration in seconds
 
 
 def _to_stderr(message: str) -> None:
@@ -202,41 +204,78 @@ class Whisper:
         stage: str,
         on_status: Callable[[str], None],
         language_override: str | None = None,
-    ) -> tuple[list[Segment], dict[str, str | float | bool]]:
-        """The words of one channel, and what the model says of it: language, duration, partial.
+    ) -> tuple[list[Segment], Info]:
+        """The words of one channel, and what is known of it: language, duration, and whether it is
+        only a part.
 
-        Falls back to CPU if CUDA fails — either when calling transcribe()
-        (eager language detection raises before yielding) or while iterating
-        the segment generator.
-
-        Progress is reported through ``on_status`` as the segment generator is
-        consumed, so a long run shows movement instead of a single opening line.
+        Ctrl+C is not raised again: what was heard by then is returned, since transcription can run
+        for hours. A later one still stops the process.
         """
+        segments: list[Segment] = []
+        info: Info = {}
+        try:
+            for said in self.hear(
+                audio_path, stage=stage, on_status=on_status, language_override=language_override
+            ):
+                if isinstance(said, Segment):
+                    segments.append(said)
+                else:
+                    segments, info = [], said
+        except KeyboardInterrupt:
+            on_status(
+                f"Interrupted during '{stage}' — keeping the {len(segments)} "
+                "segments decoded so far."
+            )
+            return segments, info | {"partial": True, "interrupted": True}
+        return segments, info | {"partial": False}
+
+    def hear(
+        self,
+        audio_path: Path,
+        *,
+        stage: str,
+        on_status: Callable[[str], None],
+        language_override: str | None = None,
+    ) -> Iterator[Info | Segment]:
+        """What the model says of one channel, its language and duration, and then its segments,
+        each as soon as it is decoded. All of it comes once more when CUDA fails, in the first
+        call or half-way, and the CPU begins from the start."""
         # "auto" → None lets faster-whisper auto-detect language. An override wins over
         # "auto" but never over an explicitly configured language.
         configured = self._settings.language
         language = configured if configured != "auto" else language_override or None
-
         try:
-            segments_iter, info = self._invoke_transcribe(audio_path, language)
-            segments, interrupted = self._collect_segments(
-                segments_iter, stage, info.duration, on_status
-            )
+            yield from self._decode(audio_path, language, stage, on_status)
         except RuntimeError as exc:
             if self.device != "cuda" or not is_cuda_error(exc):
                 raise
             self._fallback_to_cpu(exc)
-            segments_iter, info = self._invoke_transcribe(audio_path, language)
-            segments, interrupted = self._collect_segments(
-                segments_iter, stage, info.duration, on_status
-            )
+            yield from self._decode(audio_path, language, stage, on_status)
 
-        return segments, {
+    def _decode(
+        self, audio_path: Path, language: str | None, stage: str, on_status: Callable[[str], None]
+    ) -> Iterator[Info | Segment]:
+        segments, info = self._invoke_transcribe(audio_path, language)
+        yield {
             "language": info.language,
             "language_probability": info.language_probability,
             "duration": info.duration,
-            "partial": interrupted,
         }
+        # faster-whisper's own log_progress writes a bar straight to the terminal, past on_status,
+        # and would never reach the tray's log.
+        progress = ProgressReporter(stage, info.duration, on_status)
+        for segment in segments:
+            progress.update(segment.end)
+            words = [
+                Word(start=w.start, end=w.end, word=w.word, probability=w.probability)
+                for w in segment.words or ()
+            ]
+            yield Segment(
+                start=segment.start,
+                end=segment.end,
+                text=segment.text.strip(),
+                words=words or None,
+            )
 
     def _invoke_transcribe(self, audio_path: Path, language: str | None) -> tuple[Any, Any]:
         """Single point that calls into faster-whisper with the configured args.
@@ -268,65 +307,3 @@ class Whisper:
             # released. Say so plainly rather than raising AttributeError on None.
             raise RuntimeError("No Whisper model is loaded — the CPU fallback failed")
         return self._model.transcribe(str(audio_path), **kwargs)
-
-    @staticmethod
-    def _collect_segments(
-        segments_iter: Iterable[Any],
-        stage: str,
-        total_duration: float,
-        on_status: Callable[[str], None],
-    ) -> tuple[list[Segment], bool]:
-        """Iterate over faster-whisper segments and convert to dataclasses.
-
-        Returns (segments, interrupted). On Ctrl+C the segments decoded so far are
-        kept and returned rather than discarded: transcription can run for hours, and
-        throwing all of it away on an interrupt is how sixteen recordings ended up
-        with no transcript at all. The interrupt is not re-raised — the caller writes
-        what it has — but it is reported, so a later one still stops the process.
-
-        Reports throttled progress as it goes: faster-whisper's own
-        ``log_progress`` writes a tqdm bar straight to the terminal, bypassing
-        ``on_status``, so it would never reach the tray log.
-        """
-        progress = ProgressReporter(stage, total_duration, on_status)
-        segments: list[Segment] = []
-        try:
-            return Whisper._convert_segments(segments_iter, segments, progress), False
-        except KeyboardInterrupt:
-            on_status(
-                f"Interrupted during '{stage}' — keeping the {len(segments)} "
-                "segments decoded so far."
-            )
-            return segments, True
-
-    @staticmethod
-    def _convert_segments(
-        segments_iter: Iterable[Any],
-        segments: list[Segment],
-        progress: ProgressReporter,
-    ) -> list[Segment]:
-        """Drain the generator into ``segments`` (shared so a caller keeps partials)."""
-        for seg in segments_iter:
-            progress.update(seg.end)
-            words: list[Word] | None = None
-            if seg.words:
-                words = [
-                    Word(
-                        start=w.start,
-                        end=w.end,
-                        word=w.word,
-                        probability=w.probability,
-                    )
-                    for w in seg.words
-                ]
-
-            segments.append(
-                Segment(
-                    start=seg.start,
-                    end=seg.end,
-                    text=seg.text.strip(),
-                    words=words,
-                )
-            )
-
-        return segments

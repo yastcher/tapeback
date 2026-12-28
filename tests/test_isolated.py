@@ -3,11 +3,13 @@
 import io
 import json
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 import pytest
 
 from tapeback._isolated import WorkerFailed, job_settings, transcribe_isolated
-from tapeback._worker import EVENT_INFO, EVENT_SEGMENT, EVENT_STATUS, emit
+from tapeback._worker import EVENT_DONE, EVENT_INFO, EVENT_SEGMENT, EVENT_STATUS, emit, run_job
 from tapeback._worker import main as worker_main
 
 
@@ -82,9 +84,10 @@ def test_segments_and_info_come_back(settings, spawn):
     spawn(
         [
             _line(EVENT_STATUS, message="Whisper: large-v3-turbo on cuda/int8_float16"),
+            _line(EVENT_INFO, data={"language": "ru", "duration": 9.0}),
             _segment_line(0.0, 5.0, "первая"),
             _segment_line(5.0, 9.0, "вторая"),
-            _line(EVENT_INFO, data={"language": "ru", "duration": 9.0, "partial": False}),
+            _line(EVENT_DONE),
         ]
     )
     messages: list[str] = []
@@ -96,7 +99,7 @@ def test_segments_and_info_come_back(settings, spawn):
     assert [s.text for s in segments] == ["первая", "вторая"]
     assert segments[0].words is not None
     assert segments[0].words[0].probability == 0.9
-    assert info["language"] == "ru"
+    assert info == {"language": "ru", "duration": 9.0, "partial": False}
     assert "cuda/int8_float16" in messages[0]
 
 
@@ -107,7 +110,8 @@ def test_worker_dying_midway_keeps_what_it_sent(settings, spawn):
     already in the parent. Losing it would put us back where an in-process OOM left
     us — except the VRAM is at least reclaimed now.
     """
-    process = spawn([_segment_line(0.0, 5.0, "успел")], returncode=137)
+    heading = _line(EVENT_INFO, data={"language": "ru", "duration": 9.0})
+    process = spawn([heading, _segment_line(0.0, 5.0, "успел")], returncode=137)
     messages: list[str] = []
 
     segments, info = transcribe_isolated(
@@ -115,9 +119,27 @@ def test_worker_dying_midway_keeps_what_it_sent(settings, spawn):
     )
 
     assert [s.text for s in segments] == ["успел"]
-    assert info["partial"] is True
-    assert any("keeping the 1 segments" in m for m in messages)
+    assert info == {"language": "ru", "duration": 9.0, "partial": True}
+    assert messages == [
+        "Worker stopped early (transcription worker exited with code 137) — keeping the 1 "
+        "segments it produced."
+    ]
     assert process.terminated or process.returncode == 137
+
+
+def test_ctrl_c_keeps_what_the_worker_had_sent_by_then(settings, spawn):
+    """It comes while an earlier line is read, and a phrase waits behind that one."""
+    heading = _line(EVENT_INFO, data={"language": "ru", "duration": 9.0})
+    status = _line(EVENT_STATUS, message="Whisper: tiny on cpu/int8")
+    process = spawn([status, heading, _segment_line(0.0, 5.0, "успел")], returncode=130)
+    on_status = Mock(side_effect=[KeyboardInterrupt, None])
+
+    segments, info = transcribe_isolated(Path("/fake/audio.wav"), settings, on_status=on_status)
+
+    assert [s.text for s in segments] == ["успел"]
+    assert info == {"language": "ru", "duration": 9.0, "partial": True, "interrupted": True}
+    assert on_status.call_args.args == ("Interrupted — keeping the 1 segments the worker sent.",)
+    assert process.terminated
 
 
 def test_worker_dying_with_nothing_raises(settings, spawn):
@@ -134,13 +156,15 @@ def test_worker_error_event_is_reported(settings, spawn):
         transcribe_isolated(Path("/fake/audio.wav"), settings, on_status=lambda _m: None)
 
 
-def test_noise_on_stdout_is_ignored(settings, spawn):
+@pytest.mark.parametrize("noise", ["loading model...\n", "100\n"])
+def test_noise_on_stdout_is_ignored(settings, spawn, noise):
     """Dependencies print to stdout; that must not derail the protocol."""
     spawn(
         [
-            "loading model...\n",
+            noise,
+            _line(EVENT_INFO, data={"language": "ru", "duration": 5.0}),
             _segment_line(0.0, 5.0, "речь"),
-            _line(EVENT_INFO, data={"language": "ru", "duration": 5.0, "partial": False}),
+            _line(EVENT_DONE),
         ]
     )
 
@@ -154,13 +178,45 @@ def test_noise_on_stdout_is_ignored(settings, spawn):
 
 def test_worker_is_always_stopped(settings, spawn):
     """Leaving a worker running would defeat the reason it exists."""
-    process = spawn([_line(EVENT_INFO, data={"language": "ru", "duration": 1.0, "partial": False})])
+    process = spawn(
+        [_line(EVENT_INFO, data={"language": "ru", "duration": 1.0}), _line(EVENT_DONE)]
+    )
 
     transcribe_isolated(Path("/fake/audio.wav"), settings, on_status=lambda _m: None)
 
     assert process.terminated
     # An open pipe outlived every transcription, one descriptor each.
     assert process.stdout.closed
+
+
+def test_a_card_that_fails_half_way_leaves_every_segment_once(settings, spawn, monkeypatch):
+    """The CPU begins from the start, after segments of the card have been sent already."""
+    monkeypatch.setattr("tapeback._device.wait_for_clamp_release", lambda *_a, **_k: True)
+    monkeypatch.setattr("tapeback._device.get_free_vram_mib", lambda: 4096)
+
+    def decoded(device: str):
+        yield SimpleNamespace(start=0.0, end=2.0, text=" The first.", words=None)
+        if device == "cuda":
+            raise RuntimeError("CUDA failed with error out of memory")
+        yield SimpleNamespace(start=2.0, end=4.0, text=" The second.", words=None)
+
+    def load(_model: str, *, device: str, **_options):
+        about = SimpleNamespace(language="en", language_probability=0.9, duration=4.0)
+        return Mock(transcribe=lambda _audio, **_how: (decoded(device), about))
+
+    sent = io.StringIO()
+    asked = settings.model_copy(update={"device": "cuda"})
+    with patch("tapeback._whisper.WhisperModel", side_effect=load):
+        run_job({"settings": job_settings(asked), "audio_path": "/fake/audio.wav"}, sent)
+
+    lines = sent.getvalue().splitlines(keepends=True)
+    assert [json.loads(line)["type"] for line in lines] == [
+        *("status", "info", "segment"),
+        *("info", "segment", "segment", "done"),
+    ]
+    spawn(lines)
+    segments, _info = transcribe_isolated(Path("/fake/audio.wav"), asked, on_status=print)
+    assert [s.text for s in segments] == ["The first.", "The second."]
 
 
 def test_emit_writes_one_flushed_line():

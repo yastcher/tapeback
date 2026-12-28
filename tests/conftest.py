@@ -1,5 +1,6 @@
 import importlib.util
 import os
+import signal
 import tempfile
 from pathlib import Path
 
@@ -21,6 +22,10 @@ os.environ.setdefault("XDG_CACHE_HOME", str(Path.home() / ".cache"))
 _HOME = _TMP / "home"
 _HOME.mkdir(exist_ok=True)
 os.environ["HOME"] = str(_HOME)
+
+# A shell starts what runs in its background with Ctrl+C ignored, and every process below inherits
+# that: a gate begun with `&` failed on the tests that press it.
+signal.signal(signal.SIGINT, signal.default_int_handler)
 
 pytest_plugins = [
     "tests.fixtures",

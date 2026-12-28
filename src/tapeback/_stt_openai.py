@@ -122,7 +122,7 @@ class OpenAITranscriber:
             info = {
                 "language": language or "unknown",
                 "language_probability": 0.0,
-                "duration": 0.0,
+                "duration": _wav_duration(audio_path),
                 "partial": True,
             }
             return [], info
@@ -175,7 +175,7 @@ class OpenAITranscriber:
 
         mic_speech = sum(s.end - s.start for s in mic_segments)
         monitor_speech = sum(s.end - s.start for s in monitor_segments)
-        info = mic_info if mic_speech >= monitor_speech else monitor_info
+        info = mic_info if mic_info and mic_speech >= monitor_speech else monitor_info
         info = dict(info)
         info["partial"] = bool(monitor_info.get("partial") or mic_info.get("partial"))
         return mic_segments, monitor_segments, info
