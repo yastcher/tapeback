@@ -393,6 +393,10 @@ class SettingsRefused(ValueError):
     """What is wrong with the user's settings, a line each, for them to read."""
 
 
+def env_name(field: str) -> str:
+    return f"{Settings.model_config['env_prefix']}{field.upper()}"
+
+
 def get_settings() -> Settings:
     """Load settings from env vars and .env files. Raises SettingsRefused."""
     try:
@@ -407,5 +411,5 @@ def get_settings() -> Settings:
 
 def _refusal(error: ErrorDetails) -> str:
     """A rule over several settings names them itself; one setting's error has its field."""
-    field = "".join(f"TAPEBACK_{str(name).upper()}: " for name in error["loc"][:1])
+    field = "".join(f"{env_name(str(name))}: " for name in error["loc"][:1])
     return field + error["msg"].removeprefix("Value error, ")

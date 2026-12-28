@@ -102,6 +102,29 @@ WHISPER_LANGUAGES = frozenset({
 # The file with Whisper's weights, as faster-whisper takes them.
 WHISPER_WEIGHTS = "model.bin"
 
+# How Whisper decodes, by the names Settings has for it. The other models take none of this.
+WHISPER_SETTINGS = (
+    "compute_type",
+    "beam_size",
+    "temperature",
+    "batch_size",
+    "hotwords",
+    "vad_filter",
+    "chunk_length",
+    "condition_on_previous_text",
+    "no_speech_threshold",
+    "language_detection_segments",
+    "multilingual",
+    "hallucination_silence_threshold",
+)
+
+
+def in_words(model: str) -> str:
+    """A model for a person to read, with the languages it knows but for Whisper's hundred."""
+    if known := ENGINE_MODELS.get(model):
+        return f"{known.title}, for {known.knows}"
+    return f"Whisper {model}" if model in WHISPER_SIZES else model
+
 
 def model_for(language: str) -> str:
     """The model to take when nobody named one. Only what a person pinned is asked, never the

@@ -18,7 +18,7 @@ if TYPE_CHECKING:
 
 from tapeback import _session, const
 from tapeback._gpu import free_gpu_memory, sample_gpu
-from tapeback._lazy import TranscriberLike, engine_lacks, load_transcriber
+from tapeback._lazy import TranscriberLike, engine_ignores, engine_lacks, load_transcriber
 from tapeback._note import save_note
 from tapeback._other_side import label_the_rest, name_only_voice
 from tapeback._runlog import run_log
@@ -300,6 +300,8 @@ def _can_diarize(settings: Settings, on_status: StatusCallback) -> bool:
         return False
     if lack := engine_lacks(settings):
         raise SpeakersUnknown(lack)
+    if ignored := engine_ignores(settings):
+        on_status(ignored)
     return True
 
 

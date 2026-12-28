@@ -14,10 +14,10 @@ from typing import Any
 from tapeback import _engine
 from tapeback._models import pinned_file
 from tapeback._quality import has_speech
-from tapeback._stt_models import EngineModel
+from tapeback._stt_models import WHISPER_SETTINGS, EngineModel, in_words
 from tapeback._timing import ProgressReporter
 from tapeback.models import Segment, Word
-from tapeback.settings import Settings
+from tapeback.settings import Settings, env_name
 
 # Words this far apart are two segments, and so are two sentences: a reply of the other side
 # stands between them, not after the last.
@@ -40,7 +40,12 @@ class Transducer:
         self.device = "cpu"  # "cuda" after a channel the card transcribed
 
     def describe(self) -> str:
-        return f"Speech model: {self._model.title}, for {self._model.knows}"
+        said = f"Speech model: {in_words(self._model.name)}"
+        whispers = sorted(self._settings.model_fields_set & set(WHISPER_SETTINGS))
+        if not whispers:
+            return said
+        names = ", ".join(map(env_name, whispers))
+        return f"{said}\n{self._model.title} does not take Whisper's settings: {names}"
 
     def transcribe(
         self,

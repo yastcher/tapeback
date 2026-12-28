@@ -72,6 +72,31 @@ def test_a_fresh_install_transcribes_a_call_in_russian_or_english(
     assert f"\nlanguage: {language}\nstt_model: gigaam-v4\n" in note(vault_env)
 
 
+def test_a_setting_made_for_whisper_is_named_where_it_does_nothing(
+    runner, vault_env, tmp_path, monkeypatch, speech_model
+):
+    """Somebody who moved from Whisper with a glossary has to hear that it is not used."""
+    they_say(monkeypatch, Me=["Shall we start?"], Ann=["Yes."], Boris=["No."])
+    monkeypatch.setenv("TAPEBACK_HOTWORDS", "Kafka, Kubernetes")
+    monkeypatch.setenv("TAPEBACK_BEAM_SIZE", "8")
+    monkeypatch.setenv("TAPEBACK_PAUSE_THRESHOLD", "0.7")
+
+    result = process(runner, two_people(tmp_path))
+
+    title = {"gigaam-v4": "GigaAM v4", "parakeet-ultra": "Parakeet Ultra"}[speech_model]
+    assert [line for line in result.output.splitlines() if "TAPEBACK_" in line] == [
+        f"{title} does not take Whisper's settings: TAPEBACK_BEAM_SIZE, TAPEBACK_HOTWORDS"
+    ]
+
+
+def test_nothing_is_said_of_whispers_settings_nobody_set(
+    runner, vault_env, tmp_path, monkeypatch, speech_model
+):
+    they_say(monkeypatch, Me=["Shall we start?"], Ann=["Yes."], Boris=["No."])
+
+    assert "TAPEBACK_" not in process(runner, two_people(tmp_path)).output
+
+
 def test_quiet_words_stay_in_the_note(runner, vault_env, tmp_path, monkeypatch, speech_model):
     """The other side recorded under the level of silence, and a word of yours said under it. The
     filter is for what Whisper makes up over silence, and these models are given speech alone."""

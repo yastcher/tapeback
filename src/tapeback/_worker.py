@@ -21,6 +21,8 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from tapeback._stt_models import WHISPER_SETTINGS
+
 # Settings the worker needs. An explicit list, not the whole model: credentials have no
 # business crossing into a process that only transcribes audio.
 WORKER_SETTINGS = (
@@ -28,18 +30,7 @@ WORKER_SETTINGS = (
     "stt_model",
     "language",
     "device",
-    "compute_type",
-    "beam_size",
-    "temperature",
-    "batch_size",
-    "hotwords",
-    "vad_filter",
-    "chunk_length",
-    "condition_on_previous_text",
-    "no_speech_threshold",
-    "language_detection_segments",
-    "multilingual",
-    "hallucination_silence_threshold",
+    *WHISPER_SETTINGS,
     "min_free_vram_mib",
     "thermal_clamp_check",
     "thermal_clamp_wait",

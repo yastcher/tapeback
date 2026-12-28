@@ -301,6 +301,22 @@ def test_eight_speakers_name_the_other_engine(runner, vault_env, nemotron, tmp_p
     ) in result.output
 
 
+def test_settings_of_pyannote_are_named_once_as_not_taken(
+    runner, vault_env, nemotron, tmp_path, monkeypatch
+):
+    """Left from a version that had no other engine."""
+    monkeypatch.setenv("TAPEBACK_MAX_SPEAKERS", "1")
+    monkeypatch.setenv("TAPEBACK_CLUSTERING_THRESHOLD", "0.85")
+
+    result = process(runner, two_people(tmp_path), [MINE], CALL, "--diarize-mic")
+
+    assert len(lines(vault_env)) == 3
+    ignored = "does not take pyannote's settings: "
+    assert [line for line in result.output.splitlines() if ignored in line] == [
+        f"Nemotron-3-Diarization {ignored}TAPEBACK_CLUSTERING_THRESHOLD, TAPEBACK_MAX_SPEAKERS"
+    ]
+
+
 def test_seven_speakers_do_not(runner, vault_env, nemotron, tmp_path):
     crowd = [(float(i), float(i + 1), who, LOUD) for i, who in enumerate(PEOPLE[1:8])]
     audio = record(tmp_path / "town-hall.wav", 8.0, [], crowd)

@@ -27,29 +27,18 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
+from tapeback._stt_models import WHISPER_SETTINGS
 from tapeback.models import Segment, Word
 from tapeback.settings import Settings
 
-# Settings that change what Whisper / remote STT produces. A cached channel is only
-# reusable when every one of these matches, so adding a knob that affects output
-# means adding it here.
+# Settings that change what a speech model produces. A cached channel is only reusable when
+# every one of these matches, so adding a knob that affects output means adding it here.
 OUTPUT_AFFECTING_SETTINGS = (
     "stt_backend",
     "stt_model",
     "device",
-    "compute_type",
     "language",
-    "beam_size",
-    "temperature",
-    "batch_size",
-    "hotwords",
-    "vad_filter",
-    "chunk_length",
-    "condition_on_previous_text",
-    "no_speech_threshold",
-    "language_detection_segments",
-    "multilingual",
-    "hallucination_silence_threshold",
+    *WHISPER_SETTINGS,
 )
 
 # Keep the directory bounded; remote chunk resume creates more entries than

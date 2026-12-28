@@ -7,6 +7,7 @@ from importlib.util import find_spec
 from typing import TYPE_CHECKING, Protocol
 
 from tapeback.models import Segment
+from tapeback.settings import env_name
 from tapeback.transcriber import Transcriber
 
 if TYPE_CHECKING:
@@ -14,6 +15,10 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from tapeback.settings import Settings
+
+
+# Left in a user's .env from before Nemotron, they would seem to be obeyed.
+PYANNOTE_SETTINGS = frozenset({"clustering_threshold", "max_speakers"})
 
 
 class TranscriberLike(Protocol):
@@ -58,6 +63,16 @@ def engine_lacks(settings: Settings) -> str | None:
     if not _pyannote_installed():
         return "pyannote needs its package: tapeback-diarize, or tapeback[diarize] with pip or uv"
     return None
+
+
+def engine_ignores(settings: Settings) -> str | None:
+    """The settings of pyannote that are set and do nothing, for a person to read."""
+    ignored = sorted(settings.model_fields_set & PYANNOTE_SETTINGS)
+    if settings.diarize_engine == "pyannote" or not ignored:
+        return None
+    return "Nemotron-3-Diarization does not take pyannote's settings: " + ", ".join(
+        map(env_name, ignored)
+    )
 
 
 def _pyannote_installed() -> bool:
