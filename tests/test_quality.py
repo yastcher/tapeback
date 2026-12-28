@@ -2,6 +2,7 @@
 
 import pytest
 
+from tapeback import const
 from tapeback._quality import (
     count_hallucination_markers,
     count_recognised_terms,
@@ -153,8 +154,86 @@ def test_strip_hallucinations_tidies_only_the_separators(text, cleaned):
     assert strip_hallucinations(text) == cleaned
 
 
-def test_strip_hallucinations_can_empty_a_segment():
-    assert strip_hallucinations("Продолжение следует...") == ""
+# The phrases as they stand in subtitle files, and so in what Whisper makes up over silence.
+SUBTITLES = [
+    "Субтитры DimaTorzok",
+    "Субтитры сделал DimaTorzok",
+    "Субтитлы DimaTorzok",
+    "Субтитри DimaTorzok",
+    "субтитры Иван Петров",
+    "Субтитры подогнал «Симон»",
+    "Субтитры сделала «Студия».",
+    "Спасибо за субтитры Алексею Дубровскому",
+    "Субтитры создавало сообщество Amara.org",
+    "Subtitles by the Amara.org community",
+    "Ondertitels ingediend door de Amara.org gemeenschap",
+    "Untertitel der Amara.org-Community",
+    "Sous-titres réalisés par la communauté d'Amara.org",
+    "Subtítulos realizados por la comunidad de Amara.org",
+    "Napisy stworzone przez społeczność Amara.org",
+    "Субтитри створювала спільнота Amara.org",
+    "Редактор субтитров .Семкин",
+    "Редактор субтитров Я.Семкин Корректор Ю. Егорова",
+    "Корректор .Кулакова",
+    "Продолжение следует...",
+    "Продолжение следует",
+    "Подписывайтесь на канал!",
+    "Thanks for watching!",
+    "Thank you for watching.",
+]
+
+
+@pytest.mark.parametrize("line", SUBTITLES)
+def test_a_line_of_subtitles_leaves_nothing(line):
+    assert strip_hallucinations(line) == ""
+
+
+def test_the_filter_is_tried_on_every_phrase_the_benchmark_counts():
+    found = {marker for line in SUBTITLES for marker in find_hallucination_markers(line)}
+    assert found == set(const.HALLUCINATION_MARKERS)
+
+
+@pytest.mark.parametrize(
+    ("text", "said"),
+    [
+        ("Thank you for watching! Agreed.", "Agreed"),
+        ("Thanks for watching. We agreed on Friday.", "We agreed on Friday"),
+        ("Продолжение следует. Договорились.", "Договорились"),
+        ("Субтитры сделал DimaTorzok штука, куда ты вставляешь", "штука, куда ты вставляешь"),
+        ("Решили. Subtitles by the Amara.org community. Agreed.", "Решили. Agreed"),
+        ("Так. Редактор субтитров Я.Семкин Корректор Ю.Егорова ну вот", "Так. ну вот"),
+    ],
+)
+def test_a_reply_beside_made_up_subtitles_keeps_every_word(text, said):
+    assert strip_hallucinations(text) == said
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Субтитры готовы?",
+        "Добавим субтитры к ролику.",
+        "Субтитры Иван сделает завтра.",
+        "Субтитры Анна Петрова сделает завтра.",
+        "Кто делает субтитры Анна Петрова или Борис?",
+        "Спасибо за субтитры Анна Петрова, жду второй выпуск.",
+        "Субтитры для «Нетфликса» мы сдаём в пятницу.",
+        "Сколько стоят субтитры на «Ютубе»?",
+        "Спасибо за субтитры, их ждали.",
+        "Мы кладём запись на Amara.org, переводим там и только потом режем ролик.",
+        "Перед каждым выпуском ролика мы отдаём готовые субтитры на проверку людям из Amara.org.",
+        "Черновики давно лежат на amara.org.",
+        "Мы перевели всё на amara.org.",
+        "Наш корректор нашёл ошибку.",
+        "Корректор И. Петрова нашла ошибку.",
+        "Нет корректора. Потом найдём.",
+        "Корректор. Потом посмотрим.",
+        "Thanks for watching the demo.",
+        "Подписывайтесь на канал проекта.",
+    ],
+)
+def test_talk_about_subtitles_is_no_subtitle(text):
+    assert strip_hallucinations(text) is text
 
 
 @pytest.mark.parametrize(

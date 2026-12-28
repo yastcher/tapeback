@@ -44,6 +44,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Speech on the other side that has no speaker is "Other" in the note, when the diarizer hears nobody and when a cloud model leaves a phrase without a label. It had no label at all, and when the diarizer heard nobody its short replies were left out.
 - **A Whisper download that was cut off is finished by the next run.** It used to leave a part of the model in the cache, and every run after that failed until somebody deleted it. The output now says when the model is being downloaded.
 - Stopping a recording moments after its start could leave a recorder running, your microphone's included, for as long as the computer was on.
+- The filter of the subtitles Whisper makes up over silence took real words along: the first one after a "Thanks for watching.", and in Russian a whole question about subtitles.
 
 ## [0.12.0] — 2026-12-23
 
