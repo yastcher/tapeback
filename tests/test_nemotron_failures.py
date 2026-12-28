@@ -15,6 +15,7 @@ from tapeback import _engine
 from tapeback.cli import cli
 from tests import fake_pyannote
 from tests.calls import (
+    AGAIN,
     CALL,
     LOUD,
     MINE,
@@ -62,7 +63,8 @@ def test_without_the_model_the_note_has_no_speakers_and_says_how_to_run_it_again
     assert lines(vault_env) == WITHOUT_SPEAKERS
     assert (
         f"\n> [!warning] The speakers are not told apart: {why}. To try again, run "
-        f"`tapeback process attachments/audio/{SESSION}.wav` in the vault.\n\n---\n"
+        f"`tapeback process attachments/audio/{SESSION}.wav --model large-v3-turbo "
+        "--no-summarize` in the vault.\n\n---\n"
     ) in note(vault_env)
     assert f"Warning: speakers are not told apart: {why}." in result.output
 
@@ -79,12 +81,11 @@ def test_running_it_again_as_the_note_says_adds_the_speakers_to_the_same_words(
 
     model = mock_whisper_by_channel([], [])
     with patch("tapeback._whisper.WhisperModel", return_value=model):
-        result = runner.invoke(cli, [*shlex.split(command), "--no-summarize"])
+        result = runner.invoke(cli, shlex.split(command))
 
     assert result.exit_code == 0, result.output + repr(result.exception)
-    again = (vault_env / "meetings" / f"{SESSION}_1.md").read_text()
-    assert [line for line in again.splitlines() if line.startswith("[00:")] == TWO_PEOPLE
-    assert "[!warning]" not in again
+    assert lines(vault_env, AGAIN) == TWO_PEOPLE
+    assert "[!warning]" not in note(vault_env, AGAIN)
     model.transcribe.assert_not_called()
 
 
@@ -96,8 +97,8 @@ def test_the_command_to_run_it_again_keeps_what_this_run_was_told(
     process(runner, two_people(tmp_path), [MINE], CALL, "--with", "Anna Maria", "--diarize-mic")
 
     assert (
-        f"run `tapeback process attachments/audio/{SESSION}.wav --with 'Anna Maria' "
-        "--diarize-mic` in the vault."
+        f"run `tapeback process attachments/audio/{SESSION}.wav --model large-v3-turbo "
+        "--with 'Anna Maria' --diarize-mic --no-summarize` in the vault."
     ) in note(vault_env)
 
 
@@ -179,7 +180,8 @@ def test_pyannote_without_what_it_needs_leaves_a_note_that_says_so(
     assert "**Speaker" not in note(vault_env)
     assert (
         f"> [!warning] The speakers are not told apart: {lack}. To try again, run "
-        f"`tapeback process attachments/audio/{SESSION}.wav` in the vault.\n"
+        f"`tapeback process attachments/audio/{SESSION}.wav --model large-v3-turbo "
+        "--no-summarize` in the vault.\n"
     ) in note(vault_env)
     assert f"Warning: speakers are not told apart: {lack}." in result.output
 

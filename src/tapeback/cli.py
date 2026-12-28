@@ -15,6 +15,7 @@ from tapeback._llm import ENDPOINT, LOCAL, endpoint_address, has_api_key
 from tapeback._monitor_watch import MonitorWatch
 from tapeback._recorder_watch import RecorderWatch
 from tapeback._speaker_name import other_name_problem
+from tapeback._stt_models import ENGINE_MODELS, WHISPER_LANGUAGES, WHISPER_SIZES
 from tapeback._told import at_the_stop, what_was_held
 from tapeback.cli_setup import setup
 from tapeback.cli_summarize import summarize
@@ -96,10 +97,10 @@ class _OneOnOne(click.Command):
         return super().parse_args(ctx, args)
 
 
-def _settings_with(other_name: str | None) -> Settings:
-    """The settings, with the name --with gave; one no note can hold is refused here,
-    before anything is recorded."""
-    settings = get_settings()
+def _settings_with(other_name: str | None, model: str | None = None) -> Settings:
+    """The settings, with what --with and --model gave; a name no note can hold and a model
+    nobody has are refused here, before anything is recorded."""
+    settings = get_settings(stt_model=model)
     if other_name is not None:
         if problem := other_name_problem(other_name, settings.your_name):
             raise click.BadParameter(f"{problem}.", param_hint="--with")
@@ -280,13 +281,21 @@ def stop() -> None:
 @cli.command(cls=_OneOnOne)
 @click.argument("audio_file", type=click.Path(exists=True))
 @click.option("--name", default=None, help="Session name for output file")
+@click.option(
+    "--model",
+    metavar="NAME",
+    help="Speech model for this run alone: "
+    + "".join(f"{model.name} ({model.knows}), " for model in ENGINE_MODELS.values())
+    + f"or a Whisper such as {WHISPER_SIZES[0]} ({len(WHISPER_LANGUAGES)} languages)",
+)
 @_with_option(" in a stereo WAV")
 @click.option("--diarize-mic", is_flag=True, help="Tell microphone speakers apart in stereo WAVs")
 @click.option("--no-diarize", is_flag=True, help="Skip speaker diarization")
 @click.option("--no-summarize", is_flag=True, help="Skip LLM summarization")
-def process(
+def process(  # noqa: PLR0913 -- click passes every option as an argument
     audio_file: str,
     name: str | None,
+    model: str | None,
     other_name: str | None,
     no_diarize: bool,
     no_summarize: bool,
@@ -302,8 +311,9 @@ def process(
       tapeback process meeting.mp3
       tapeback process call.wav --name "client-call" --no-diarize
       tapeback process call.wav --with Anna
+      tapeback process call.wav --model parakeet-ultra
     """
-    settings = _settings_with(other_name)
+    settings = _settings_with(other_name, model)
     settings.diarize_mic = settings.diarize_mic or diarize_mic
     _echo_remote_stt_notice(settings)
 

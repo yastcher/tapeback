@@ -143,6 +143,11 @@ def process_file(
     if name is None:
         name = audio_path.stem
     validate_session_name(name)
+    refused = {
+        "diarize": diarize and settings.diarize,
+        "summarize": do_summarize and settings.summarize,
+    }
+    settings = settings.model_copy(update=refused)
 
     with _working_folder() as tmp_dir, run_log(name, settings, on_status) as report:
         audio_dest = save_audio_to_vault(audio_path, settings, name)
@@ -160,7 +165,7 @@ def process_file(
 
         md_path = save_note(name, audio_dest, transcript, settings, report)
 
-        if do_summarize:
+        if settings.summarize:
             _maybe_summarize(md_path, settings, report)
 
     return md_path

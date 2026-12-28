@@ -30,7 +30,7 @@ def save_note(
         gaps=tuple(gaps),
         room_speakers=bool(info.get("room_speakers")),
         speakers_unknown=str(info.get("speakers_unknown", "")),
-        speaker_options=_speaker_options(settings),
+        told=_told(settings),
     )
     note = format_markdown(segments, meta)
     path = save_markdown_to_vault(note, settings, name)
@@ -40,6 +40,12 @@ def save_note(
     return path
 
 
-def _speaker_options(settings: Settings) -> tuple[str, ...]:
-    name = ("--with", settings.other_name) if settings.other_name else ()
-    return (*name, *(("--diarize-mic",) if settings.diarize_mic else ()))
+def _told(settings: Settings) -> tuple[str, ...]:
+    """The options that repeat this run. The setting may name another model by then."""
+    return (
+        *("--model", settings.stt_model),
+        *(("--with", settings.other_name) if settings.other_name else ()),
+        *(("--diarize-mic",) if settings.diarize_mic else ()),
+        *(() if settings.diarize else ("--no-diarize",)),
+        *(() if settings.summarize else ("--no-summarize",)),
+    )

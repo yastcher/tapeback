@@ -228,8 +228,8 @@ class TranscriptMeta:
     room_speakers: bool = False
     # Who could not be told apart, when they were to be, and why; empty when they were.
     speakers_unknown: str = ""
-    # What this run was told about the speakers, for the command that repeats it.
-    speaker_options: tuple[str, ...] = ()
+    # What this run was told, for the command that repeats it.
+    told: tuple[str, ...] = ()
 
 
 _GAP_CAUSES: dict[GapCause, str] = {
@@ -306,7 +306,7 @@ def format_markdown(segments: list[Segment], meta: TranscriptMeta) -> str:
         )
         lines.append("")
     if meta.speakers_unknown:
-        again = shlex.join(["tapeback", "process", meta.audio_rel_path, *meta.speaker_options])
+        again = shlex.join(["tapeback", "process", meta.audio_rel_path, *meta.told])
         lines.append(
             f"> [!warning] {meta.speakers_unknown}. To try again, run `{again}` in the vault."
         )

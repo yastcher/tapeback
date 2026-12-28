@@ -10,9 +10,12 @@ import shutil
 import pytest
 
 from tapeback.cli import cli
-from tests.calls import LOUD, SESSION, TWO_PEOPLE, lines, note, two_people
+from tapeback.settings import get_settings
+from tests import calls
+from tests.calls import AGAIN, CALL, LOUD, MINE, SESSION, TWO_PEOPLE, lines, note, two_people
 from tests.fake_engine import they_say
 from tests.fake_engine.tones import record
+from tests.fake_openai import reply, stt_endpoint
 
 pytestmark = [
     pytest.mark.usefixtures("cpu_only", "nemotron"),
@@ -157,3 +160,78 @@ def test_a_reply_worded_as_a_subtitle_stays_in_the_note(
         "[00:00:02] **Speaker 1:** Продолжение следует.",
         "[00:00:05] **Speaker 2:** Thanks for watching.",
     ]
+
+
+@pytest.mark.default_model
+def test_an_option_makes_the_note_again_with_another_model(
+    runner, vault_env, tmp_path, monkeypatch
+):
+    """Scenario: the note came out badly."""
+    they_say(monkeypatch, Me=["Shall we start?"], Ann=["The report is red."], Boris=["Then."])
+    process(runner, two_people(tmp_path))
+    badly = note(vault_env)
+    recording = vault_env / "attachments" / "audio" / f"{SESSION}.wav"
+
+    calls.process(runner, recording, [MINE], CALL, "--model", "large-v3-turbo")
+
+    assert lines(vault_env, AGAIN) == TWO_PEOPLE
+    assert "\nstt_model: large-v3-turbo\n" in note(vault_env, AGAIN)
+    assert note(vault_env) == badly
+    assert get_settings().stt_model == "gigaam-v4"
+
+
+def test_the_option_comes_before_the_setting(runner, vault_env, tmp_path, monkeypatch):
+    """Even one that is refused by itself: GigaAM knows no German."""
+    monkeypatch.setenv("TAPEBACK_STT_MODEL", "gigaam-v4")
+    monkeypatch.setenv("TAPEBACK_LANGUAGE", "de")
+    they_say(monkeypatch, Me=["Ja."], Ann=["Gut."], Boris=["Genau."])
+
+    process(runner, two_people(tmp_path), "--model", "parakeet-ultra")
+
+    assert "\nlanguage: de\nstt_model: parakeet-ultra\n" in note(vault_env)
+
+
+def test_with_the_cloud_the_option_names_its_model(runner, vault_env, tmp_path, monkeypatch):
+    monkeypatch.setenv("TAPEBACK_STT_MODEL", "whisper-1")
+
+    with stt_endpoint(monkeypatch, [reply("The report is ready."), reply("Good.")]) as uploads:
+        process(runner, two_people(tmp_path), "--model", "gpt-transcribe")
+
+    assert [fields["model"] for _, fields in uploads] == [[b"gpt-transcribe"]] * 2
+    assert "\nstt_model: gpt-transcribe\n" in note(vault_env)
+
+
+@pytest.mark.parametrize(
+    ("asked", "why"),
+    [
+        (
+            "LANGUAGE=auto gigaam",
+            "gigaam is no speech model tapeback knows; TAPEBACK_STT_MODEL takes gigaam-v4 (Russian "
+            "and English), parakeet-ultra (25 European languages) or one of Whisper's (100 "
+            "languages): large-v3-turbo, turbo, large, large-v3, large-v2, large-v1, "
+            "distil-large-v3.5, distil-large-v3, distil-large-v2, medium, medium.en, "
+            "distil-medium.en, small, small.en, distil-small.en, base, base.en, tiny, tiny.en",
+        ),
+        (
+            "LANGUAGE=de gigaam-v4",
+            "GigaAM v4 knows Russian and English, not TAPEBACK_LANGUAGE=de; take parakeet-ultra "
+            "or large-v3-turbo",
+        ),
+        (
+            "STT_BACKEND=openai gigaam-v4",
+            "Unsupported OpenAI STT model 'gigaam-v4'. Supported: whisper-1, gpt-transcribe, "
+            "gpt-4o-transcribe-diarize",
+        ),
+    ],
+    ids=["no such name", "GigaAM, German", "a local one for the cloud"],
+)
+def test_a_model_the_option_cannot_name_is_refused_before_any_work(
+    runner, vault_env, tmp_path, monkeypatch, asked, why
+):
+    setting, model = asked.split()
+    monkeypatch.setenv(*f"TAPEBACK_{setting}".split("="))
+
+    result = runner.invoke(cli, ["process", str(two_people(tmp_path)), "--model", model])
+
+    assert (result.exit_code, result.output) == (1, f"Error: {why}\n")
+    assert list(vault_env.iterdir()) == []

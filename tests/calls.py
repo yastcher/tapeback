@@ -16,6 +16,7 @@ from tests.fake_engine.tones import record
 from tests.fixtures import mock_whisper_by_channel
 
 SESSION = "2026-12-26_10-30-00"
+AGAIN = f"{SESSION}_1"  # the note of the same recording processed once more
 LOUD = 0.5
 
 
@@ -42,12 +43,12 @@ def process(runner, audio: Path, mic: list, monitor: list, *args: str):
     return result
 
 
-def note(vault: Path) -> str:
-    return (vault / "meetings" / f"{SESSION}.md").read_text()
+def note(vault: Path, name: str = SESSION) -> str:
+    return (vault / "meetings" / f"{name}.md").read_text()
 
 
-def lines(vault: Path) -> list[str]:
-    return [line for line in note(vault).splitlines() if line.startswith("[00:")]
+def lines(vault: Path, name: str = SESSION) -> list[str]:
+    return [line for line in note(vault, name).splitlines() if line.startswith("[00:")]
 
 
 MINE = said((0.0, 2.0, "Shall we start?"))

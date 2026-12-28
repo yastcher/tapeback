@@ -397,10 +397,11 @@ def env_name(field: str) -> str:
     return f"{Settings.model_config['env_prefix']}{field.upper()}"
 
 
-def get_settings() -> Settings:
-    """Load settings from env vars and .env files. Raises SettingsRefused."""
+def get_settings(stt_model: str | None = None) -> Settings:
+    """Load settings from env vars and .env files; a model given here comes before theirs.
+    Raises SettingsRefused."""
     try:
-        return Settings()  # type: ignore[call-arg]
+        return Settings(stt_model=stt_model) if stt_model else Settings()
     except ValidationError as exc:
         raise SettingsRefused("\n".join(map(_refusal, exc.errors()))) from None
     except SettingsError:
