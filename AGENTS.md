@@ -1,8 +1,8 @@
 ## Project
 
-CLI tool for recording meeting audio (Google Meet, Zoom, Teams, Telegram — any platform) on Linux via PulseAudio/PipeWire system audio capture. Transcribes locally with faster-whisper (optional OpenAI remote STT), saves markdown to Obsidian vault.
+CLI tool for recording meeting audio (Google Meet, Zoom, Teams, Telegram — any platform) on Linux via PulseAudio/PipeWire system audio capture. Transcribes locally with GigaAM, Parakeet or Whisper (optional OpenAI remote STT), saves markdown to Obsidian vault.
 
-Stack: Python 3.13+, click, faster-whisper, transcribe.cpp (the diarizer's engine), onnxruntime, pyannote (optional), pydantic-settings, python-dotenv, anthropic/openai, llama.cpp's llama-server, ffmpeg, parecord.
+Stack: Python 3.13+, click, faster-whisper, transcribe.cpp (GigaAM, Parakeet and the diarizer), onnxruntime, pyannote (optional), pydantic-settings, python-dotenv, anthropic/openai, llama.cpp's llama-server, ffmpeg, parecord.
 
 No databases, and no server of tapeback's own: the `llama-server` a local summary starts is llama.cpp's.
 
