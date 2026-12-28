@@ -19,9 +19,15 @@ rm -f dist/tapeback-*.whl dist/tapeback-*.tar.gz dist/*.deb
 uv build
 scripts/build-deb.sh "dist/tapeback-$version-py3-none-any.whl"
 
+# The models, half a gigabyte, are downloaded in the first container and stay for the next ones.
+models="tapeback-smoke-$$"
+trap 'docker volume rm -f "$models" >/dev/null' EXIT
+
 for image in "${SMOKE_IMAGES[@]}"; do
   printf '── %s\n' "$image"
-  docker run --rm -v "$PWD/dist:/dist:ro" -v "$PWD/tests/smoke:/smoke:ro" "$image" bash -c '
+  # --init: without it bash in there ignores the signal that stops a gate, and runs on.
+  docker run --rm --init -v "$PWD/dist:/dist:ro" -v "$PWD/tests/smoke:/smoke:ro" \
+    -v "$models:/root/.cache/huggingface" "$image" bash -c '
     set -e
     apt-get update -qq
     apt-get install -y -qq /dist/tapeback_*.deb >/dev/null

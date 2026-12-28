@@ -26,9 +26,10 @@ the diff: the wheel and the .debs built and installed in clean containers on the
 `deb-e2e` images (`scripts/deb-smoke.sh`), and the AUR package built and installed
 in an Arch container (`scripts/arch-smoke.sh`) — then the e2e quality suite on real
 recordings. In every container the installed package runs `tapeback --version`,
-`tapeback status` and `tests/smoke/transcribe.sh`, which transcribes a stereo call and a
-mono recording of two people with the `tiny` model and checks that each phrase reaches the
-note under its speaker, so the diarizer's two models run as well. Then `tapeback-llm` and `tapeback-llm-local` are installed
+`tapeback status` and `tests/smoke/transcribe.sh`, which transcribes a stereo call with the
+default model and with the smallest Whisper, and a mono recording of two people, and checks
+that each phrase reaches the note under its speaker, so the diarizer's two models run as
+well. Then `tapeback-llm` and `tapeback-llm-local` are installed
 and `tests/smoke/llm-local.sh` checks that tapeback finds `llama-server` (bundled
 in the `.deb`, Arch's `llama-cpp` in the Arch container) and that it runs
 `--version`. The same stands run in the everyday gate

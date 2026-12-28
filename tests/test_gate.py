@@ -15,7 +15,7 @@ CI_CHECKS = [
     "uv run pytest --tb=short",
 ]
 DEB_SMOKE = "deb-smoke.sh"
-ARCH_SMOKE = "docker run --rm -v <root>:/src:ro archlinux:latest /src/scripts/arch-smoke.sh"
+ARCH_SMOKE = "docker run --rm --init -v <root>:/src:ro archlinux:latest /src/scripts/arch-smoke.sh"
 
 
 def _workflow(name: str) -> str:

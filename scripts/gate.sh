@@ -105,7 +105,7 @@ else
   skip ".deb smoke"
 fi
 if touches "${ARCH_PATHS[@]}"; then
-  step "Arch smoke"   docker run --rm -v "$root:/src:ro" archlinux:latest /src/scripts/arch-smoke.sh
+  step "Arch smoke"   docker run --rm --init -v "$root:/src:ro" archlinux:latest /src/scripts/arch-smoke.sh
 else
   skip "Arch smoke"
 fi

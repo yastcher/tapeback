@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Transcribe and diarize two short recordings with the INSTALLED tapeback, the way it runs
-# after `tapeback start`: the isolated Whisper worker, the diarizer's engine and voice
-# model, the note.
+# after `tapeback start`: the speech model nobody chose and Whisper, each in its process, the
+# diarizer's engine and voice model, the note.
 #
 #     tests/smoke/transcribe.sh
 #
@@ -20,21 +20,23 @@
 # two-people.flac, made with flite 2.2, is a woman (slt) and then a man (rms) in one
 # channel. Each speaks for about seven seconds, since a shorter speech gets no voice and
 # would leave the voice model out. Two espeak voices would not do: the engine hears one
-# synthesizer, one person. The phrases asked for below are ones tiny is sure of; "The report is
-# ready" came out as "three part is ready" in the Arch container.
+# synthesizer, one person. The phrases asked for below are ones even tiny is sure of; "The report
+# is ready" came out of it as "three part is ready" in the Arch container.
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 vault="$(mktemp -d)"
 
-# The smallest Whisper, on the CPU: the stands have no GPU, and the question is whether the
-# installed stack runs at all, not how well it hears.
+# `process FILE NOTE [OPTION...]`, on the CPU: the stands have no GPU.
 process() {
-  TAPEBACK_VAULT_PATH="$vault" TAPEBACK_STT_MODEL=tiny TAPEBACK_DEVICE=cpu \
-    tapeback process "$here/$1" --name "$2" --no-summarize 2>&1 | tee "$vault/$2.log"
-  cat "$vault/meetings/$2.md"
+  local file="$1" note="$2"
+  shift 2
+  TAPEBACK_VAULT_PATH="$vault" TAPEBACK_DEVICE=cpu \
+    tapeback process "$here/$file" --name "$note" --no-summarize "$@" 2>&1 |
+    tee "$vault/$note.log"
+  cat "$vault/meetings/$note.md"
   # Without the voice model the note is the same, and only the output says so.
-  if grep "^Warning: speakers are not" "$vault/$2.log"; then
+  if grep "^Warning: speakers are not" "$vault/$note.log"; then
     echo "smoke: a model of the diarizer's did not run" >&2
     exit 1
   fi
@@ -49,11 +51,17 @@ says() {
 }
 
 # One phrase per channel, under the speaker that channel belongs to: both transcriptions
-# ran and reached the note.
-process speech.wav smoke
-says smoke You budget
-says smoke "Speaker 1" "good morning"
-echo "smoke: both channels transcribed"
+# ran and reached the note. The Whisper is the smallest: the question is whether the installed
+# stack runs at all, not how well it hears.
+process speech.wav default
+process speech.wav whisper --model tiny
+for note in default whisper; do
+  says "$note" You budget
+  says "$note" "Speaker 1" "good morning"
+done
+grep -H "^stt_model:" "$vault"/meetings/*.md
+grep -qx "stt_model: gigaam-v4" "$vault/meetings/default.md"
+echo "smoke: both channels transcribed, with the default model and with Whisper"
 
 process two-people.flac two-people
 says two-people "Speaker 1" "go through the numbers"
