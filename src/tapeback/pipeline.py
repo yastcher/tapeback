@@ -19,7 +19,8 @@ if TYPE_CHECKING:
 from tapeback import _session, const
 from tapeback._gpu import free_gpu_memory, sample_gpu
 from tapeback._lazy import TranscriberLike, engine_lacks, load_transcriber
-from tapeback._other_side import label_the_rest, name_only_voice, why_unnamed
+from tapeback._note import save_note
+from tapeback._other_side import label_the_rest, name_only_voice
 from tapeback._runlog import run_log
 from tapeback._speaker_name import is_room_label
 from tapeback._stt_caps import allows_local_diarize, given_to
@@ -44,8 +45,7 @@ from tapeback.diarizer import (
     likely_echoes,
     merge_channel_segments,
 )
-from tapeback.formatter import TranscriptMeta, format_markdown
-from tapeback.models import Diarization, Gap, Segment
+from tapeback.models import Diarization, Segment
 from tapeback.recorder import (
     ProcessingFailed,
     Recorder,
@@ -54,7 +54,7 @@ from tapeback.recorder import (
 )
 from tapeback.settings import Settings
 from tapeback.summarizer import maybe_summarize
-from tapeback.vault import remove_live_markdown, save_audio_to_vault, save_markdown_to_vault
+from tapeback.vault import remove_live_markdown, save_audio_to_vault
 from tapeback.voice_profiles import ProfileError, load_profiles, name_speakers
 
 StatusCallback = Callable[[str], None]
@@ -114,12 +114,11 @@ def stop_and_process(
         audio_dest = save_audio_to_vault(stereo_path, settings, session_name)
         report(f"Audio saved: {audio_dest}")
 
-        segments, info = process_stereo_file(
+        transcript = process_stereo_file(
             stereo_path, output_dir, settings, diarize=diarize, on_status=report
         )
 
-        meta = _note_meta(session_name, audio_dest, info, settings, tuple(gaps))
-        md_path = _save_note(format_markdown(segments, meta), info, settings, session_name, report)
+        md_path = save_note(session_name, audio_dest, transcript, settings, report, gaps)
 
         if live_transcriber is not None:
             remove_live_markdown(settings, output_dir.name)
@@ -151,43 +150,20 @@ def process_file(
 
         if is_stereo(audio_path):
             report("Stereo file detected, using dual-channel pipeline...")
-            segments, info = process_stereo_file(
+            transcript = process_stereo_file(
                 audio_path, tmp_dir, settings, diarize=diarize, on_status=report
             )
         else:
-            segments, info = process_mono_file(
+            transcript = process_mono_file(
                 audio_path, tmp_dir, settings, diarize=diarize, on_status=report
             )
 
-        meta = _note_meta(name, audio_dest, info, settings)
-        md_path = _save_note(format_markdown(segments, meta), info, settings, name, report)
+        md_path = save_note(name, audio_dest, transcript, settings, report)
 
         if do_summarize:
             _maybe_summarize(md_path, settings, report)
 
     return md_path
-
-
-def _note_meta(
-    name: str,
-    audio: Path,
-    info: dict[str, str | float],
-    settings: Settings,
-    gaps: tuple[Gap, ...] = (),
-) -> TranscriptMeta:
-    return TranscriptMeta(
-        session_name=name,
-        audio_rel_path=f"{settings.attachments_dir}/{audio.name}",
-        duration_seconds=float(info["duration"]),
-        language=str(info["language"]),
-        stt_model=settings.stt_model,
-        partial=bool(info.get("partial")),
-        monitor_silent=bool(info.get("monitor_silent")),
-        gaps=gaps,
-        room_speakers=bool(info.get("room_speakers")),
-        speakers_unknown=str(info.get("speakers_unknown", "")),
-        speaker_options=_speaker_options(settings),
-    )
 
 
 @contextlib.contextmanager
@@ -196,20 +172,6 @@ def _working_folder() -> Iterator[Path]:
     sound, so they go however the work ends."""
     with tempfile.TemporaryDirectory(prefix="tapeback_", ignore_cleanup_errors=True) as folder:
         yield Path(folder)
-
-
-def _save_note(
-    markdown: str,
-    info: dict[str, str | float],
-    settings: Settings,
-    name: str,
-    on_status: StatusCallback,
-) -> Path:
-    path = save_markdown_to_vault(markdown, settings, name)
-    if why := why_unnamed(markdown, settings, str(info.get("why_unnamed", ""))):
-        on_status(why)
-    on_status(f"Saved: {path}")
-    return path
 
 
 def is_stereo(audio_path: Path) -> bool:
@@ -347,11 +309,6 @@ def _go_on_without_speakers(
     """The transcript is worth its note without speakers; both say why there are none."""
     on_status(f"Warning: {who} are not told apart: {why}.")
     info["speakers_unknown"] = f"The {who} are not told apart: {why}"
-
-
-def _speaker_options(settings: Settings) -> tuple[str, ...]:
-    name = ("--with", settings.other_name) if settings.other_name else ()
-    return (*name, *(("--diarize-mic",) if settings.diarize_mic else ()))
 
 
 def _known_speakers(
