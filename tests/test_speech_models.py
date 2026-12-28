@@ -5,12 +5,14 @@ engine's own processes and the vault for real; faked are the engine and the voic
 where tapeback ends (tests/fake_engine: people are tones, and each says the lines a test gives).
 """
 
+import shlex
 import shutil
 
 import pytest
 
 from tapeback.cli import cli
 from tapeback.settings import get_settings
+from tapeback.summarizer import extract_transcript_from_markdown
 from tests import calls
 from tests.calls import AGAIN, CALL, LOUD, MINE, SESSION, TWO_PEOPLE, lines, note, two_people
 from tests.fake_engine import they_say
@@ -160,6 +162,106 @@ def test_a_reply_worded_as_a_subtitle_stays_in_the_note(
         "[00:00:02] **Speaker 1:** Продолжение следует.",
         "[00:00:05] **Speaker 2:** Thanks for watching.",
     ]
+
+
+# What GigaAM made of a German sentence, each word more or less as it sounds.
+NONSENSE = "Wir haben gestern lange geredet und dann doch keine richtige Lösung gefunden " * 5
+
+
+@pytest.mark.default_model
+def test_a_call_in_a_language_nobody_named_says_so(runner, vault_env, tmp_path, monkeypatch):
+    """Scenario: a call in a language nobody named. The notice stays out of the summary."""
+    they_say(monkeypatch, Me=["Ja."], Ann=[NONSENSE], Boris=["Genau."])
+    audio = two_people(tmp_path)
+
+    result = process(runner, audio, "--with", "Anna Schmidt", "--diarize-mic")
+
+    neither = "This reads like neither Russian nor English, the languages GigaAM v4 knows"
+    assert f"Warning: {neither}: the note says how to make it again." in result.output
+    text = note(vault_env)
+    assert "\nlanguage: unknown\n" in text
+    assert (
+        f"\n> [!warning] {neither}. Parakeet Ultra knows 25 European languages; Whisper knows 100: "
+        "for it take --model large-v3-turbo. To try again, run `tapeback process "
+        f"attachments/audio/{SESSION}.wav --model parakeet-ultra --with 'Anna Schmidt' "
+        "--diarize-mic --no-summarize` in the vault.\n"
+    ) in text
+    assert "warning" not in extract_transcript_from_markdown(text)
+
+
+@pytest.mark.parametrize(
+    ("channels", "says"),
+    [
+        ([[(0.0, 3.0, "Ann", LOUD)]], NONSENSE),
+        ([[(0.0, 24.0, "Ann", LOUD), (30.0, 36.0, "Ann", LOUD)]], "Ja."),
+        ([[(0.0, 15.0, "Me", LOUD)], [(16.0, 31.0, "Ann", LOUD)]], "Ja."),
+    ],
+    ids=["a memo", "a memo of next to no words", "a call of next to no words on both sides"],
+)
+@pytest.mark.default_model
+def test_other_recordings_in_such_a_language_say_so_too(
+    runner, vault_env, tmp_path, monkeypatch, channels, says
+):
+    they_say(monkeypatch, Me=[says], Ann=[says, says])
+
+    result = process(runner, record(tmp_path / "talk.wav", 37.0, *channels))
+
+    assert "Warning: This reads like neither Russian nor English" in result.output
+    assert "\nlanguage: unknown\n" in note(vault_env)
+
+
+@pytest.mark.parametrize(
+    ("refused", "kept"),
+    [([], ""), (["--no-summarize", "--no-diarize"], " --no-diarize --no-summarize")],
+)
+@pytest.mark.default_model
+def test_the_command_in_the_note_refuses_what_the_run_did(
+    runner, vault_env, tmp_path, monkeypatch, refused, kept
+):
+    """Without the second a transcript kept from the LLM would reach it at the next run."""
+    they_say(monkeypatch, Me=["Ja."], Ann=[NONSENSE], Boris=["Genau."])
+    audio = two_people(tmp_path)
+
+    result = runner.invoke(cli, ["process", str(audio), "--name", SESSION, *refused])
+
+    assert result.exit_code == 0, result.output + repr(result.exception)
+    assert f"{SESSION}.wav --model parakeet-ultra{kept}` in the vault." in note(vault_env)
+
+
+@pytest.mark.parametrize(
+    "chosen", ["STT_MODEL=parakeet-ultra", "STT_MODEL=gigaam-v4 LANGUAGE=en", "LANGUAGE=de"]
+)
+@pytest.mark.default_model
+def test_a_language_somebody_named_is_not_doubted(runner, vault_env, tmp_path, monkeypatch, chosen):
+    """Nor can the words tell Parakeet's languages apart."""
+    for setting in chosen.split():
+        monkeypatch.setenv(*f"TAPEBACK_{setting}".split("="))
+    they_say(monkeypatch, Me=["Ja."], Ann=[NONSENSE], Boris=["Genau."])
+
+    result = process(runner, two_people(tmp_path))
+
+    assert "Warning" not in result.output
+    assert "[!warning]" not in note(vault_env)
+
+
+@pytest.mark.default_model
+def test_the_command_in_such_a_note_makes_it_again(runner, vault_env, tmp_path, monkeypatch):
+    they_say(monkeypatch, Me=["Ja."], Ann=[NONSENSE])
+    mine, hers = [(0.0, 2.0, "Me", LOUD)], [(2.0, 5.0, "Ann", LOUD)]
+    process(runner, record(tmp_path / "call.wav", 5.5, mine, hers), "--with", "Anna Schmidt")
+    command = note(vault_env).split("run `tapeback ")[1].split("`")[0]
+    they_say(monkeypatch, Me=["Fangen wir an?"], Ann=["Der Bericht ist fertig."])
+    monkeypatch.chdir(vault_env)
+
+    result = runner.invoke(cli, shlex.split(command))
+
+    assert result.exit_code == 0, result.output + repr(result.exception)
+    assert "Speech model: Parakeet Ultra, for 25 European languages" in result.output.splitlines()
+    assert lines(vault_env, AGAIN) == [
+        "[00:00:00] **You:** Fangen wir an?",
+        "[00:00:02] **Anna Schmidt:** Der Bericht ist fertig.",
+    ]
+    assert "[!warning]" not in note(vault_env, AGAIN)
 
 
 @pytest.mark.default_model

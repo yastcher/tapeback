@@ -1,5 +1,4 @@
 import re
-import shlex
 from dataclasses import dataclass, replace
 from statistics import fmean
 
@@ -226,10 +225,8 @@ class TranscriptMeta:
     monitor_silent: bool = False
     gaps: tuple[Gap, ...] = ()
     room_speakers: bool = False
-    # Who could not be told apart, when they were to be, and why; empty when they were.
-    speakers_unknown: str = ""
-    # What this run was told, for the command that repeats it.
-    told: tuple[str, ...] = ()
+    # What went wrong and another run may mend, each with that run's command.
+    run_again: tuple[tuple[str, str], ...] = ()
 
 
 _GAP_CAUSES: dict[GapCause, str] = {
@@ -305,11 +302,8 @@ def format_markdown(segments: list[Segment], meta: TranscriptMeta) -> str:
             "did not record."
         )
         lines.append("")
-    if meta.speakers_unknown:
-        again = shlex.join(["tapeback", "process", meta.audio_rel_path, *meta.told])
-        lines.append(
-            f"> [!warning] {meta.speakers_unknown}. To try again, run `{again}` in the vault."
-        )
+    for wrong, command in meta.run_again:
+        lines.append(f"> [!warning] {wrong}. To try again, run `{command}` in the vault.")
         lines.append("")
     for gap in meta.gaps:
         name = const.CHANNEL_NAMES[gap.channel].capitalize()

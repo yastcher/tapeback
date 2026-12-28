@@ -17,6 +17,7 @@ if TYPE_CHECKING:
     from tapeback.live import LiveTranscriber
 
 from tapeback import _session, const
+from tapeback._foreign import doubt_language
 from tapeback._gpu import free_gpu_memory, sample_gpu
 from tapeback._lazy import TranscriberLike, engine_ignores, engine_lacks, load_transcriber
 from tapeback._note import save_note
@@ -234,6 +235,7 @@ def process_stereo_file(
         on_status,
         lambda model: model.transcribe_stereo(mic_16k, monitor_16k, on_status=on_status),
     )
+    doubt_language(settings, [mic_segments, monitor_segments], info, on_status)
     given = given_to(settings.stt_backend, settings.stt_model)
     mic_segments = filter_mic_channel(
         mic_segments,
@@ -375,6 +377,7 @@ def process_mono_file(
         segments, info = _hear(
             settings, on_status, lambda model: model.transcribe(mono_16k_path, on_status=on_status)
         )
+    doubt_language(settings, [segments], info, on_status)
 
     try:
         segments = _maybe_diarize_segments(

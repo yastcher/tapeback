@@ -129,7 +129,7 @@ def test_an_empty_recording_has_no_words(tmp_path, tmp_vault, nemotron, monkeypa
     segments, info = hear(audio, Settings(vault_path=tmp_vault, device="cpu"))
 
     assert segments == []
-    assert info == {"language": "unknown", "duration": 0.0, "partial": False}
+    assert info == {"language": "unknown", "duration": 0.0, "speech": 0.0, "partial": False}
 
 
 def test_a_card_that_fails_half_way_leaves_every_word_once(

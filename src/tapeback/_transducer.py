@@ -55,7 +55,8 @@ class Transducer:
         on_status: Callable[[str], None],
         language_override: str | None = None,
     ) -> tuple[list[Segment], dict[str, str | float | bool]]:
-        """The words of one channel, with its language and duration, and whether it is only a part.
+        """The words of one channel, with its language, its seconds in all and of speech, and
+        whether it is only a part.
 
         Raises ModelUnavailable when the model cannot be fetched, and EngineFailed when it runs
         neither on the card nor on the CPU.
@@ -64,7 +65,8 @@ class Transducer:
         with wave.open(str(audio_path), "rb") as wav:
             duration = wav.getnframes() / wav.getframerate()
 
-        def run_on(device: str) -> tuple[list[Word], bool]:
+        def run_on(device: str) -> tuple[list[Word], float | None]:
+            """The words, and how many seconds were speech; None when the run stopped early."""
             words: list[Word] = []
             progress = ProgressReporter(stage, duration, on_status)
 
@@ -73,10 +75,12 @@ class Transducer:
                 progress.update(event["seconds"])
 
             try:
-                _engine.run(self._engine, [str(file), str(audio_path)], device, heard, on_status)
+                answer = _engine.run(
+                    self._engine, [str(file), str(audio_path)], device, heard, on_status
+                )
             except KeyboardInterrupt:
                 on_status(f"Interrupted during '{stage}': keeping the {len(words)} words heard.")
-                return words, True
+                return words, None
             except _engine.EngineFailed as exc:
                 if device == "gpu" or not words:
                     raise
@@ -84,13 +88,17 @@ class Transducer:
                     f"Warning: transcription stopped early, keeping the {len(words)} words "
                     f"heard: {exc}"
                 )
-                return words, True
+                return words, None
             self.device = "cuda" if device == "gpu" else device
-            return words, False
+            return words, answer["speech"]
 
-        words, partial = _engine.card_then_cpu(self._engine, self._settings, on_status, run_on)
-        info = {"language": self._language(words), "duration": duration, "partial": partial}
-        return segments_of(words), info
+        words, speech = _engine.card_then_cpu(self._engine, self._settings, on_status, run_on)
+        return segments_of(words), {
+            "language": self._language(words),
+            "duration": duration,
+            "speech": speech or 0.0,
+            "partial": speech is None,
+        }
 
     def _language(self, words: list[Word]) -> str:
         """The pinned one. Else the alphabet, which tells Russian from English and no more."""

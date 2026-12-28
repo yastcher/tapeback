@@ -169,6 +169,7 @@ class Transcriber:
         # picked for its language — a transcript missing one channel is partial.
         info = dict(info)
         info["partial"] = bool(monitor_info.get("partial") or mic_info.get("partial"))
+        info["speech"] = sum(float(one.get("speech", 0.0)) for one in (mic_info, monitor_info))
 
         return mic_segments, monitor_segments, info
 

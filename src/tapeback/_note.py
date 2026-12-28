@@ -1,9 +1,12 @@
 """The note of a finished run: its transcript, and what else its reader has to know."""
 
-from collections.abc import Callable, Iterable
+import shlex
+from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
 
+from tapeback._foreign import READS_FOREIGN
 from tapeback._other_side import why_unnamed
+from tapeback._stt_models import PARAKEET, WHISPER_LANGUAGES, WHISPER_SIZES
 from tapeback.formatter import TranscriptMeta, format_markdown
 from tapeback.models import Gap, Segment
 from tapeback.settings import Settings
@@ -19,9 +22,10 @@ def save_note(
     gaps: Iterable[Gap] = (),
 ) -> Path:
     segments, info = transcript
+    recording = f"{settings.attachments_dir}/{audio.name}"
     meta = TranscriptMeta(
         session_name=name,
-        audio_rel_path=f"{settings.attachments_dir}/{audio.name}",
+        audio_rel_path=recording,
         duration_seconds=float(info["duration"]),
         language=str(info["language"]),
         stt_model=settings.stt_model,
@@ -29,8 +33,7 @@ def save_note(
         monitor_silent=bool(info.get("monitor_silent")),
         gaps=tuple(gaps),
         room_speakers=bool(info.get("room_speakers")),
-        speakers_unknown=str(info.get("speakers_unknown", "")),
-        told=_told(settings),
+        run_again=tuple(_mendable(recording, info, settings)),
     )
     note = format_markdown(segments, meta)
     path = save_markdown_to_vault(note, settings, name)
@@ -40,12 +43,29 @@ def save_note(
     return path
 
 
-def _told(settings: Settings) -> tuple[str, ...]:
-    """The options that repeat this run. The setting may name another model by then."""
-    return (
-        *("--model", settings.stt_model),
+def command_again(recording: str, settings: Settings, *options: str) -> str:
+    """What makes a note of the recording, told what this run was told."""
+    told = (
         *(("--with", settings.other_name) if settings.other_name else ()),
         *(("--diarize-mic",) if settings.diarize_mic else ()),
         *(() if settings.diarize else ("--no-diarize",)),
         *(() if settings.summarize else ("--no-summarize",)),
     )
+    return shlex.join(["tapeback", "process", recording, *options, *told])
+
+
+def _mendable(
+    recording: str, info: dict[str, str | float], settings: Settings
+) -> Iterator[tuple[str, str]]:
+    """What another run may mend, and its command."""
+    foreign = bool(info.get("foreign"))
+    model = PARAKEET.name if foreign else settings.stt_model
+    command = command_again(recording, settings, "--model", model)
+    if foreign:
+        yield (
+            f"{READS_FOREIGN}. {PARAKEET.title} knows {PARAKEET.knows}; Whisper knows "
+            f"{len(WHISPER_LANGUAGES)}: for it take --model {WHISPER_SIZES[0]}",
+            command,
+        )
+    if unknown := info.get("speakers_unknown"):
+        yield str(unknown), command
