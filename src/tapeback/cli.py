@@ -15,7 +15,7 @@ from tapeback._llm import ENDPOINT, LOCAL, endpoint_address, has_api_key
 from tapeback._monitor_watch import MonitorWatch
 from tapeback._recorder_watch import RecorderWatch
 from tapeback._speaker_name import other_name_problem
-from tapeback._stt_models import ENGINE_MODELS, WHISPER_LANGUAGES, WHISPER_SIZES
+from tapeback._stt_models import ENGINE_MODELS, WHISPER_LANGUAGES, WHISPER_SIZES, in_words
 from tapeback._told import at_the_stop, what_was_held
 from tapeback.cli_setup import setup
 from tapeback.cli_summarize import summarize
@@ -124,8 +124,8 @@ def cli() -> None:
     """tapeback — local meeting recorder for Obsidian.
 
     Records system audio + microphone via PipeWire/PulseAudio,
-    transcribes locally with Whisper, tells the speakers apart,
-    saves Markdown notes to your Obsidian vault.
+    transcribes locally, tells the speakers apart, saves Markdown
+    notes to your Obsidian vault.
 
     Works with any video call platform (Meet, Zoom, Teams, Telegram, Discord).
 
@@ -137,7 +137,8 @@ def cli() -> None:
     \b
     Configuration:
       All settings via TAPEBACK_* env vars or ~/.config/tapeback/.env or .env file.
-      tapeback setup turns diarization and the summary on or off.
+      tapeback setup picks the speech model and turns diarization and the
+      summary on or off.
       See: https://github.com/yastcher/tapeback#configuration
     """
 
@@ -372,7 +373,9 @@ def status() -> None:
 
     click.echo(f"\nVault: {settings.vault_path}")
     click.echo(f"STT backend: {settings.stt_backend}")
-    click.echo(f"STT model: {settings.stt_model}")
+    others = "; `tapeback setup` has models for others"
+    known = settings.stt_model in ENGINE_MODELS
+    click.echo(f"STT model: {in_words(settings.stt_model)}{others if known else ''}")
     if settings.stt_backend == "local":
         click.echo(f"Device: {settings.device}")
     click.echo(f"Language: {settings.language}")

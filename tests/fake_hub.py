@@ -3,8 +3,9 @@
 import hashlib
 from pathlib import Path
 
+import httpx
 from huggingface_hub import constants, hf_hub_url
-from huggingface_hub.errors import LocalEntryNotFoundError
+from huggingface_hub.errors import LocalEntryNotFoundError, RemoteEntryNotFoundError
 
 from tapeback import _models
 from tapeback._models import PinnedModel
@@ -38,6 +39,12 @@ def whisper_in_cache(monkeypatch, cache: Path, *files: str) -> None:
     (model / "refs").mkdir()
     (model / "refs" / "main").write_text(REVISION)
     monkeypatch.setattr(constants, "HF_HUB_CACHE", str(cache))
+
+
+def no_such_file() -> RemoteEntryNotFoundError:
+    """The Hub's answer about a repository that has no file of that name."""
+    asked = httpx.Request("HEAD", "https://huggingface.co")
+    return RemoteEntryNotFoundError("404", response=httpx.Response(404, request=asked))
 
 
 def hub(monkeypatch, blob: Path, *, cached: bool, down: Exception | None = None) -> list[tuple]:

@@ -10,6 +10,7 @@ import shutil
 
 import pytest
 
+from tapeback import cli_setup
 from tapeback.cli import cli
 from tapeback.settings import get_settings
 from tapeback.summarizer import extract_transcript_from_markdown
@@ -282,6 +283,21 @@ def test_an_option_makes_the_note_again_with_another_model(
     assert get_settings().stt_model == "gigaam-v4"
 
 
+@pytest.mark.default_model
+def test_the_model_picked_in_setup_transcribes_the_next_call(
+    runner, vault_env, real_env_files, tmp_path, monkeypatch
+):
+    """Scenario: the model is picked in setup."""
+    monkeypatch.setattr(cli_setup, "_stdin_is_terminal", lambda: True)
+    setup = runner.invoke(cli, ["setup"], input="2\n\n\n")
+    assert setup.exit_code == 0, setup.output
+    they_say(monkeypatch, Me=["Ja."], Ann=["Gut."], Boris=["Genau."])
+
+    process(runner, two_people(tmp_path))
+
+    assert "\nstt_model: parakeet-ultra\n" in note(vault_env)
+
+
 def test_the_option_comes_before_the_setting(runner, vault_env, tmp_path, monkeypatch):
     """Even one that is refused by itself: GigaAM knows no German."""
     monkeypatch.setenv("TAPEBACK_STT_MODEL", "gigaam-v4")
@@ -317,7 +333,7 @@ def test_with_the_cloud_the_option_names_its_model(runner, vault_env, tmp_path, 
         (
             "LANGUAGE=de gigaam-v4",
             "GigaAM v4 knows Russian and English, not TAPEBACK_LANGUAGE=de; take parakeet-ultra "
-            "or large-v3-turbo",
+            "or large-v3-turbo in `tapeback setup`",
         ),
         (
             "STT_BACKEND=openai gigaam-v4",

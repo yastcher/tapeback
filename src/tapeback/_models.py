@@ -6,8 +6,17 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from huggingface_hub import get_hf_file_metadata, hf_hub_download, hf_hub_url
-from huggingface_hub.errors import LocalEntryNotFoundError
+from huggingface_hub import (
+    get_hf_file_metadata,
+    hf_hub_download,
+    hf_hub_url,
+    try_to_load_from_cache,
+)
+from huggingface_hub.errors import (
+    EntryNotFoundError,
+    LocalEntryNotFoundError,
+    RepositoryNotFoundError,
+)
 
 # How long the Hub may take to answer before a download is given up.
 REACH_SECONDS = 10.0
@@ -27,6 +36,21 @@ _NO_ACCOUNT_NEEDED = _NoAccountNeeded()
 def expect_no_account() -> None:
     """Call before a download from the Hub, Whisper's included."""
     logging.getLogger("huggingface_hub.utils._http").addFilter(_NO_ACCOUNT_NEEDED)
+
+
+def lacks(repo: str, filename: str) -> bool:
+    """Whether the Hub says that a repository has no such file, or that there is no such
+    repository. A Hub that cannot be reached has said nothing, and it is not asked about a file
+    that is here already."""
+    if isinstance(try_to_load_from_cache(repo, filename), str):
+        return False
+    try:
+        get_hf_file_metadata(hf_hub_url(repo, filename), timeout=REACH_SECONDS)
+    except (EntryNotFoundError, RepositoryNotFoundError):
+        return True
+    except Exception:  # each layer below fails with a class of its own, see _download
+        return False
+    return False
 
 
 @dataclass(frozen=True)

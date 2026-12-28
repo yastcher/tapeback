@@ -37,6 +37,7 @@ def test_the_language_picks_the_model_nobody_chose(monkeypatch, language, model)
         ("gigaam-v4", "en"),
         ("parakeet-ultra", "ru"),
         ("parakeet-ultra", "auto"),
+        ("distil-large-v3.5", "en"),
         ("Systran/faster-whisper-small", "ja"),
     ],
 )
@@ -78,13 +79,25 @@ def test_a_folder_without_a_whisper_in_it_is_not(tmp_path):
             "gigaam-v4",
             "de",
             "GigaAM v4 knows Russian and English, not TAPEBACK_LANGUAGE=de; take parakeet-ultra "
-            "or large-v3-turbo",
+            "or large-v3-turbo in `tapeback setup`",
         ),
         (
             "parakeet-ultra",
             "ja",
             "Parakeet Ultra knows 25 European languages, not TAPEBACK_LANGUAGE=ja; take "
-            "large-v3-turbo",
+            "large-v3-turbo in `tapeback setup`",
+        ),
+        (
+            "small.en",
+            "de",
+            "Whisper small.en knows English, not TAPEBACK_LANGUAGE=de; take parakeet-ultra or "
+            "large-v3-turbo in `tapeback setup`",
+        ),
+        (
+            "distil-large-v3",
+            "ja",
+            "Whisper distil-large-v3 knows English, not TAPEBACK_LANGUAGE=ja; take large-v3-turbo "
+            "in `tapeback setup`",
         ),
         (
             "/no/such/whisper",
@@ -98,7 +111,15 @@ def test_a_folder_without_a_whisper_in_it_is_not(tmp_path):
             "de or ja, or auto",
         ),
     ],
-    ids=["no such name", "GigaAM, German", "Parakeet, Japanese", "no such folder", "no language"],
+    ids=[
+        "no such name",
+        "GigaAM, German",
+        "Parakeet, Japanese",
+        "a Whisper for English",
+        "a distilled Whisper",
+        "no such folder",
+        "no language",
+    ],
 )
 def test_what_cannot_be_transcribed_is_refused_before_anything_is_recorded(
     runner, monkeypatch, fake_parecord, model, language, why

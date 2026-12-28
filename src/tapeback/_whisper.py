@@ -12,7 +12,7 @@ from huggingface_hub.errors import LocalEntryNotFoundError
 
 from tapeback._device import resolve_compute_type, resolve_device
 from tapeback._gpu import free_gpu_memory, is_cuda_error, preload_cuda_libs
-from tapeback._models import expect_no_account
+from tapeback._models import ModelUnavailable, expect_no_account
 from tapeback._stt_models import WHISPER_WEIGHTS
 from tapeback._timing import ProgressReporter
 from tapeback.models import Segment, Word
@@ -44,6 +44,22 @@ def _in_cache(model: str) -> bool:
         return (Path(download_model(model, local_files_only=True)) / WHISPER_WEIGHTS).exists()
     except LocalEntryNotFoundError:
         return False
+
+
+def fetch(model: str, report: Callable[[str], None]) -> None:
+    """Have the whole model on this machine. Raises ModelUnavailable."""
+    if _in_cache(model):
+        return
+    report(DOWNLOADING.format(model))
+    expect_no_account()
+    try:
+        download_model(model)
+    except Exception as exc:
+        # The network, the Hub, its CDN and the disk each fail with a class of their own.
+        raise ModelUnavailable(
+            f"the speech model {model} could not be downloaded from huggingface.co "
+            f"({type(exc).__name__})"
+        ) from exc
 
 
 # Parameters tapeback configures that BatchedInferencePipeline silently drops.

@@ -1,10 +1,11 @@
 """The speech models that run on this machine, the languages each knows, and the one a language
 means when nobody chose (ADR-024)."""
 
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from tapeback._models import PinnedModel
+from tapeback._models import PinnedModel, lacks
 
 
 @dataclass(frozen=True)
@@ -98,6 +99,8 @@ WHISPER_LANGUAGES = frozenset({
     "tr", "tt", "uk", "ur", "uz", "vi", "yi", "yo", "yue", "zh",
 })
 # fmt: on
+# The sizes that know English alone.
+ENGLISH_ONLY = re.compile(r"\.en$|^distil-")
 
 # The file with Whisper's weights, as faster-whisper takes them.
 WHISPER_WEIGHTS = "model.bin"
@@ -143,14 +146,20 @@ def why_not(model: str, language: str) -> str | None:
             "take a code such as de or ja, or auto"
         )
     if known := ENGINE_MODELS.get(model):
-        if language in known.languages | {"auto"}:
-            return None
-        others = [name for name, other in ENGINE_MODELS.items() if language in other.languages]
-        return (
-            f"{known.title} knows {known.knows}, not TAPEBACK_LANGUAGE={language}; "
-            f"take {' or '.join([*others, WHISPER_SIZES[0]])}"
-        )
-    return None if model in WHISPER_SIZES else _why_not_whisper(model)
+        title, knows, languages = known.title, known.knows, known.languages
+    elif model not in WHISPER_SIZES:
+        return _why_not_whisper(model)
+    elif ENGLISH_ONLY.search(model):
+        title, knows, languages = f"Whisper {model}", "English", frozenset({"en"})
+    else:
+        return None
+    if language in languages | {"auto"}:
+        return None
+    others = [name for name, other in ENGINE_MODELS.items() if language in other.languages]
+    return (
+        f"{title} knows {knows}, not TAPEBACK_LANGUAGE={language}; "
+        f"take {' or '.join([*others, WHISPER_SIZES[0]])} in `tapeback setup`"
+    )
 
 
 def _why_not_whisper(own: str) -> str | None:
@@ -168,4 +177,14 @@ def _why_not_whisper(own: str) -> str | None:
         f"{own} is no speech model tapeback knows; TAPEBACK_STT_MODEL takes "
         + ", ".join(f"{name} ({other.knows})" for name, other in ENGINE_MODELS.items())
         + f" or one of Whisper's ({len(WHISPER_LANGUAGES)} languages): {', '.join(WHISPER_SIZES)}"
+    )
+
+
+def not_on_the_hub(model: str) -> str | None:
+    """Why there is no Whisper to take from a repository, as far as the Hub says."""
+    if "/" not in model or Path(model).expanduser().is_dir() or not lacks(model, WHISPER_WEIGHTS):
+        return None
+    return (
+        f"huggingface.co has no {WHISPER_WEIGHTS} in {model}: Whisper has to be converted to "
+        "CTranslate2, as Systran/faster-whisper-large-v3 is"
     )

@@ -79,6 +79,14 @@ def origin(key: str) -> Origin:
     return Origin(setters[0], tuple(setters[1:]))
 
 
+def set_elsewhere(key: str) -> str | None:
+    """What gives a key its value over the user's own file, where writing there changes nothing."""
+    source = origin(key).source
+    if source == DEFAULT or Path(source).resolve() == user_file().resolve():
+        return None
+    return source
+
+
 def write(values: dict[str, str]) -> list[str]:
     """Set values in the user's file and return the keys whose line changed.
 

@@ -34,7 +34,7 @@ def test_run_from_the_config_directory_names_the_file_once(runner, real_env_file
     result = runner.invoke(cli, ["setup"])
 
     assert result.exit_code == 0, result.output
-    assert _lines(result)[0] == "Diarization: off (./.env)"
+    assert _lines(result)[1] == "Diarization: off (./.env)"
 
 
 def test_a_new_user_file_is_private(runner, real_env_files):
@@ -66,6 +66,31 @@ def test_a_symlinked_user_file_stays_a_symlink(runner, real_env_files, tmp_path)
     assert result.exit_code == 0, result.output
     assert user_config.is_symlink()
     assert kept.read_text() == "TAPEBACK_DIARIZE=false\n"
+
+
+@pytest.mark.default_model
+@pytest.mark.parametrize("where", ["the environment", "./.env"])
+def test_a_refused_model_set_over_the_file_is_sent_to_where_it_is_set(
+    runner, real_env_files, monkeypatch, where
+):
+    """An answer written into the user's file would lose to it, and setup would ask for ever."""
+    user_config, working_dir = real_env_files
+    user_config.write_text("TAPEBACK_LANGUAGE=de\n")
+    if where == "the environment":
+        monkeypatch.setenv("TAPEBACK_STT_MODEL", "gigaam-v4")
+    else:
+        (working_dir / ".env").write_text("TAPEBACK_STT_MODEL=gigaam-v4\n")
+    monkeypatch.setattr("tapeback.cli_setup._stdin_is_terminal", lambda: True)
+
+    result = runner.invoke(cli, ["setup"], input="2\n\n\n")
+
+    assert result.exit_code == 1
+    assert "Which one?" not in result.output
+    assert _lines(result)[-1] == (
+        f"TAPEBACK_STT_MODEL is set in {where}, which counts for more than the file "
+        "`tapeback setup` writes: change it there."
+    )
+    assert user_config.read_text() == "TAPEBACK_LANGUAGE=de\n"
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root writes into a read-only directory")
