@@ -3,7 +3,7 @@
 import hashlib
 from pathlib import Path
 
-from huggingface_hub import hf_hub_url
+from huggingface_hub import constants, hf_hub_url
 from huggingface_hub.errors import LocalEntryNotFoundError
 
 from tapeback import _models
@@ -26,6 +26,18 @@ def pinned_weights(tmp_path: Path) -> tuple[Path, PinnedModel]:
         size=7,
     )
     return blob, pin
+
+
+def whisper_in_cache(monkeypatch, cache: Path, *files: str) -> None:
+    """Whisper tiny in the Hub's cache, or what a download that was cut off left of it."""
+    model = cache / "models--Systran--faster-whisper-tiny"
+    snapshot = model / "snapshots" / REVISION
+    snapshot.mkdir(parents=True)
+    for file in files:
+        (snapshot / file).touch()
+    (model / "refs").mkdir()
+    (model / "refs" / "main").write_text(REVISION)
+    monkeypatch.setattr(constants, "HF_HUB_CACHE", str(cache))
 
 
 def hub(monkeypatch, blob: Path, *, cached: bool, down: Exception | None = None) -> list[tuple]:

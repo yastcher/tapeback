@@ -7,12 +7,13 @@ from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any
 
-from faster_whisper import BatchedInferencePipeline, WhisperModel
+from faster_whisper import BatchedInferencePipeline, WhisperModel, download_model
 from huggingface_hub.errors import LocalEntryNotFoundError
 
 from tapeback._device import resolve_compute_type, resolve_device
 from tapeback._gpu import free_gpu_memory, is_cuda_error, preload_cuda_libs
 from tapeback._models import expect_no_account
+from tapeback._stt_models import WHISPER_WEIGHTS
 from tapeback._timing import ProgressReporter
 from tapeback.models import Segment, Word
 from tapeback.settings import Settings
@@ -27,8 +28,22 @@ os.environ["LC_MESSAGES"] = "C"
 locale.setlocale(locale.LC_MESSAGES, "C")
 
 
+DOWNLOADING = "Downloading the speech model {}, once..."
+
+
 def _to_stderr(message: str) -> None:
     print(message, file=sys.stderr)
+
+
+def _in_cache(model: str) -> bool:
+    """Whether the whole model is on this machine. The cache gives the folder of a download that
+    was cut off as if it were whole, so its weights are looked for, the last file to come."""
+    if Path(model).is_dir():
+        return True
+    try:
+        return (Path(download_model(model, local_files_only=True)) / WHISPER_WEIGHTS).exists()
+    except LocalEntryNotFoundError:
+        return False
 
 
 # Parameters tapeback configures that BatchedInferencePipeline silently drops.
@@ -104,24 +119,14 @@ class Whisper:
         """Instantiate WhisperModel, preferring the local cache.
 
         faster-whisper otherwise queries HuggingFace for model metadata on every
-        start, adding latency and hanging when offline. Try the cache first and
-        download only when the model isn't present yet (first run).
+        start, adding latency and hanging when offline.
         """
-        try:
-            return WhisperModel(
-                self._settings.stt_model,
-                device=device,
-                compute_type=compute_type,
-                local_files_only=True,
-            )
-        except LocalEntryNotFoundError:
+        name = self._settings.stt_model
+        cached = _in_cache(name)
+        if not cached:
+            _to_stderr(DOWNLOADING.format(name))
             expect_no_account()
-            return WhisperModel(
-                self._settings.stt_model,
-                device=device,
-                compute_type=compute_type,
-                local_files_only=False,
-            )
+        return WhisperModel(name, device=device, compute_type=compute_type, local_files_only=cached)
 
     def _release_gpu_model(self) -> None:
         """Drop every reference to the GPU model, then ask for the memory back.

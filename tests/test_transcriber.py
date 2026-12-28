@@ -7,11 +7,11 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
-from huggingface_hub.errors import LocalEntryNotFoundError
 
 from tapeback._device import resolve_compute_type
+from tapeback.settings import Settings
 from tapeback.transcriber import Transcriber
-from tests.fixtures import mock_whisper_transcribe
+from tests.fake_hub import whisper_in_cache
 
 
 @pytest.mark.parametrize(
@@ -118,27 +118,36 @@ def test_transcribe_stereo_pipeline(settings):
     assert info["duration"] == 5.0
 
 
-def test_load_model_prefers_local_cache(settings):
-    """Model load tries the local cache first — no HuggingFace round-trip per start."""
-    with patch("tapeback._whisper.WhisperModel") as mock_model_cls:
-        Transcriber(settings)
-
-    assert mock_model_cls.call_count == 1
-    assert mock_model_cls.call_args_list[0].kwargs["local_files_only"] is True
+DOWNLOADING = "Downloading the speech model tiny, once...\n"
 
 
-def test_load_model_downloads_when_not_cached(settings):
-    """If the model isn't cached, fall back to a network download (local_files_only=False)."""
-    downloaded = mock_whisper_transcribe([(0.0, 1.0, "Hello.")])
-    with patch("tapeback._whisper.WhisperModel") as mock_model_cls:
-        mock_model_cls.side_effect = [LocalEntryNotFoundError("not cached"), downloaded]
-        transcriber = Transcriber(settings)
+def test_a_model_in_the_cache_is_loaded_without_asking_the_hub(tmp_path, monkeypatch, capsys):
+    """The question took time at every start, and hung without a network."""
+    whisper_in_cache(monkeypatch, tmp_path, "config.json", "model.bin")
 
-    assert mock_model_cls.call_count == 2
-    assert mock_model_cls.call_args_list[0].kwargs["local_files_only"] is True
-    assert mock_model_cls.call_args_list[1].kwargs["local_files_only"] is False
-    segments, _info = transcriber.transcribe(Path("/fake/audio.wav"))
-    assert [s.text for s in segments] == ["Hello."]
+    with patch("tapeback._whisper.WhisperModel") as model:
+        Transcriber(Settings(stt_model="tiny", device="cpu"))
+
+    model.assert_called_once_with("tiny", device="cpu", compute_type="int8", local_files_only=True)
+    assert DOWNLOADING not in capsys.readouterr().err
+
+
+def test_a_model_that_is_not_in_the_cache_is_downloaded_and_the_output_says_so(capsys):
+    with patch("tapeback._whisper.WhisperModel") as model:
+        Transcriber(Settings(stt_model="tiny", device="cpu"))
+
+    model.assert_called_once_with("tiny", device="cpu", compute_type="int8", local_files_only=False)
+    assert DOWNLOADING in capsys.readouterr().err
+
+
+def test_a_whisper_of_the_users_own_is_not_looked_for_on_the_hub(tmp_path, capsys):
+    (tmp_path / "model.bin").touch()
+
+    with patch("tapeback._whisper.WhisperModel") as model:
+        Transcriber(Settings(stt_model=str(tmp_path), device="cpu"))
+
+    assert model.call_args.kwargs["local_files_only"] is True
+    assert "Downloading" not in capsys.readouterr().err
 
 
 def test_transcribe_stereo_reports_per_channel_timings(settings):

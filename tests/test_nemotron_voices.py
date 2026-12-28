@@ -83,14 +83,13 @@ def test_both_models_come_from_the_cache_at_their_revisions(runner, vault_env, n
     ]
 
 
-def test_the_first_run_downloads_both_models_and_says_so(
-    runner, vault_env, nemotron, tmp_path, monkeypatch
-):
+def test_the_first_run_says_what_it_downloads(runner, vault_env, nemotron, tmp_path, monkeypatch):
     hub(monkeypatch, tmp_path / "hub" / "model.gguf", cached=False)
 
     result = process(runner, two_long_speeches(tmp_path), [MINE], LONG_CALL)
 
     assert [line for line in result.output.splitlines() if line.startswith("Downloading")] == [
+        "Downloading the speech model large-v3-turbo, once...",
         "Downloading the speaker model Nemotron-3-Diarization-Q8_0.gguf (0 MiB), once...",
         "Downloading the voice model voxceleb_resnet34_LM.onnx (0 MiB), once...",
     ]
