@@ -23,7 +23,7 @@ scripts/aur-publish.sh <version>  # once the GitHub release is up
 - `tapeback-llm` — LLM summarization (anthropic + openai SDKs)
 - `tapeback-llm-local` — summaries on this machine (Arch's `llama-cpp`)
 - `tapeback-diarize` — pyannote + PyTorch, for more than eight speakers on one side
-- `tapeback-cuda` — CUDA 12 cuBLAS/cuDNN for GPU transcription on CUDA 13 systems
+- `tapeback-cuda` — CUDA 12 cuBLAS/cuDNN, for Whisper on the graphics card of a CUDA 13 system
 
 A package AUR already holds in this state is skipped, so a rerun for the same version
 publishes only what is new.

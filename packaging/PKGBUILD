@@ -12,7 +12,7 @@ depends=(
     'pulse-native-provider'
 )
 optdepends=(
-    'cuda: GPU-accelerated transcription'
+    'cuda: Whisper on an NVIDIA card; the other speech models use it through Vulkan'
 )
 makedepends=('python-pip')
 # The venv holds prebuilt wheels with no debug symbols to split out: with makepkg's

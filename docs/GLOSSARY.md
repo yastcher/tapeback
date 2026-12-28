@@ -43,10 +43,14 @@ in [`docs/adr/`](adr/README.md).
   on a hot laptop; it clears only on system idle (ADR-004).
 - **Telemetry line**: `GPU: sm … throttled NN%`, what the card did during a stage
   (ADR-005).
+- **Speech model**: what makes words of a channel: GigaAM, Parakeet or one of Whisper's sizes,
+  named by `TAPEBACK_STT_MODEL` or picked by the language (ADR-024).
 - **Diarization**: telling the remote speakers apart. Its labels are **Speaker 1**,
   **Speaker 2** and so on; without it the monitor side is **Other**, or the name `--with` gave (ADR-021).
-- **Engine** (the diarizer's): what hears who speaks when. Nemotron comes with tapeback and
-  runs in a process of its own; pyannote is an option for more than eight people on a side (ADR-023).
+- **Engine**: transcribe.cpp in a process of its own (`_engine.py`), which runs GigaAM, Parakeet
+  and Nemotron. The diarizer's engine, `TAPEBACK_DIARIZE_ENGINE`, is what hears who speaks when:
+  Nemotron, which comes with tapeback, or pyannote, an option for more than eight people on a
+  side (ADR-023).
 - **Echo**: the user's own voice coming back faintly from the other side. To the engine it is
   a speaker, one nearly without words, under whom the microphone is many times louder; it is
   left out of the note (`drop_echo`) and is nobody's voice to learn.
@@ -62,7 +66,7 @@ in [`docs/adr/`](adr/README.md).
   (`tapeback voices learn`). A speaker whose voice is clearly one profile's person takes
   that name in the note; any other stays **Speaker N**, or takes the name `--with` gave.
 - **Hallucination markers**: subtitle-corpus phrases Whisper invents on silence
-  ("Продолжение следует..."), counted and filtered by `_quality.py`.
+  ("Продолжение следует..."), counted by `_quality.py` and filtered out of its text alone.
 
 ## The summary
 

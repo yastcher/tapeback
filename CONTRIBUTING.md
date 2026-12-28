@@ -1,7 +1,7 @@
 # Contributing
 
 Thanks for taking the time. tapeback records meeting audio on Linux, transcribes it
-locally with faster-whisper, and writes markdown to an Obsidian vault.
+locally, and writes markdown to an Obsidian vault.
 
 ## Setup
 

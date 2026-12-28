@@ -1,7 +1,7 @@
 _venv=/opt/tapeback
 
 post_install() {
-    echo "==> Installing CUDA 12 cuBLAS/cuDNN into tapeback venv (for GPU transcription)..."
+    echo "==> Installing CUDA 12 cuBLAS/cuDNN into tapeback venv (for Whisper on the GPU)..."
     "$_venv/bin/pip" install --no-cache-dir \
         "nvidia-cublas-cu12" "nvidia-cudnn-cu12"
     echo "==> Done. tapeback preloads these so ctranslate2 finds CUDA on CUDA 13 systems."

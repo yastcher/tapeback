@@ -8,8 +8,9 @@ import re
 from pathlib import Path
 from typing import get_args
 
-from tapeback import _llm
-from tapeback.settings import LLMProvider, Settings
+from tapeback import _llm, cli_setup
+from tapeback._stt_models import ENGINE_MODELS, PARAKEET, WHISPER_SETTINGS
+from tapeback.settings import LLMProvider, Settings, env_name
 from tests.fixtures import REPO_ROOT
 
 README = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
@@ -92,3 +93,38 @@ def test_readme_names_every_setting_and_no_other():
     settings = {f"{prefix}{name}".upper() for name in Settings.model_fields}
 
     assert set(re.findall(r"`(TAPEBACK_[A-Z0-9_]+)`", README)) == settings
+
+
+def _speech_model_rows() -> dict[str, list[str]]:
+    """The table of speech models: a model's name, then the cells of its row."""
+    rows = re.findall(
+        r"^\| [^|]+ \| ([^|]+) \| `([^`]+)` \| ([^|]+) \| (\d+ / \d+) \|$", README, re.M
+    )
+    return {name: [title, size, minutes] for title, name, size, minutes in rows}
+
+
+def test_the_table_of_speech_models_is_the_one_setup_asks_with():
+    asked = cli_setup._SPEECH_MODELS.splitlines()[-3:]
+    minutes = [re.sub(r" +", " ", line[-7:].strip()) for line in asked]
+
+    rows = _speech_model_rows()
+
+    assert [(name, row[-1]) for name, row in rows.items()] == list(
+        zip(cli_setup._BY_NUMBER.values(), minutes, strict=True)
+    )
+    for name, model in ENGINE_MODELS.items():
+        title, size, _ = rows[name]
+        assert title.startswith(model.title)
+        assert size == f"{model.file.size / 2**20:.0f} MiB"
+
+
+def test_parakeets_languages_are_all_named():
+    named = README.split("- **Parakeet** knows ")[1].split(". It hears")[0]
+
+    assert len(re.split(r",\s+|\s+and\s+", named)) == len(PARAKEET.languages)
+
+
+def test_the_settings_whisper_alone_takes_have_a_table_of_their_own():
+    table = README.split("How Whisper decodes. ")[1].split("\n\n")[1]
+
+    assert set(re.findall(r"^\| `(\w+)`", table, re.M)) == {env_name(f) for f in WHISPER_SETTINGS}

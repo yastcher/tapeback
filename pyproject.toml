@@ -6,7 +6,7 @@ readme = "README.md"
 authors = [{ name = "Yast", email = "yastcher@gmail.com" }]
 requires-python = ">=3.13"
 license = { text = "Apache-2.0" }
-keywords = ["meeting", "transcription", "whisper", "diarization", "obsidian", "pipewire"]
+keywords = ["meeting", "transcription", "whisper", "gigaam", "parakeet", "diarization", "obsidian", "pipewire"]
 classifiers = [
     "Development Status :: 4 - Beta",
     "Environment :: Console",
