@@ -10,8 +10,9 @@ import shutil
 import pytest
 
 from tapeback.cli import cli
-from tests.calls import SESSION, TWO_PEOPLE, lines, note, two_people
+from tests.calls import LOUD, SESSION, TWO_PEOPLE, lines, note, two_people
 from tests.fake_engine import they_say
+from tests.fake_engine.tones import record
 
 pytestmark = [
     pytest.mark.usefixtures("cpu_only", "nemotron"),
@@ -47,3 +48,87 @@ def test_the_note_has_the_words_and_who_said_them(
     assert lines(vault_env) == TWO_PEOPLE
     assert "*" not in note(vault_env).split("---")[-1].replace("**", "")
     assert "Warning" not in result.output
+
+
+@pytest.mark.default_model
+@pytest.mark.parametrize(
+    ("line", "language"),
+    [("The report is ready.", "en"), ("Отчёт готов, deploy в пятницу.", "ru")],
+)
+def test_a_fresh_install_transcribes_a_call_in_russian_or_english(
+    runner, vault_env, tmp_path, monkeypatch, line, language
+):
+    """Scenario: a fresh install transcribes a call."""
+    they_say(monkeypatch, Me=[line], Ann=[line], Boris=[line])
+
+    result = process(runner, two_people(tmp_path))
+
+    assert "Speech model: GigaAM v4, for Russian and English" in result.output.splitlines()
+    assert lines(vault_env) == [
+        f"[00:00:00] **You:** {line}",
+        f"[00:00:02] **Speaker 1:** {line}",
+        f"[00:00:05] **Speaker 2:** {line}",
+    ]
+    assert f"\nlanguage: {language}\nstt_model: gigaam-v4\n" in note(vault_env)
+
+
+def test_quiet_words_stay_in_the_note(runner, vault_env, tmp_path, monkeypatch, speech_model):
+    """The other side recorded under the level of silence, and a word of yours said under it. The
+    filter is for what Whisper makes up over silence, and these models are given speech alone."""
+    monkeypatch.setenv("TAPEBACK_GATE_MIC_SILENCE", "false")
+    they_say(
+        monkeypatch,
+        Me=["One two three four five six seven eight nine ten."],
+        Ann=["The report is ready."],
+        Boris=["Then we ship on Friday."],
+    )
+    audio = record(
+        tmp_path / "call.wav",
+        8.5,
+        [(0.0, 0.7, "Me", 0.05), (0.7, 1.0, "Me", 0.008), (1.0, 2.0, "Me", 0.05)],
+        [(2.0, 5.0, "Ann", 0.002), (5.0, 8.0, "Boris", 0.002)],
+    )
+
+    result = process(runner, audio)
+
+    assert lines(vault_env) == [
+        "[00:00:00] **You:** One two three four five six seven eight nine ten.",
+        "[00:00:02] **Speaker 1:** The report is ready.",
+        "[00:00:05] **Speaker 2:** Then we ship on Friday.",
+    ]
+    assert "Warning" not in result.output
+
+
+def test_a_speech_with_pauses_is_one_line(runner, vault_env, tmp_path, monkeypatch, speech_model):
+    """Scenario: the rest of the note does not notice which model it was. Whisper hides the pauses
+    inside its segments, and these end one at every pause: a line for each cut a speech to bits."""
+    they_say(monkeypatch, Me=["Shall we start?"], Ann=["First of all.", "Then this.", "The last."])
+    hers = [(2.0, 4.0, "Ann", LOUD), (5.0, 7.0, "Ann", LOUD), (9.0, 11.0, "Ann", LOUD)]
+    audio = record(tmp_path / "call.wav", 11.5, [(0.0, 2.0, "Me", LOUD)], hers)
+
+    process(runner, audio)
+
+    assert lines(vault_env)[1:] == [
+        "[00:00:02] **Speaker 1:** First of all. Then this.",
+        "[00:00:09] **Speaker 1:** The last.",
+    ]
+
+
+def test_a_reply_worded_as_a_subtitle_stays_in_the_note(
+    runner, vault_env, tmp_path, monkeypatch, speech_model
+):
+    """It is cut out of Whisper's text, which has such lines over silence; these make none up."""
+    they_say(
+        monkeypatch,
+        Me=["Это всё?"],
+        Ann=["Продолжение следует."],
+        Boris=["Thanks for watching."],
+    )
+
+    process(runner, two_people(tmp_path))
+
+    assert lines(vault_env) == [
+        "[00:00:00] **You:** Это всё?",
+        "[00:00:02] **Speaker 1:** Продолжение следует.",
+        "[00:00:05] **Speaker 2:** Thanks for watching.",
+    ]

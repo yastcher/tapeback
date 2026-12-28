@@ -99,7 +99,7 @@ def test_text_upload_retains_short_response_at_speech_floor(
     monkeypatch.setattr(_QuietSpeech, "_read_window", lambda _self, _window: detected)
 
     result, missing = filter_monitor_segments(
-        [block], raw, rate, tmp_path / "synthetic.wav", lambda _report: None, upload_spans=True
+        [block], raw, rate, tmp_path / "synthetic.wav", lambda _report: None, given="uploads"
     )
 
     assert result == ([block] if kept else [])

@@ -86,7 +86,7 @@ def test_cloud_upload_keeps_quiet_speech_only_in_its_own_block(tmp_path, volume,
     first = Segment(0, 5, "Guess from a silent upload.")
     second = Segment(5, len(raw) / rate, "Second upload.")
     kept, missing = filter_monitor_segments(
-        [first, second], raw, rate, normalized, lambda _: None, upload_spans=True
+        [first, second], raw, rate, normalized, lambda _: None, given="uploads"
     )
     assert kept == ([second] if audible else [])
     assert missing is not audible

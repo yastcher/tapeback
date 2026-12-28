@@ -8,8 +8,10 @@ Today only the OpenAI backend is implemented; its model ids drive the matrix.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Literal
 
 from tapeback import const
+from tapeback._stt_models import ENGINE_MODELS
 
 # OpenAI Audio model ids (TAPEBACK_STT_BACKEND=openai).
 OPENAI_MODEL_WHISPER_1 = "whisper-1"
@@ -23,6 +25,12 @@ _OPENAI_SUPPORTED_MODELS = (
     OPENAI_MODEL_GPT_TRANSCRIBE,
     OPENAI_MODEL_GPT_DIARIZE,
 )
+
+
+# What a model is given, and so what its text rests on: the sound of a channel, over whose silence
+# Whisper makes words up; the speech a detector found there, and nothing else; or uploads, whose
+# text has no times inside them.
+type Given = Literal["sound", "speech", "uploads"]
 
 
 class OpenAITranscriptionError(RuntimeError):
@@ -111,6 +119,12 @@ def labels_speakers(stt_backend: str, stt_model: str) -> bool:
     """Whether the STT model tells the speakers apart itself. Its labels start anew in every
     upload: the A of one and the A of the next may be two people."""
     return stt_backend == "openai" and openai_capabilities_for(stt_model).remote_diarize
+
+
+def given_to(stt_backend: str, stt_model: str) -> Given:
+    if stt_backend == "openai" and stt_model == OPENAI_MODEL_GPT_TRANSCRIBE:
+        return "uploads"
+    return "speech" if stt_model in ENGINE_MODELS else "sound"
 
 
 def allows_local_diarize(stt_backend: str, stt_model: str) -> bool:

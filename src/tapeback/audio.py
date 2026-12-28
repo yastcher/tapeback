@@ -9,6 +9,7 @@ from pathlib import Path
 import numpy as np
 
 from tapeback import const
+from tapeback._stt_caps import Given
 from tapeback.channel import (
     _rms_for_range,
     _user_speaks,
@@ -297,13 +298,13 @@ def filter_mic_channel(
     rate: int,
     pause_threshold: float,
     *,
-    upload_spans: bool,
+    given: Given,
 ) -> list[Segment]:
     """Check the mic against the monitor. Only timed words can be cut at a pause."""
-    if upload_spans:
+    if given == "uploads":
         return _keep_active_uploads(segments, lambda a, b: _user_speaks(a, b, mic, monitor, rate))
     split = split_on_silence(segments, mic, rate, pause_threshold, monitor_samples=monitor)
-    return filter_mic_segments(split, mic, monitor, rate, pause_threshold)
+    return filter_mic_segments(split, mic, monitor, rate, pause_threshold, given=given)
 
 
 def filter_monitor_segments(
@@ -313,22 +314,25 @@ def filter_monitor_segments(
     normalized: Path,
     report: Callable[[str], None],
     *,
-    upload_spans: bool = False,
+    given: Given = "sound",
 ) -> tuple[list[Segment], bool]:
-    """Filter the remote side and say whether the audio was missing throughout."""
+    """Filter the remote side and say whether the audio was missing throughout. Text that rests
+    on speech alone is kept whole: by the level a quiet call loses one word in seven."""
     speech = _QuietSpeech(
         normalized,
         len(raw) * _RATE // raw_rate,
         report,
-        min_speech_ms=_UPLOAD_MIN_SPEECH_MS if upload_spans else 0,
+        min_speech_ms=_UPLOAD_MIN_SPEECH_MS if given == "uploads" else 0,
     )
-    if upload_spans:
+    if given == "uploads":
 
         def active(start: float, end: float) -> bool:
             rms = _rms_for_range(start, end, raw, raw_rate)
             return rms >= const.SILENCE_RMS_THRESHOLD or speech.confirm(start, end, rms)
 
         kept = _keep_active_uploads(segments, active)
+    elif given == "speech":
+        kept = segments
     else:
         kept = filter_silent_segments(segments, raw, raw_rate, confirm_quiet=speech.confirm)
     missing = not kept and is_silent_throughout(raw, raw_rate)

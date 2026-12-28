@@ -20,6 +20,7 @@ META = TranscriptMeta(
     audio_rel_path="attachments/2026-12-27_10-00-00.wav",
     duration_seconds=5.0,
     language="en",
+    stt_model="gigaam-v4",
 )
 
 

@@ -260,6 +260,7 @@ def test_a_note_whose_system_audio_was_silent_says_so_above_the_transcript():
             audio_rel_path="attachments/audio/x.wav",
             duration_seconds=1800.0,
             language="en",
+            stt_model="gigaam-v4",
             monitor_silent=True,
         ),
     )
@@ -270,6 +271,7 @@ def test_a_note_whose_system_audio_was_silent_says_so_above_the_transcript():
         'time: "12:00"\n'
         'duration: "00:30:00"\n'
         "language: en\n"
+        "stt_model: gigaam-v4\n"
         'audio: "[[attachments/audio/x.wav]]"\n'
         "tags:\n"
         "  - meeting\n"

@@ -5,6 +5,7 @@ from statistics import fmean
 
 from tapeback import const
 from tapeback._quality import has_speech, is_hum, strip_hallucinations
+from tapeback._stt_models import ENGINE_MODELS
 from tapeback.models import Gap, GapCause, Segment
 
 # Words with probability below this are marked as uncertain (italic in markdown).
@@ -14,6 +15,11 @@ WORD_LOW_CONFIDENCE = 0.35
 # How sure Whisper has to be, on average, of the words of a line under const.MIN_SEGMENT_DURATION.
 # On recorded calls it was that sure of 70% of such lines and of 95% of the longer ones.
 SURE_OF_A_SHORT_LINE = 0.7
+# A pause this long starts a new line of the same speaker. Whisper hides the pauses inside its
+# segments, and the engine's models end one at each: at Whisper's second their speech falls to bits,
+# at two it has as many lines as Whisper's (docs/spec/2026-12-27-speech-models.md).
+LINE_PAUSE_SECONDS = 1.0
+ENGINE_LINE_PAUSE_SECONDS = 2.0
 # A transcript line as _format_segments_block writes it, `[01:02:03] **Name:** text`:
 # its hours, minutes, seconds and speaker, for the code that reads a note back.
 ROOM_SPEAKERS_FIELD = "room_speakers: true"
@@ -57,7 +63,7 @@ def _format_duration_hms(seconds: float) -> str:
 
 def _merge_consecutive_speakers(
     segments: list[Segment],
-    pause_threshold: float = 1.0,
+    pause_threshold: float = LINE_PAUSE_SECONDS,
     max_block_seconds: float = const.MAX_BLOCK_SECONDS,
 ) -> list[tuple[float, str | None, str]]:
     """Merge consecutive segments from the same speaker into one block.
@@ -168,16 +174,19 @@ def _is_noise(segment: Segment) -> bool:
     )
 
 
-def _format_segments_block(segments: list[Segment]) -> list[str]:
+def _format_segments_block(segments: list[Segment], stt_model: str) -> list[str]:
     """Format a list of segments into timecoded markdown lines.
 
     Low-confidence words (probability < WORD_LOW_CONFIDENCE) are marked with *italics*.
     """
+    by_engine = stt_model in ENGINE_MODELS
     kept = [s for s in segments if not _is_noise(s)]
-    kept = [_strip_hallucinated_text(s) for s in kept]
+    if not by_engine:  # these make up no subtitles over silence
+        kept = [_strip_hallucinated_text(s) for s in kept]
     kept = [s for s in kept if has_speech(s.text)]
     kept = [_mark_low_confidence_words(s) for s in kept]
-    merged = _merge_consecutive_speakers(kept)
+    pause = ENGINE_LINE_PAUSE_SECONDS if by_engine else LINE_PAUSE_SECONDS
+    merged = _merge_consecutive_speakers(kept, pause)
 
     lines: list[str] = []
     for start_time, speaker, text in merged:
@@ -205,6 +214,9 @@ class TranscriptMeta:
     audio_rel_path: str
     duration_seconds: float
     language: str
+    # As TAPEBACK_STT_MODEL and `process --model` take it: two notes of one recording may differ
+    # by nothing else.
+    stt_model: str
     # True when transcription was interrupted and the note covers only part of the
     # recording. A partial transcript that looks complete is worse than none, because
     # nothing prompts a re-run.
@@ -259,6 +271,7 @@ def format_markdown(segments: list[Segment], meta: TranscriptMeta) -> str:
         f'time: "{time_display}"',
         f'duration: "{duration_hms}"',
         f"language: {meta.language}",
+        f"stt_model: {meta.stt_model}",
         f'audio: "[[{meta.audio_rel_path}]]"',
         "tags:",
         "  - meeting",
@@ -304,7 +317,7 @@ def format_markdown(segments: list[Segment], meta: TranscriptMeta) -> str:
         lines.append(f"> [!warning] {name} was not recorded from {span}: {_GAP_CAUSES[gap.cause]}.")
         lines.append("")
     lines += ["---", ""]
-    lines.extend(_format_segments_block(segments))
+    lines.extend(_format_segments_block(segments, meta.stt_model))
 
     return "\n".join(lines)
 
@@ -313,6 +326,7 @@ def format_live_markdown(
     segments: list[Segment],
     session_name: str,
     language: str,
+    stt_model: str,
 ) -> str:
     """Generate a simplified live markdown transcript (no duration).
 
@@ -331,7 +345,7 @@ def format_live_markdown(
     ]
 
     if segments:
-        lines.extend(_format_segments_block(segments))
+        lines.extend(_format_segments_block(segments, stt_model))
     else:
         lines.append("*Waiting for first transcription cycle...*")
         lines.append("")

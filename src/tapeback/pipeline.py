@@ -22,7 +22,7 @@ from tapeback._lazy import TranscriberLike, engine_lacks, load_transcriber
 from tapeback._other_side import label_the_rest, name_only_voice, why_unnamed
 from tapeback._runlog import run_log
 from tapeback._speaker_name import is_room_label
-from tapeback._stt_caps import OPENAI_MODEL_GPT_TRANSCRIBE, allows_local_diarize
+from tapeback._stt_caps import allows_local_diarize, given_to
 from tapeback._takes import merge_takes
 from tapeback._timing import stage_timer
 from tapeback._told import at_the_stop, what_was_held
@@ -180,6 +180,7 @@ def _note_meta(
         audio_rel_path=f"{settings.attachments_dir}/{audio.name}",
         duration_seconds=float(info["duration"]),
         language=str(info["language"]),
+        stt_model=settings.stt_model,
         partial=bool(info.get("partial")),
         monitor_silent=bool(info.get("monitor_silent")),
         gaps=gaps,
@@ -266,19 +267,17 @@ def process_stereo_file(
         on_status,
         lambda model: model.transcribe_stereo(mic_16k, monitor_16k, on_status=on_status),
     )
-    upload_spans = (
-        settings.stt_backend == "openai" and settings.stt_model == OPENAI_MODEL_GPT_TRANSCRIBE
-    )
+    given = given_to(settings.stt_backend, settings.stt_model)
     mic_segments = filter_mic_channel(
         mic_segments,
         mic_raw,
         monitor_raw,
         raw_sr,
         settings.pause_threshold,
-        upload_spans=upload_spans,
+        given=given,
     )
     monitor_segments, monitor_silent = filter_monitor_segments(
-        monitor_segments, monitor_raw, raw_sr, monitor_16k, on_status, upload_spans=upload_spans
+        monitor_segments, monitor_raw, raw_sr, monitor_16k, on_status, given=given
     )
 
     want_diarize = diarize and settings.diarize

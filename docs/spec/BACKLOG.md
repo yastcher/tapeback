@@ -549,8 +549,9 @@ for byte.
 microphone that takes out the other side heard through it. Nothing leaks into the system audio, so
 there the check can only catch what Whisper invented; on recorded calls it dropped 0.6% of the words
 there, and Whisper was sure of four in five of these: it had timed them into a pause. Whole segments of
-a cloud model are kept or dropped whole. Open: do the same for local Whisper, once it is measured how
-many invented words would come back.
+a cloud model are kept or dropped whole, and the words of GigaAM and Parakeet are not judged so since
+2026-12-28 (spec of 2026-12-27, decision 11). Open: do the same for local Whisper, once it is measured
+how many invented words would come back.
 
 ## 28. Found 2026-12-27: a space between every two words where the language has none
 

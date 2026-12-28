@@ -110,6 +110,7 @@ def test_assign_speakers_then_format():
             audio_rel_path="attachments/audio/2026-03-20_10-00-00.wav",
             duration_seconds=15.0,
             language="en",
+            stt_model="gigaam-v4",
         ),
     )
 
@@ -162,6 +163,7 @@ def test_stereo_pipeline_to_markdown(tmp_path):
             audio_rel_path="audio.wav",
             duration_seconds=3.0,
             language="en",
+            stt_model="gigaam-v4",
         ),
     )
 

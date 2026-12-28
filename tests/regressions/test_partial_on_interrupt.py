@@ -144,6 +144,7 @@ def test_partial_transcript_is_marked_in_the_note():
             audio_rel_path="attachments/audio/x.wav",
             duration_seconds=1800.0,
             language="ru",
+            stt_model="gigaam-v4",
             partial=True,
         ),
     )
@@ -154,6 +155,7 @@ def test_partial_transcript_is_marked_in_the_note():
         'time: "12:00"\n'
         'duration: "00:30:00"\n'
         "language: ru\n"
+        "stt_model: gigaam-v4\n"
         'audio: "[[attachments/audio/x.wav]]"\n'
         "tags:\n"
         "  - meeting\n"
@@ -183,6 +185,7 @@ def test_complete_transcript_carries_no_partial_marker():
             audio_rel_path="attachments/audio/x.wav",
             duration_seconds=5.0,
             language="ru",
+            stt_model="gigaam-v4",
         ),
     )
 

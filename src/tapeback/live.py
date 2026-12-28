@@ -374,5 +374,6 @@ class LiveTranscriber:
             self._segments,
             self._session_name,
             self._settings.language,
+            self._settings.stt_model,
         )
         save_live_markdown(markdown, self._settings, self._session_name)

@@ -57,6 +57,7 @@ def test_format_markdown_pipeline():
             audio_rel_path="attachments/audio/2026-03-17_14-30-00.wav",
             duration_seconds=5025.0,
             language="en",
+            stt_model="gigaam-v4",
         ),
     )
 
@@ -67,6 +68,7 @@ def test_format_markdown_pipeline():
         'time: "14:30"\n'
         'duration: "01:23:45"\n'
         "language: en\n"
+        "stt_model: gigaam-v4\n"
         'audio: "[[attachments/audio/2026-03-17_14-30-00.wav]]"\n'
         "tags:\n"
         "  - meeting\n"
@@ -96,13 +98,14 @@ def test_a_session_without_a_time_shows_midnight():
             audio_rel_path="attachments/audio/standup.wav",
             duration_seconds=5.0,
             language="en",
+            stt_model="gigaam-v4",
         ),
     ).splitlines()
 
     assert lines[1] == "date: standup"
     assert lines[2] == 'time: "00:00"'
-    assert lines[11] == "# Meeting standup 00:00"
-    assert format_live_markdown([], "standup", "en").splitlines()[0] == (
+    assert "# Meeting standup 00:00" in lines
+    assert format_live_markdown([], "standup", "en", "gigaam-v4").splitlines()[0] == (
         "# Live Transcript standup 00:00"
     )
 
@@ -156,6 +159,7 @@ def test_format_markdown_preserves_pauses():
             audio_rel_path="audio.wav",
             duration_seconds=13.0,
             language="en",
+            stt_model="gigaam-v4",
         ),
     )
 
@@ -178,6 +182,7 @@ def test_format_markdown_writes_one_transcript_without_a_heading():
             audio_rel_path="audio.wav",
             duration_seconds=5.0,
             language="en",
+            stt_model="gigaam-v4",
         ),
     )
 
@@ -200,6 +205,7 @@ def test_the_note_names_each_gap_and_whether_its_recorder_came_back():
             audio_rel_path="audio.wav",
             duration_seconds=60.0,
             language="en",
+            stt_model="gigaam-v4",
             gaps=gaps,
         ),
     )
@@ -237,6 +243,7 @@ def test_the_meeting_apps_output_is_not_blamed_for_a_side_that_was_never_recorde
             audio_rel_path="audio.wav",
             duration_seconds=60.0,
             language="en",
+            stt_model="gigaam-v4",
             monitor_silent=True,
             gaps=(gap,),
         ),
@@ -395,6 +402,7 @@ def test_format_live_markdown_with_segments():
         segments=segments,
         session_name="2026-04-18_14-30-00",
         language="en",
+        stt_model="gigaam-v4",
     )
 
     # No front matter and no duration: the recording is still going.
@@ -421,6 +429,7 @@ def test_format_live_markdown_empty_segments():
         segments=[],
         session_name="2026-04-18_14-30-00",
         language="en",
+        stt_model="gigaam-v4",
     )
 
     assert result == (

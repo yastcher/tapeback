@@ -30,6 +30,7 @@ def test_long_single_speaker_stretch_is_not_one_block():
             audio_rel_path="attachments/audio/x.wav",
             duration_seconds=1800.0,
             language="ru",
+            stt_model="gigaam-v4",
         ),
     )
 
@@ -51,6 +52,7 @@ def test_short_stretch_is_still_merged_into_one_block():
             audio_rel_path="attachments/audio/x.wav",
             duration_seconds=10.0,
             language="ru",
+            stt_model="gigaam-v4",
         ),
     )
 
@@ -65,7 +67,8 @@ def test_a_block_keeps_the_segment_whose_words_have_no_times(timed):
     of = segments[timed]
     of.words = [Word(of.start, of.end, of.text, 0.9)]
 
-    note = format_live_markdown(consolidate_segments(segments, 1.0), "2026-08-06_12-00-00", "en")
+    said = consolidate_segments(segments, 1.0)
+    note = format_live_markdown(said, "2026-08-06_12-00-00", "en", "tiny")
 
     assert "[00:00:00] **You:** We agree. Not today.\n" in note
 
@@ -96,6 +99,7 @@ def test_subtitle_corpus_hallucinations_are_stripped():
             audio_rel_path="attachments/audio/x.wav",
             duration_seconds=30.0,
             language="ru",
+            stt_model="large-v3-turbo",
         ),
     )
 
@@ -138,6 +142,7 @@ def test_a_stripped_phrase_stays_out_of_a_segment_with_words():
             audio_rel_path="attachments/audio/x.wav",
             duration_seconds=5.0,
             language="ru",
+            stt_model="large-v3-turbo",
         ),
     )
 
@@ -158,6 +163,7 @@ def test_segment_that_is_only_a_hallucination_is_dropped_entirely():
             audio_rel_path="attachments/audio/x.wav",
             duration_seconds=15.0,
             language="ru",
+            stt_model="large-v3-turbo",
         ),
     )
 
@@ -176,6 +182,7 @@ def test_speaker_change_still_splits_regardless_of_length():
             audio_rel_path="attachments/audio/x.wav",
             duration_seconds=10.0,
             language="ru",
+            stt_model="gigaam-v4",
         ),
     )
 
