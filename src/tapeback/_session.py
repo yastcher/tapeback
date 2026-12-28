@@ -20,6 +20,8 @@ from tapeback._told import Told
 
 # Held while a session is written or claimed, so a stop never races another writer.
 LOCK_FILE = "session.lock"
+# How long a busy disk may take to load parecord.
+PROGRAM_LOADS_SECONDS = 5.0
 # parecord's buffer: a killed recorder then loses about 0.1 s instead of up to 2 s (the
 # spec of 2026-12-09, "Alignment measured").
 _LATENCY_MSEC = 100
@@ -253,12 +255,19 @@ def write_session(session_file: Path, session: SessionData) -> None:
 
 def records_into(pid: int, wav: str) -> bool:
     """Whether `pid` is still the recorder writing `wav`: a session can outlive its
-    recorders by days (ADR-022), and the pid they left may be another program's by then."""
-    try:
-        argv = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
-    except OSError:
-        return False
-    return os.fsencode(wav) in argv
+    recorders by days (ADR-022), and the pid they left may be another program's by then.
+
+    A process has no command line until its program is loaded, so one that has none is
+    asked again: a recorder taken for a stranger would record on after the stop."""
+    deadline = time.monotonic() + PROGRAM_LOADS_SECONDS
+    while True:
+        try:
+            cmdline = Path(f"/proc/{pid}/cmdline").read_bytes()
+        except OSError:
+            return False
+        if cmdline or is_zombie(pid) or time.monotonic() >= deadline:
+            return os.fsencode(wav) in cmdline.split(b"\0")
+        time.sleep(0.01)
 
 
 def claimed(session: SessionData) -> bool:
