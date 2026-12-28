@@ -15,7 +15,7 @@ if TYPE_CHECKING:
 
 from tapeback import _session, const
 from tapeback._gpu import free_gpu_memory, sample_gpu
-from tapeback._lazy import engine_lacks, load_transcriber
+from tapeback._lazy import TranscriberLike, engine_lacks, load_transcriber
 from tapeback._other_side import label_the_rest, name_only_voice, why_unnamed
 from tapeback._runlog import run_log
 from tapeback._speaker_name import is_room_label
@@ -217,6 +217,23 @@ def _get_stereo_source(audio_path: Path) -> Path | None:
         return None
 
 
+def _hear[Heard](
+    settings: Settings, on_status: StatusCallback, transcribe: Callable[[TranscriberLike], Heard]
+) -> Heard:
+    """What the speech model makes of the recording. Its memory is given back even when it
+    raised, so that a failure here does not starve the diarizer that runs next."""
+    on_status("Transcribing (this may take a few minutes)...")
+    with stage_timer("load model", on_status):
+        transcriber = load_transcriber(settings)
+    on_status(transcriber.describe())
+    try:
+        with sample_gpu(on_status, enabled=_gpu_telemetry_enabled(settings)):
+            return transcribe(transcriber)
+    finally:
+        del transcriber
+        free_gpu_memory()
+
+
 def process_stereo_file(
     stereo_path: Path,
     output_dir: Path,
@@ -238,21 +255,11 @@ def process_stereo_file(
         with stage_timer("gate mic", on_status):
             gate_wav_inactive(mic_16k, mic_raw, monitor_raw, raw_sr)
 
-    on_status("Transcribing (this may take a few minutes)...")
-    with stage_timer("load model", on_status):
-        transcriber = load_transcriber(settings)
-    on_status(transcriber.describe())
-    try:
-        with sample_gpu(on_status, enabled=_gpu_telemetry_enabled(settings)):
-            mic_segments, monitor_segments, info = transcriber.transcribe_stereo(
-                mic_16k, monitor_16k, on_status=on_status
-            )
-    finally:
-        # Release VRAM even when the stage raised, so a failure here does not starve
-        # the diarizer that runs next.
-        del transcriber
-        free_gpu_memory()
-
+    mic_segments, monitor_segments, info = _hear(
+        settings,
+        on_status,
+        lambda model: model.transcribe_stereo(mic_16k, monitor_16k, on_status=on_status),
+    )
     upload_spans = (
         settings.stt_backend == "openai" and settings.stt_model == OPENAI_MODEL_GPT_TRANSCRIBE
     )
@@ -389,20 +396,10 @@ def process_mono_file(
     with stage_timer("convert", on_status):
         mono_16k_path = convert_to_mono16k(audio_path, output_dir)
 
-    on_status("Transcribing (this may take a few minutes)...")
-    with stage_timer("load model", on_status):
-        transcriber = load_transcriber(settings)
-    on_status(transcriber.describe())
-    try:
-        with (
-            sample_gpu(on_status, enabled=_gpu_telemetry_enabled(settings)),
-            stage_timer("transcribe", on_status),
-        ):
-            segments, info = transcriber.transcribe(mono_16k_path, on_status=on_status)
-    finally:
-        # Release VRAM even when the stage raised — see the stereo path.
-        del transcriber
-        free_gpu_memory()
+    with stage_timer("transcribe", on_status):
+        segments, info = _hear(
+            settings, on_status, lambda model: model.transcribe(mono_16k_path, on_status=on_status)
+        )
 
     try:
         segments = _maybe_diarize_segments(
