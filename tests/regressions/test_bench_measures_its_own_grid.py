@@ -12,6 +12,19 @@ from tests.fixtures import load_script
 bench = load_script("bench_transcribe")
 
 
+def test_a_model_that_takes_none_of_whispers_settings_is_measured_once():
+    """Else the table would have the same run under several names."""
+    grid = bench.grid(["gigaam-v4", "tiny"], ["int8", "float32"], ["off", "on"])
+
+    assert grid == [
+        ("gigaam-v4", "auto", "off"),
+        ("tiny", "int8", "off"),
+        ("tiny", "int8", "on"),
+        ("tiny", "float32", "off"),
+        ("tiny", "float32", "on"),
+    ]
+
+
 def test_a_grid_point_ignores_the_developers_environment(monkeypatch):
     monkeypatch.setenv("TAPEBACK_BEAM_SIZE", "1")
     monkeypatch.setenv("TAPEBACK_CHUNK_LENGTH", "2")
