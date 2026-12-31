@@ -111,7 +111,7 @@ def stop_and_process(
             stereo_path, output_dir, settings, diarize=diarize, on_status=report
         )
 
-        audio_rel_path = f"{settings.attachments_dir}/{session_name}.wav"
+        audio_rel_path = f"{settings.attachments_dir}/{audio_dest.name}"
 
         markdown = format_markdown(
             segments=segments,
@@ -170,7 +170,7 @@ def process_file(
                 audio_path, tmp_dir, settings, diarize=diarize, on_status=report
             )
 
-        audio_rel_path = f"{settings.attachments_dir}/{name}.wav"
+        audio_rel_path = f"{settings.attachments_dir}/{audio_dest.name}"
 
         markdown = format_markdown(
             segments=segments,
