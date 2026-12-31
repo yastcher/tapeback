@@ -1,6 +1,9 @@
 """Regression tests for transcript formatting bugs."""
 
-from tapeback.formatter import TranscriptMeta, format_markdown
+import pytest
+
+from tapeback.diarizer import consolidate_segments
+from tapeback.formatter import TranscriptMeta, format_live_markdown, format_markdown
 from tapeback.models import Segment, Word
 
 
@@ -53,6 +56,18 @@ def test_short_stretch_is_still_merged_into_one_block():
 
     timecodes = [line for line in markdown.splitlines() if line.startswith("[")]
     assert len(timecodes) == 1
+
+
+@pytest.mark.parametrize("timed", [0, 1], ids=["the first", "the second"])
+def test_a_block_keeps_the_segment_whose_words_have_no_times(timed):
+    """The note is made of a block's words, and with those of one segment lost the other's text."""
+    segments = [_said("We agree.", 0.0, 2.0), _said("Not today.", 2.0, 4.0)]
+    of = segments[timed]
+    of.words = [Word(of.start, of.end, of.text, 0.9)]
+
+    note = format_live_markdown(consolidate_segments(segments, 1.0), "2026-08-06_12-00-00", "en")
+
+    assert "[00:00:00] **You:** We agree. Not today.\n" in note
 
 
 def _said(text: str, start: float = 0.0, end: float = 5.0) -> Segment:

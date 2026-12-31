@@ -242,7 +242,8 @@ def consolidate_segments(segments: list[Segment], pause_threshold: float) -> lis
     Only across a gap shorter than pause_threshold, and not past const.MAX_BLOCK_SECONDS:
     merging every run of one speaker made a call in which only the user was heard one
     segment, which the note's block cap could not cut. Handles both adjacent and
-    overlapping segments.  Preserves word lists by concatenation.
+    overlapping segments.  Preserves word lists by concatenation, unless one of the two has
+    none: the note is made of the words, and would lose that one's text.
     """
     if not segments:
         return []
@@ -257,11 +258,7 @@ def consolidate_segments(segments: list[Segment], pause_threshold: float) -> lis
             and max(prev.end, seg.end) - prev.start < const.MAX_BLOCK_SECONDS
         ):
             # Merge: extend previous segment
-            words = None
-            if prev.words and seg.words:
-                words = prev.words + seg.words
-            elif prev.words or seg.words:
-                words = prev.words or seg.words
+            words = prev.words + seg.words if prev.words and seg.words else None
             sources = [d for d in (prev.source_duration, seg.source_duration) if d is not None]
             result[-1] = Segment(
                 start=prev.start,

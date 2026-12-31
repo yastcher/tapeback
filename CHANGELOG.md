@@ -13,6 +13,9 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Security
 - A setting tapeback refuses is named without the others: the error could print an API key or a token whole.
 
+### Fixed
+- A phrase Whisper gave without its words is no longer lost when the same person speaks right before or after it.
+
 ## [0.12.0] — 2026-12-23
 
 ### Added
