@@ -69,6 +69,18 @@ def test_with_masking_no_name_tapeback_wrote_in_crosses_the_wire(tmp_vault, llm_
     assert '"[TERM_1]" is the person who recorded the meeting.' in prompt
 
 
+def test_the_name_given_for_the_other_side_is_masked_when_no_line_has_it(tmp_vault, llm_endpoint):
+    """Beside a second voice nobody goes by it, but the people there call each other by name."""
+    summarize(
+        "[00:00:01] **Speaker 1:** Hello, this is Ann.\n",
+        _settings(tmp_vault, llm_endpoint.url, other_name="Ann", mask_pii=True),
+    )
+
+    [request] = llm_endpoint.requests
+    assert b"Ann" not in request.raw
+    assert _sent(llm_endpoint)[1] == "[00:00:01] **Speaker 1:** Hello, this is [TERM_1].\n"
+
+
 def test_your_name_is_masked_in_the_prompt_when_you_never_spoke(tmp_vault, llm_endpoint):
     summarize(
         "[00:00:00] **Ann:** Hello.\n",

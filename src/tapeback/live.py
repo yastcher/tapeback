@@ -14,6 +14,7 @@ import numpy as np
 from tapeback import _session, const
 from tapeback._gpu import free_gpu_memory
 from tapeback._lazy import TranscriberLike, load_transcriber
+from tapeback._other_side import whole_side
 from tapeback.formatter import format_live_markdown
 from tapeback.models import Segment, Word
 from tapeback.settings import Settings
@@ -137,8 +138,8 @@ class LiveTranscriber:
     """Background transcription thread that runs during recording.
 
     Periodically reads new audio from growing WAV files written by parecord,
-    transcribes both channels (mic -> "You", monitor -> "Other"),
-    and writes a live markdown transcript to the Obsidian vault.
+    transcribes both channels (mic -> "You", monitor -> "Other", or the names
+    given), and writes a live markdown transcript to the Obsidian vault.
     """
 
     def __init__(
@@ -337,7 +338,7 @@ class LiveTranscriber:
         segments = adjust_timestamps(segments, reader.start + read_start / bytes_per_second)
 
         # Assign speaker
-        speaker = self._settings.your_name if is_mic else const.SPEAKER_OTHER
+        speaker = self._settings.your_name if is_mic else whole_side(self._settings)
         segments = [
             Segment(
                 start=s.start,

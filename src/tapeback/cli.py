@@ -2,6 +2,7 @@ import shutil
 import subprocess
 import sys
 import time
+from collections.abc import Callable
 from importlib.metadata import version as _pkg_version
 from pathlib import Path
 from typing import get_args
@@ -13,6 +14,7 @@ from tapeback._llama_server import find_binary, model_name
 from tapeback._llm import ENDPOINT, LOCAL, endpoint_address, has_api_key
 from tapeback._monitor_watch import MonitorWatch
 from tapeback._recorder_watch import RecorderWatch
+from tapeback._speaker_name import other_name_problem
 from tapeback.cli_setup import setup
 from tapeback.cli_voices import voices
 from tapeback.recorder import (
@@ -45,6 +47,65 @@ def _echo_remote_stt_notice(settings: Settings, *, live: bool = False) -> None:
     click.echo(msg, err=True)
 
 
+def _one_name(_ctx: click.Context, _param: click.Parameter, names: tuple[str, ...]) -> str | None:
+    if len(names) > 1:
+        raise click.BadParameter("give one name: it is for a one-on-one call.")
+    if names and names[0].startswith("-"):  # the next option, taken for the name
+        raise click.BadParameter("it needs a name.")
+    return names[0] if names else None
+
+
+def _with_option(where: str = "") -> Callable[[Callable], Callable]:
+    return click.option(
+        "--with",
+        "other_name",
+        metavar="NAME",
+        multiple=True,
+        callback=_one_name,
+        help=f"Name the other person of a one-on-one call{where}",
+    )
+
+
+class _OneOnOne(click.Command):
+    """Refuses `--with Anna Smith`: without quotes Smith would become the recording's name, or be
+    printed as an argument too many."""
+
+    def parse_args(self, ctx: click.Context, args: list[str]) -> list[str]:
+        _options, too_many, _order = self.make_parser(ctx).parse_args(list(args))
+        recording = self.name == "start"
+        for i, arg in enumerate(args):
+            option, equals, value = arg.partition("=")
+            after = args[i + (1 if equals else 2) :]
+            if option != "--with" or not after or after[0].startswith("-"):
+                continue
+            name = value if equals else args[i + 1]
+            if not name or name.startswith("-"):  # refused where the name is read
+                continue
+            if too_many or recording:
+                raise click.BadParameter(
+                    'quote a name of two words: --with "Anna Smith". '
+                    + (
+                        "The name of the recording goes before --with."
+                        if recording
+                        else "One recording at a time."
+                    ),
+                    ctx=ctx,
+                    param_hint="--with",
+                )
+        return super().parse_args(ctx, args)
+
+
+def _settings_with(other_name: str | None) -> Settings:
+    """The settings, with the name --with gave; one no note can hold is refused here,
+    before anything is recorded."""
+    settings = get_settings()
+    if other_name is not None:
+        if problem := other_name_problem(other_name, settings.your_name):
+            raise click.BadParameter(f"{problem}.", param_hint="--with")
+        settings.other_name = other_name
+    return settings
+
+
 @click.group()
 @click.version_option(_pkg_version("tapeback"), prog_name="tapeback")
 def cli() -> None:
@@ -69,8 +130,9 @@ def cli() -> None:
     """
 
 
-@cli.command()
+@cli.command(cls=_OneOnOne)
 @click.argument("name", required=False)
+@_with_option()
 @click.option("--diarize-mic", is_flag=True, help="Tell microphone speakers apart")
 @click.option("--no-diarize", is_flag=True, help="Skip speaker diarization")
 @click.option("--no-summarize", is_flag=True, help="Skip LLM summarization")
@@ -78,7 +140,12 @@ def cli() -> None:
     "--no-live", is_flag=True, help="Disable live transcription (overrides TAPEBACK_LIVE)"
 )
 def start(
-    name: str | None, no_diarize: bool, no_summarize: bool, no_live: bool, diarize_mic: bool
+    name: str | None,
+    other_name: str | None,
+    no_diarize: bool,
+    no_summarize: bool,
+    no_live: bool,
+    diarize_mic: bool,
 ) -> None:
     """Record the microphone and system audio into a stereo WAV.
 
@@ -88,8 +155,9 @@ def start(
 
     \b
     Name a recording: tapeback start "weekly-standup"
+    Name who you talk to: tapeback start --with Anna
     """
-    settings = get_settings()
+    settings = _settings_with(other_name)
     settings.diarize = settings.diarize and not no_diarize
     settings.diarize_mic = settings.diarize_mic or diarize_mic
 
@@ -187,14 +255,20 @@ def stop() -> None:
         sys.exit(1)
 
 
-@cli.command()
+@cli.command(cls=_OneOnOne)
 @click.argument("audio_file", type=click.Path(exists=True))
 @click.option("--name", default=None, help="Session name for output file")
+@_with_option(" in a stereo WAV")
 @click.option("--diarize-mic", is_flag=True, help="Tell microphone speakers apart in stereo WAVs")
 @click.option("--no-diarize", is_flag=True, help="Skip speaker diarization")
 @click.option("--no-summarize", is_flag=True, help="Skip LLM summarization")
 def process(
-    audio_file: str, name: str | None, no_diarize: bool, no_summarize: bool, diarize_mic: bool
+    audio_file: str,
+    name: str | None,
+    other_name: str | None,
+    no_diarize: bool,
+    no_summarize: bool,
+    diarize_mic: bool,
 ) -> None:
     """Transcribe an audio file (mp3, m4a, ogg, wav) to a Markdown note.
 
@@ -205,13 +279,20 @@ def process(
     Examples:
       tapeback process meeting.mp3
       tapeback process call.wav --name "client-call" --no-diarize
+      tapeback process call.wav --with Anna
     """
-    settings = get_settings()
+    settings = _settings_with(other_name)
     settings.diarize_mic = settings.diarize_mic or diarize_mic
     _echo_remote_stt_notice(settings)
 
-    from tapeback.pipeline import process_file
+    from tapeback.pipeline import is_stereo, process_file
 
+    if settings.other_name and not is_stereo(Path(audio_file)):
+        given = "TAPEBACK_OTHER_NAME" if other_name is None else "--with"
+        raise click.UsageError(
+            f"{given} needs a stereo WAV: your microphone in the left channel, "
+            "the other side in the right."
+        )
     try:
         process_file(
             Path(audio_file),

@@ -83,6 +83,8 @@ def test_start_creates_session_file(tmp_path, settings):
             "monitor": [{"path": str(directory / "monitor.wav"), "pid": 12345, "start": 0.0}],
             "mic": [{"path": str(directory / "mic.wav"), "pid": 12346, "start": 0.0}],
         },
+        "your_name": "You",
+        "other_name": "",
     }
 
 

@@ -386,8 +386,8 @@ def recorder_dies(fake_audio, monkeypatch):
 def recording_started(vault_env, fake_parecord):
     """`recording_started(name)`: as `tapeback start`, unwatched; the dying ones gone."""
 
-    def begin(session_name: str, clock=None) -> None:
-        Recorder(clock=clock).start(Settings(vault_path=vault_env), session_name=session_name)
+    def begin(session_name: str, clock=None, **options) -> None:
+        Recorder(clock=clock).start(Settings(vault_path=vault_env, **options), session_name)
         fake_parecord_module.wait_for_deaths(fake_parecord)
 
     return begin

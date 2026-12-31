@@ -7,7 +7,7 @@ from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from tapeback import const
-from tapeback._speaker_name import speaker_name_problem
+from tapeback._speaker_name import other_name_problem, speaker_name_problem
 from tapeback._stt_caps import OPENAI_MODEL_GPT_TRANSCRIBE, openai_capabilities_for
 from tapeback.glossary import DEFAULT_HOTWORDS
 
@@ -219,6 +219,9 @@ class Settings(BaseSettings):
     clustering_threshold: float | None = Field(default=None, ge=0.0, le=1.0)
     # The mic side's label in notes and summaries: the user's own name in place of "You".
     your_name: str = const.SPEAKER_YOU
+    # The other person of a one-on-one call, in place of "Speaker 1" or "Other"; `--with`
+    # gives it for one recording (ADR-021).
+    other_name: str = ""
 
     # Post-processing
     pause_threshold: float = Field(default=1.0, ge=0.0)  # split on word gaps >= this
@@ -316,6 +319,13 @@ class Settings(BaseSettings):
         if problem:
             raise ValueError(f"{value!r} cannot stand for you in a note: {problem}")
         return value
+
+    @model_validator(mode="after")
+    def _validate_other_name(self) -> Self:
+        problem = other_name_problem(self.other_name, self.your_name) if self.other_name else None
+        if problem:
+            raise ValueError(f"TAPEBACK_OTHER_NAME cannot name the other side: {problem}")
+        return self
 
     @field_validator("timezone")
     @classmethod

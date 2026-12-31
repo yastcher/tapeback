@@ -16,6 +16,7 @@ if TYPE_CHECKING:
 from tapeback import _session, const
 from tapeback._gpu import free_gpu_memory, sample_gpu
 from tapeback._lazy import load_transcriber
+from tapeback._other_side import label_the_rest, name_only_voice, why_unnamed
 from tapeback._runlog import run_log
 from tapeback._speaker_name import is_room_label
 from tapeback._stt_caps import OPENAI_MODEL_GPT_TRANSCRIBE, allows_local_diarize
@@ -93,6 +94,9 @@ def stop_and_process(
     diarize = diarize and session.get("diarize", True)
     if "diarize_mic" in session:
         settings = settings.model_copy(update={"diarize_mic": session["diarize_mic"]})
+    if "your_name" in session and "other_name" in session:
+        names = {"your_name": session["your_name"], "other_name": session["other_name"]}
+        settings = settings.model_copy(update=names)
     output_dir = _session.directory(session)
     session_name = output_dir.name
 
@@ -127,8 +131,7 @@ def stop_and_process(
             ),
         )
 
-        md_path = save_markdown_to_vault(markdown, settings, session_name)
-        report(f"Saved: {md_path}")
+        md_path = _save_note(markdown, info, settings, session_name, report)
 
         if live_transcriber is not None:
             remove_live_markdown(settings, session_name)
@@ -185,14 +188,27 @@ def process_file(
             ),
         )
 
-        md_path = save_markdown_to_vault(markdown, settings, name)
-        report(f"Saved: {md_path}")
+        md_path = _save_note(markdown, info, settings, name, report)
 
         if do_summarize:
             _maybe_summarize(md_path, settings, report)
 
     shutil.rmtree(tmp_dir, ignore_errors=True)
     return md_path
+
+
+def _save_note(
+    markdown: str,
+    info: dict[str, str | float],
+    settings: Settings,
+    name: str,
+    on_status: StatusCallback,
+) -> Path:
+    path = save_markdown_to_vault(markdown, settings, name)
+    if why := why_unnamed(markdown, settings, str(info.get("why_unnamed", ""))):
+        on_status(why)
+    on_status(f"Saved: {path}")
+    return path
 
 
 def is_stereo(audio_path: Path) -> bool:
@@ -268,6 +284,7 @@ def process_stereo_file(
                 diarization = _diarize(settings, monitor_16k, on_status)
                 turns = merge_speakers_by_voice(diarization)
                 names = _known_speakers(turns, diarization, on_status, room=room)
+                names, info["why_unnamed"] = name_only_voice(names, turns, diarization, settings)
                 monitor_segments = assign_speakers(monitor_segments, turns, names=names)
         if room:
             on_status("Diarizing room speakers...")
@@ -277,10 +294,7 @@ def process_stereo_file(
         mic_segments = assign_speakers(mic_segments, room_turns, room=True)
         info["room_speakers"] = True
 
-    # Nobody told them apart, or the STT model gave some of them no label.
-    monitor_segments = [
-        replace(s, speaker=s.speaker or const.SPEAKER_OTHER) for s in monitor_segments
-    ]
+    monitor_segments = label_the_rest(monitor_segments, settings)
     info["monitor_silent"] = monitor_silent
     merged = merge_channel_segments(mic_segments, monitor_segments, settings.pause_threshold)
     return _with_your_name(merged, settings), info

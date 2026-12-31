@@ -107,6 +107,12 @@ def openai_capabilities_for(model: str) -> RemoteSttCapabilities:
     raise ValueError(f"Unsupported OpenAI STT model {model!r}. Supported: {supported}")
 
 
+def labels_speakers(stt_backend: str, stt_model: str) -> bool:
+    """Whether the STT model tells the speakers apart itself. Its labels start anew in every
+    upload: the A of one and the A of the next may be two people."""
+    return stt_backend == "openai" and openai_capabilities_for(stt_model).remote_diarize
+
+
 def allows_local_diarize(stt_backend: str, stt_model: str) -> bool:
     """Whether the pipeline should attempt local pyannote after transcription."""
     if stt_backend == "local":

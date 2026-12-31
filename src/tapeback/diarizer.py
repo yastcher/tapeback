@@ -453,7 +453,7 @@ def assign_speakers(
 
     Speaker naming:
     - mic-dominant or user_speaker -> "You"
-    - a pyannote speaker in names -> that name (a known voice)
+    - a pyannote speaker in names -> that name (a known voice, or the one `--with` names)
     - Others -> "Speaker 1", "Speaker 2", ... (numbered by appearance order)
     - Room pass -> "Room N", or "Room" when none of the turns match
 

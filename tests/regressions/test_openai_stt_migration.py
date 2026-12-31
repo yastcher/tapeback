@@ -120,10 +120,12 @@ def test_only_detected_languages_are_forwarded_to_microphone(
     [("AB", ["Other", "Speaker 1", "Speaker 2"]), ("AA", ["Other", "Speaker 1"])],
     ids=["two voices", "one voice"],
 )
+@pytest.mark.parametrize("options", [[], ["--with", "Ann"]], ids=["unnamed", "named"])
 def test_the_speakers_a_cloud_model_labels_stay_as_they_are(
-    runner, vault_env, monkeypatch, voices, labels
+    runner, vault_env, monkeypatch, voices, labels, options
 ):
-    """It gives text alone for the first upload and two turns for the second."""
+    """It gives text alone for the first upload and two turns for the second. Its letters start
+    anew in every upload, so whose they are cannot be told, and nobody takes the name."""
     audio = vault_env / "two-uploads.wav"
     create_stereo_wav_segments(audio, 16000, [(8, 0, 0.25)])
     monkeypatch.setattr(const, "OPENAI_DIARIZE_TARGET_UPLOAD_SECONDS", 4.0)
@@ -139,13 +141,20 @@ def test_the_speakers_a_cloud_model_labels_stay_as_they_are(
         reply(""),
     ]
     with stt_endpoint(monkeypatch, replies):
-        result = _process(runner, audio)
+        result = runner.invoke(
+            cli, ["process", str(audio), "--name", "stt-stand", "--no-summarize", *options]
+        )
 
     assert result.exit_code == 0, result.output
     note = (vault_env / "meetings" / "stt-stand.md").read_text()
     assert [line.split("**")[1] for line in note.splitlines() if line.startswith("[00:")] == [
         f"{label}:" for label in labels
     ]
+    not_used = (
+        "\nThe name given for the other side is not used: the STT model labels speakers itself, "
+        "anew in every upload.\n"
+    )
+    assert (not_used in result.output) == bool(options)
 
 
 def test_unknown_first_chunk_does_not_supply_a_language_hint(vault_env, tmp_path, monkeypatch):

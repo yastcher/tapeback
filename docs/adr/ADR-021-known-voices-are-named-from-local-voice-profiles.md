@@ -58,3 +58,11 @@ recognise a person from one call to the next (`docs/spec/2026-10-06-diarization.
 - The vectors compare only within one model: when ADR-016's single model replaces
   pyannote, profiles are rebuilt from the recordings their samples name.
 - A voice profile is biometric data; whose voice is kept is the user's decision.
+
+**Now (2026-12-26).** [`--with NAME`](../spec/2026-12-26-name-the-other-side.md) names the
+other side of a one-on-one call in advance, for a voice no profile knows. The only voice
+there takes the name unless a profile names it: a match at 0.8 is evidence, a name given in
+advance may be wrong. Beside a second voice nobody does, nor when the merge of ADR-020 was not
+sure of a twentieth of the speech there. The one who says more was tried first, and between two
+who say about as much a pause or a phrase the note leaves out put the name on the wrong person.
+The live note's monitor side goes by it too. It teaches no profile. See `tests/test_other_name.py`.

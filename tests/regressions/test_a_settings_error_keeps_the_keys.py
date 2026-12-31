@@ -13,10 +13,11 @@ import pytest
 @pytest.mark.parametrize(
     ("refused", "why"),
     [
+        ({"OTHER_NAME": "Room 1"}, "it is a room label"),
         ({"STT_BACKEND": "openai", "STT_MODEL": "whisper1"}, "Unsupported OpenAI STT model"),
         ({"LIVE": "true", "LIVE_INTERVAL": "5", "LIVE_MIN_CHUNK": "9"}, "cycles starve"),
     ],
-    ids=["a cloud model", "live chunks"],
+    ids=["a name", "a cloud model", "live chunks"],
 )
 def test_a_refused_setting_says_why_and_shows_no_key(tmp_path, monkeypatch, refused, why):
     secrets = {"LLM_API_KEY": "sk-secret", "HF_TOKEN": "hf-secret"}

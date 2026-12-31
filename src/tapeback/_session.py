@@ -53,6 +53,10 @@ class SessionData(TypedDict):
     takes: dict[Channel, list[Take]]
     diarize: NotRequired[bool]  # old sessions use the settings at stop
     diarize_mic: NotRequired[bool]  # remember the opt-in across processes
+    # Who is on each side, nobody named included: a stop from another terminal has names of
+    # its own. An old session holds none.
+    your_name: NotRequired[str]
+    other_name: NotRequired[str]
     # The pid of the stop that claimed the session; a dead one's claim is void.
     stopping: NotRequired[int]
 
