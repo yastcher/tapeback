@@ -30,6 +30,20 @@ Status: scope agreed with the maintainer on Dec 26. Decision: [ADR-021](../adr/A
   cannot get lost in silence on its way there; the reason comes from where the name was withheld.
 - A voice the profiles know keeps its own name: a voice reached 0.8 only for its owner,
   while a name given in advance can be wrong.
+- The profiles can also know the name given, and the voice there be nothing like theirs: under 0.5
+  to every sample. Nobody is named then: somebody else answered, or it is another Anna. The same
+  person over a service no sample came from had 0.58 or more, and takes the name. Other voices had
+  0.56 at most, and mostly 0.2 to 0.3: between 0.5 and that the name given is believed.
+- Nor is anybody named when the voice is likely somebody else's they know: 0.6 or more to them, and
+  no nearer to the one known by the name given. It is what a known person sounds like over a new
+  service, too far from their samples to be named by them. A stranger comes this near to one of
+  ten people known in 0.4% of calls, and is named by hand then.
+- `tapeback voices learn` does not add a voice to a person it is nothing like, by the same 0.5: the
+  command tapeback prints with the refusal would otherwise put two people into one profile, and
+  both would go by its name in every later note. The note takes the name typed all the same, and
+  tapeback says how to go on: another name, or `voices forget` when the voice known is the wrong
+  one. A name in other letters is the same person, so a note that has both Ann and ann is refused
+  before it is diarized: which of two voices would be hers nobody can tell.
 - The speakers a cloud model labels itself keep its labels, and speech it gave none stays
   "Other". The labels start anew in every upload, about ten minutes of a call, so whose they are
   cannot be told: nobody is named, rather than the wrong person. The live draft, an upload a
@@ -83,6 +97,26 @@ Scenario: The voice says otherwise
   When I process the recording with --with Ann
   Then the note says Boris, Ann is nowhere in it, and tapeback says the name was not used
 
+Scenario: Somebody else answered
+  Given the voice profiles know Ann, and the only voice there is nothing like hers
+  When I process the recording with --with Ann
+  Then nobody is Ann, and tapeback says the voice is not the one known by that name
+
+Scenario: A known person answers over a new service
+  Given the voice profiles know Boris, and the only voice there is likely his, but not surely
+  When I process the recording with --with Ann
+  Then nobody is Ann, and tapeback says the voice is more like one known by another name
+
+Scenario: Two people of one name
+  Given the voice profiles know an Ann, and Speaker 2 of the note is nothing like her
+  When I run tapeback voices learn NOTE "Speaker 2=Ann"
+  Then the note says Ann, her profile keeps the voice it had, and tapeback says how to go on
+
+Scenario: One name written two ways
+  Given nobody is known, and Speaker 1 and Speaker 2 of the note are two people
+  When I run tapeback voices learn NOTE "Speaker 1=Ann" "Speaker 2=ann"
+  Then the command refuses before it diarizes, and the note and the profiles stay as they were
+
 Scenario: The words of a known voice do not reach the note
   Given the voice profiles know Ann, and she only hums there, or says a word inside a phrase of
   somebody else's
@@ -103,7 +137,8 @@ Scenario: A file without two channels
   Then the command refuses before transcribing: it cannot tell the sides apart
 ```
 
-Tests: `tests/test_other_name.py`, `tests/test_speaker_merge.py`; the name in a summary request,
+Tests: `tests/test_other_name.py`, `tests/test_speaker_merge.py`; what the voices known say of the
+name, `tests/test_voice_profiles.py`, `tests/test_voices_cli.py`; the name in a summary request,
 `tests/test_names_in_summary.py`; a cloud model's labels,
 `tests/regressions/test_openai_stt_migration.py`; the live draft, `tests/test_live.py`.
 

@@ -62,7 +62,14 @@ recognise a person from one call to the next (`docs/spec/2026-10-06-diarization.
 **Now (2026-12-26).** [`--with NAME`](../spec/2026-12-26-name-the-other-side.md) names the
 other side of a one-on-one call in advance, for a voice no profile knows. The only voice
 there takes the name unless a profile names it: a match at 0.8 is evidence, a name given in
-advance may be wrong. Beside a second voice nobody does, nor when the merge of ADR-020 was not
-sure of a twentieth of the speech there. The one who says more was tried first, and between two
-who say about as much a pause or a phrase the note leaves out put the name on the wrong person.
+advance may be wrong. Nor does it when the voices known speak against the name: under 0.5 to
+every sample of the one known by it, or 0.6 and more to somebody else's and no nearer to theirs.
+Of 400 speakers of Common Voice, sent through Opus as a call is, one came within 0.6 of any of ten
+others in 0.4% of tries, and six seconds of a person's speech came that near to the rest of it in
+95%. `voices learn` does not take a voice under that 0.5 either: with two people of one name in a
+profile both went by it. For the same reason a note that writes one name two ways, Ann and ann, is
+refused before it is diarized. Beside a second voice nobody takes the name, nor when the merge
+of ADR-020 was not sure of a twentieth of the speech there. The one who says more was tried first,
+and between two who say about as much a pause or a phrase the note leaves out put the name on the
+wrong person.
 The live note's monitor side goes by it too. It teaches no profile. See `tests/test_other_name.py`.

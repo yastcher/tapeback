@@ -32,11 +32,13 @@ SESSION = "2026-10-06_10-30-00"
 QUIET_RUN = ["--no-diarize", "--no-summarize", "--no-live"]
 A, B, C, LIKE_A = "SPEAKER_00", "SPEAKER_01", "SPEAKER_02", "SPEAKER_03"
 NO_VOICE = "SPEAKER_04"  # pyannote gave it no embedding
+A_AFAR = "SPEAKER_05"  # A over another service: 0.7 to A
 VOICES = {
     A: [1.0, 0.0, 0.0],
     B: [0.0, 1.0, 0.0],
     C: [0.0, 0.0, 1.0],
     LIKE_A: [0.56, 0.586, 0.586],
+    A_AFAR: [0.7, 0.714, 0.0],
 }
 ALONE = [(1.0, 6.0, A)]
 A_GUEST = [(1.0, 3.0, A), (3.0, 4.0, B), (4.0, 6.0, A)]
@@ -53,10 +55,12 @@ NOT_USED = "\nThe name given for the other side is not used: "
 TO_NAME = ' To name Speaker 1 and save their voice: tapeback voices learn NOTE "Speaker 1=NAME"\n'
 TWO_VOICES = f"{NOT_USED}more than one voice there.{TO_NAME}"
 UNSURE = f"{NOT_USED}some of the speech there may be somebody else's.{TO_NAME}"
+NOT_HERS = f"{NOT_USED}the voice there is nothing like the one you know by that name.{TO_NAME}"
+ANOTHERS = f"{NOT_USED}the voice there is more like one you know by another name.{TO_NAME}"
 SILENT = f"{NOT_USED}no line of the note is theirs.\n"
 ANOTHER_NAME = f"{NOT_USED}your voice profiles name that side already.\n"
 NOBODY = f"{NOT_USED}nobody there says a word in the note.\n"
-REASONS = (TWO_VOICES, UNSURE, SILENT, ANOTHER_NAME, NOBODY)
+REASONS = (TWO_VOICES, UNSURE, NOT_HERS, ANOTHERS, SILENT, ANOTHER_NAME, NOBODY)
 
 
 def _meeting():
@@ -177,7 +181,11 @@ def process_call(runner, vault_env, monkeypatch):
         (ALONE, [(A, "Boris")], "Ann", ["Boris"], [ANOTHER_NAME]),
         (ALONE, [(A, "Ann")], "Ann", ["Ann"], []),
         (ALONE, [(A, "Ann")], "ann", ["Ann"], []),
+        (ALONE, [(B, "Ann")], "Ann", ["Speaker 1"], [NOT_HERS]),
+        (ALONE, [(B, "Ann")], "ann", ["Speaker 1"], [NOT_HERS]),
+        (ALONE, [(LIKE_A, "Ann")], "Ann", ["Ann"], []),
         (ALONE, [(B, "Boris")], "Ann", ["Ann"], []),
+        (ALONE, [(A_AFAR, "Boris")], "Ann", ["Speaker 1"], [ANOTHERS]),
         (A_GUEST, [], "Ann", ["Speaker 1", "Speaker 2", "Speaker 1"], [TWO_VOICES]),
         (A_GUEST, [(B, "Boris")], "Ann", ["Speaker 1", "Boris", "Speaker 1"], [TWO_VOICES]),
         (A_GUEST, [(A, "Boris")], "Ann", ["Boris", "Speaker 1", "Boris"], [TWO_VOICES]),
@@ -195,7 +203,11 @@ def process_call(runner, vault_env, monkeypatch):
         "one voice, known as someone else",
         "one voice, known as hers",
         "one voice, known as hers, in lower case",
+        "one voice, and hers is known to be another",
+        "one voice, and hers is known to be another, in lower case",
+        "one voice, a little like the one known as hers",
         "one voice, and somebody else's is known",
+        "one voice, somebody else's over another service",
         "a guest",
         "a guest whose voice is known",
         "a guest, and the other voice is known",

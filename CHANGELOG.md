@@ -14,10 +14,11 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A setting tapeback refuses is named without the others: the error could print an API key or a token whole.
 
 ### Added
-- **Name the other person of a one-on-one call:** `tapeback start --with Anna`, or `tapeback process call.wav --with Anna` for a stereo recording. The other side goes by that name in the note, with or without diarization. The name is not used when diarization hears a second voice there, or when you know the voice by another name.
+- **Name the other person of a one-on-one call:** `tapeback start --with Anna`, or `tapeback process call.wav --with Anna` for a stereo recording. The other side goes by that name in the note, with or without diarization. The name is not used when diarization hears a second voice there, when the voice is like one you know by another name, or when it is nothing like the one you know by that name.
 
 ### Changed
 - `TAPEBACK_YOUR_NAME` is taken where the recording starts, not where it is stopped.
+- `tapeback voices learn` does not add a voice to a person it is nothing like: with two people of one name in a profile, both went by it in every later note. A name typed in other letters, `ann` for `Ann`, is the same person, and a note with both is refused.
 
 ### Fixed
 - **Words went missing from stereo notes, about one in a hundred:** Whisper gives some words no length, and the silence filter took them for silence. "Not on Friday" could become "not Friday". In a mono recording such a word could stand under the next speaker.

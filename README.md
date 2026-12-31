@@ -251,7 +251,8 @@ when:
 - diarization hears a second voice there, or is not sure there is only one: tapeback cannot tell
   whose the name is. They stay "Speaker 1" and "Speaker 2", and
   `tapeback voices learn <note> "Speaker 1=Anna"` names them;
-- tapeback knows the voice by another name;
+- the voice is one tapeback knows by another name, or likely is, or is nothing like the Anna it
+  knows;
 - a cloud model labels speakers itself: its labels start anew in every upload, and whose they are
   cannot be told;
 - no line of the note is theirs: they said nothing, or a word inside somebody else's phrase.
@@ -279,7 +280,8 @@ tapeback voices learn ~/tapeback/meetings/2026-11-26_20-00-00.md "Speaker 2=Anna
 The note says Anna and Boris from then on, and their voices are kept. You can also rename
 remote speakers in the note yourself and give the note alone. Do not use renamed room
 speakers for learning: it uses the system audio. Known voices gain a sample, which helps
-when someone's microphone changes. The system audio
+when someone's microphone changes. A voice nothing like the one known by that name is not
+learned: two people of one name need two names, and Ann and ann are one name. The system audio
 is diarized again.
 `tapeback voices list` shows who is known, and `tapeback voices forget
 Anna` deletes a voice.

@@ -15,6 +15,7 @@ from tapeback._stt_caps import labels_speakers
 from tapeback.formatter import SPEAKER_LINE
 from tapeback.models import Diarization, DiarizationSegment, Segment
 from tapeback.speaker_merge import only_speaker
+from tapeback.voice_profiles import is_anothers, is_unlike
 
 if TYPE_CHECKING:
     from tapeback.settings import Settings
@@ -44,6 +45,11 @@ def name_only_voice(
             if len(speakers) > 1
             else "some of the speech there may be somebody else's."
         )
+    heard = diarization.voices.get(voice)
+    if is_unlike(given, heard):
+        return known, "the voice there is nothing like the one you know by that name."
+    if is_anothers(given, heard):
+        return known, "the voice there is more like one you know by another name."
     return {voice: given, **known}, NO_WORDS
 
 

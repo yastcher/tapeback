@@ -4,6 +4,8 @@ The profile code imports numpy, so each command imports it when it runs: importi
 CLI stays light (`tests/test_architecture.py`).
 """
 
+import math
+from collections.abc import Iterable
 from pathlib import Path
 
 import click
@@ -83,6 +85,7 @@ def learn(note: Path, renames: tuple[str, ...]) -> None:
     from tapeback.voice_profiles import (
         ProfileError,
         add_samples,
+        is_unlike,
         load_profiles,
         note_recording,
         note_speakers,
@@ -95,6 +98,7 @@ def learn(note: Path, renames: tuple[str, ...]) -> None:
     own = [const.SPEAKER_YOU, settings.your_name]
     markdown = note.read_text(encoding="utf-8")
     renamed = rename_speakers(markdown, _renames(renames, markdown, own))
+    names = _names(note_speakers(renamed, math.inf), own)
     recording = note_recording(markdown)
     if recording is None or not (settings.vault_path / recording).is_file():
         raise click.ClickException(f"{note} names no recording in {settings.vault_path}.")
@@ -114,12 +118,14 @@ def learn(note: Path, renames: tuple[str, ...]) -> None:
 
     turns, diarization = voices_of_recording(settings.vault_path / recording, settings, _status)
     end = max((turn.end for turn in turns), default=0.0)
-    named = {
-        label: spans
-        for label, spans in note_speakers(renamed, end).items()
-        if not is_room_label(label) and speaker_name_problem(label, reserved=own) is None
-    }
+    named = {label: spans for label, spans in note_speakers(renamed, end).items() if label in names}
     found, missed = voices_for_names(named, turns, diarization.voices)
+    for name in [n for n, label in found.items() if is_unlike(n, diarization.voices[label])]:
+        del found[name]
+        missed[name] = (
+            "their voice is nothing like the one known by that name. Give another person another "
+            "name; if the voice known is the wrong one, `tapeback voices forget` it first"
+        )
     samples = {
         name: VoiceSample(vector=diarization.voices[label], session=note.stem, speaker=label)
         for name, label in found.items()
@@ -134,6 +140,22 @@ def learn(note: Path, renames: tuple[str, ...]) -> None:
         click.echo(f"Not learned, {name}: {why}.", err=True)
     if not found:
         raise click.ClickException("No voice learned.")
+
+
+def _names(labels: Iterable[str], own: list[str]) -> set[str]:
+    """The people among a note's speakers, each written one way: the profiles take a name in
+    other letters for the same person."""
+    met: dict[str, str] = {}
+    for label in labels:
+        if is_room_label(label) or speaker_name_problem(label, reserved=own):
+            continue
+        first = met.setdefault(label.casefold(), label)
+        if first != label:
+            raise click.ClickException(
+                f"{first} and {label} are one name to tapeback. If they are one person, write it "
+                "one way; if two, give one of them another name."
+            )
+    return set(met.values())
 
 
 def _renames(pairs: tuple[str, ...], markdown: str, own: list[str]) -> dict[str, str]:

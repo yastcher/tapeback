@@ -5,6 +5,7 @@ and the next call naming that voice by itself. Only what sits outside tapeback i
 `parecord`, the Whisper model, the user's Ctrl+C, pyannote's output. Names are made up.
 """
 
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -142,6 +143,69 @@ def test_the_names_a_note_already_has_are_learned_without_renames(
     assert [(p.name, p.samples[0].speaker) for p in load_profiles()] == [("Boris", "SPEAKER_01")]
 
 
+@requires_pyannote
+def test_a_voice_unlike_the_one_known_by_the_name_is_not_learned(
+    runner, vault_env, fake_parecord, ctrl_c_while_recording, monkeypatch
+):
+    """Another Ann: with both voices in one profile, both would be Ann in every later note."""
+    monkeypatch.setenv("TAPEBACK_HF_TOKEN", "hf_fake")
+    _record(runner, FIRST, ANN)
+    note = vault_env / "meetings" / f"{FIRST}.md"
+    known = VoiceProfile(id="1", name="Ann", samples=(_sample("past"),))
+    save_profiles([known])
+
+    with _pyannote(ANN):
+        result = runner.invoke(
+            cli, ["voices", "learn", str(note), "Speaker 1=Boris", "Speaker 2=Ann"]
+        )
+
+    assert result.exit_code == 0, result.output + repr(result.exception)
+    assert result.output.endswith(
+        "Learned Boris's voice.\n"
+        "Not learned, Ann: their voice is nothing like the one known by that name. Give another "
+        "person another name; if the voice known is the wrong one, `tapeback voices forget` it "
+        "first.\n"
+    )
+    ann, boris = load_profiles()
+    assert (ann, boris.name) == (known, "Boris")
+    assert "**Boris:** Thanks a lot.\n\n[00:00:03] **Ann:** See you Friday." in note.read_text()
+
+
+@requires_pyannote
+def test_two_people_written_ann_and_ann_do_not_share_a_profile(
+    runner, vault_env, fake_parecord, ctrl_c_while_recording, monkeypatch
+):
+    monkeypatch.setenv("TAPEBACK_HF_TOKEN", "hf_fake")
+    _record(runner, FIRST, ANN)
+    note = vault_env / "meetings" / f"{FIRST}.md"
+    markdown = note.read_text()
+
+    with _pyannote(ANN) as loaded:
+        refused = runner.invoke(
+            cli, ["voices", "learn", str(note), "Speaker 1=Ann", "Speaker 2=ann"]
+        )
+        assert refused.exit_code == 1
+        assert refused.output == (
+            "Error: Ann and ann are one name to tapeback. If they are one person, write it one "
+            "way; if two, give one of them another name.\n"
+        )
+        assert (loaded.called, profiles_path().exists()) == (False, False)
+        assert note.read_text() == markdown
+
+        learned = runner.invoke(
+            cli, ["voices", "learn", str(note), "Speaker 1=Ann", "Speaker 2=Boris"]
+        )
+    assert learned.exit_code == 0, learned.output + repr(learned.exception)
+
+    recording = vault_env / "attachments" / "audio" / f"{FIRST}.wav"
+    with patch("tapeback.transcriber.WhisperModel", return_value=_meeting()), _pyannote(ANN):
+        runner.invoke(cli, ["process", str(recording), "--name", SECOND, "--no-summarize"])
+    assert (
+        "**Ann:** Thanks a lot.\n\n[00:00:03] **Boris:** See you Friday."
+        in (vault_env / "meetings" / f"{SECOND}.md").read_text()
+    )
+
+
 def _note(vault, *, audio: bool = True) -> str:
     note = vault / "meetings" / f"{FIRST}.md"
     note.parent.mkdir(parents=True, exist_ok=True)
@@ -166,6 +230,18 @@ def test_a_rename_that_cannot_stand_is_refused_before_anything_runs(runner, vaul
     assert result.exit_code == 1
     assert error in result.output
     assert not profiles_path().exists()
+
+
+def test_a_note_that_writes_a_name_two_ways_is_refused_before_anything_runs(runner, vault_env):
+    note = Path(_note(vault_env))
+    note.write_text(
+        note.read_text().replace("Speaker 1", "Ann") + "\n[00:00:03] **ann:** Friday.\n"
+    )
+
+    result = runner.invoke(cli, ["voices", "learn", str(note)])
+
+    assert result.exit_code == 1
+    assert result.output.startswith("Error: Ann and ann are one name to tapeback.")
 
 
 def test_a_note_without_its_recording_in_the_vault_learns_nothing(runner, vault_env):

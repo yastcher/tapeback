@@ -17,6 +17,8 @@ from tapeback._speaker_name import speaker_name_problem
 from tapeback.models import DiarizationSegment, VoiceProfile, VoiceSample
 from tapeback.voice_profiles import (
     ProfileError,
+    is_anothers,
+    is_unlike,
     load_profiles,
     name_speakers,
     profiles_path,
@@ -330,3 +332,92 @@ def test_a_person_is_named_from_the_margin_over_the_next(monkeypatch, nudge, nam
     )
 
     assert names == ({"SPEAKER_00": "Ann"} if named else {})
+
+
+@pytest.mark.parametrize(
+    ("profiles", "voice", "unlike"),
+    [
+        ([_profile("Ann", B)], A, True),
+        ([_profile("ann", B)], A, True),
+        ([_profile("Ann", (0.0, 3.0, 0.0))], (5.0, 0.0, 0.0), True),
+        ([_profile("Ann", B, NEAR_A)], A, False),
+        ([_profile("Ann", B), _profile("Ann", NEAR_A)], A, False),
+        ([_profile("Boris", B)], A, False),
+        ([_profile("Ann")], A, False),
+        ([_profile("Ann", B)], None, False),
+        ([_profile("Ann", B)], (1.0, 0.0), False),
+        ([_profile("Ann", A)], (0.49, 0.8717, 0.0), True),
+        ([_profile("Ann", A)], (0.51, 0.8602, 0.0), False),
+    ],
+    ids=[
+        "another's voice",
+        "another's, the name in other letters",
+        "another's, vectors of other lengths",
+        "like one of the samples",
+        "like a sample of the second profile",
+        "nobody known by the name",
+        "a profile without samples",
+        "a voice nobody measured",
+        "a voice of another model",
+        "0.49 to the sample",
+        "0.51 to the sample",
+    ],
+)
+def test_a_voice_is_unlike_the_one_known_by_the_name(profiles, voice, unlike):
+    save_profiles(profiles)
+
+    assert is_unlike("Ann", voice) is unlike
+
+
+@pytest.mark.parametrize(
+    ("profiles", "voice", "anothers"),
+    [
+        ([_profile("Boris", A)], (0.59, 0.8074, 0.0), False),
+        ([_profile("Boris", A)], (0.61, 0.7924, 0.0), True),
+        ([_profile("Boris", A, B)], NEAR_A, True),
+        ([_profile("Boris", A), _profile("Ann", NEAR_A)], (0.8, 0.6, 0.0), False),
+        ([_profile("Boris", NEAR_A), _profile("Ann", A)], (0.8, 0.6, 0.0), True),
+        ([_profile("Boris", A), _profile("Ann", A)], NEAR_A, True),
+        ([_profile("ann", A)], A, False),
+        ([_profile("Boris")], A, False),
+        ([], A, False),
+        ([_profile("Boris", A)], None, False),
+        ([_profile("Boris", A)], (1.0, 0.0), False),
+    ],
+    ids=[
+        "0.59 to his sample",
+        "0.61 to his sample",
+        "like one of his samples",
+        "closer to hers",
+        "closer to his",
+        "as close to both",
+        "her own, the name in other letters",
+        "a profile without samples",
+        "nobody known",
+        "a voice nobody measured",
+        "a voice of another model",
+    ],
+)
+def test_a_voice_is_likely_somebodys_known_by_another_name(profiles, voice, anothers):
+    save_profiles(profiles)
+
+    assert is_anothers("Ann", voice) is anothers
+
+
+def test_profiles_that_cannot_be_read_have_no_say():
+    _write("not json")
+
+    assert (is_unlike("Ann", A), is_anothers("Ann", A)) == (False, False)
+
+
+@pytest.mark.parametrize("nudge", [0, 1], ids=["at", "above"])
+def test_a_voice_at_the_threshold(monkeypatch, nudge):
+    """Is it unlike hers, and is it likely his: a threshold itself says no and yes."""
+    voice = (0.5, 0.866, 0.0)
+    edge = _cosine(voice, A)
+    for threshold in ("UNLIKE_SIMILARITY", "LIKELY_SIMILARITY"):
+        monkeypatch.setattr(voice_profiles, threshold, np.nextafter(edge, 2) if nudge else edge)
+
+    save_profiles([_profile("Ann", A)])
+
+    assert (is_unlike("Ann", voice), is_anothers("Boris", voice)) == (nudge == 1, nudge == 0)
