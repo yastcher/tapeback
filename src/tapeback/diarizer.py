@@ -281,13 +281,15 @@ def _find_speaker_for_time(
     *,
     nearest: bool = True,
 ) -> str | None:
-    """Find the pyannote speaker with most overlap for a time range."""
+    """The pyannote speaker whose turn covers the most of a time range; of a word without a
+    length, the first whose turn it lies in."""
     best_speaker = None
     best_overlap = 0.0
 
     for dseg in diarization_segments:
         overlap = max(0.0, min(end, dseg.end) - max(start, dseg.start))
-        if overlap > best_overlap:
+        inside = start == end and dseg.start <= start <= dseg.end
+        if overlap > best_overlap or (inside and best_speaker is None):
             best_overlap = overlap
             best_speaker = dseg.speaker
 

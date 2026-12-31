@@ -1,4 +1,8 @@
-"""Short matched speaker runs still fold on both sides of an anonymous room word."""
+"""Speech nobody is heard in: short matched runs still fold on both sides of an anonymous room word,
+and a phrase without times of words is of the nearest speaker on a call alone.
+"""
+
+import pytest
 
 from tapeback.diarizer import assign_speakers
 from tapeback.models import DiarizationSegment, Segment, Word
@@ -31,3 +35,12 @@ def test_an_unmatched_word_preserves_folding_on_each_side():
         (2.5, 2.7, "Room", "Okay."),
         (2.7, 5.3, "Room 2", "Send the next draft."),
     ]
+
+
+@pytest.mark.parametrize(("room", "label"), [(False, "Speaker 1"), (True, "Room")])
+def test_a_phrase_nobody_is_heard_in_is_of_the_nearest_on_a_call_alone(room, label):
+    turns = [DiarizationSegment("SPEAKER_00", 3.0, 4.0)]
+
+    (said,) = assign_speakers([Segment(0.0, 2.0, "Right.")], turns, room=room)
+
+    assert said.speaker == label
