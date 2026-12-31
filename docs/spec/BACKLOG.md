@@ -318,6 +318,21 @@ the recording. A check made before a stage cannot see a clamp that latches durin
 - Still open: word alignment or speaker labels for cloud text. `gpt-transcribe`
   returns neither, and adding Realtime would not restore them. Use local
   Whisper and pyannote for now.
+- Found 2026-12-27, not planned: `gpt-4o-transcribe-diarize` letters its speakers anew in every
+  upload, and `_stt_openai_chunks` joins them by letter, so ten minutes into a call "Speaker 1"
+  can be somebody else. Voice samples in the request (`known_speaker_references`) would match
+  them, for the two months the model has left.
+- Found 2026-12-27, not planned: `whisper-1` gives the times of words beside its phrases, and
+  tapeback does not read them: `_segments_from_verbose` looks for them inside the phrases, where
+  the API does not put them. They would tell apart two people who share a phrase, but they
+  [stray from the phrases](https://community.openai.com/t/707497) by up to a second and a half,
+  into a pause or another's turn. Read that way, made-up calls lost short answers and swapped
+  lines that the phrases alone keep.
+- Found 2026-12-27, open: on the microphone a phrase without times of words is judged between the
+  middles of its pauses (`filter_mic_segments`), so half of the other side's question counts
+  against a short answer after it, and the answer is dropped as an echo. Cut at the edges of the
+  pauses, it is kept: the user's phrases lost fall from 6 % to 2 % on recorded calls, though a
+  little more echo stays.
 
 ## 12. Found 2026-10-28, while turning warnings into errors
 

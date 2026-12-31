@@ -260,7 +260,6 @@ def process_stereo_file(
 
     want_diarize = diarize and settings.diarize
     room = want_diarize and settings.diarize_mic and bool(mic_segments)
-    diarized = False
     room_turns: list[DiarizationSegment] = []
     if want_diarize and _can_diarize_stereo(settings, room, monitor_silent, on_status):
         if not monitor_silent:
@@ -270,7 +269,6 @@ def process_stereo_file(
                 turns = merge_speakers_by_voice(diarization)
                 names = _known_speakers(turns, diarization, on_status, room=room)
                 monitor_segments = assign_speakers(monitor_segments, turns, names=names)
-            diarized = True
         if room:
             on_status("Diarizing room speakers...")
             with stage_timer("diarize mic", on_status):
@@ -279,10 +277,10 @@ def process_stereo_file(
         mic_segments = assign_speakers(mic_segments, room_turns, room=True)
         info["room_speakers"] = True
 
-    # Remote diarize already set speaker labels; channel fallback only when unset.
-    if not diarized and monitor_segments and monitor_segments[0].speaker is None:
-        monitor_segments = [replace(s, speaker=const.SPEAKER_OTHER) for s in monitor_segments]
-
+    # Nobody told them apart, or the STT model gave some of them no label.
+    monitor_segments = [
+        replace(s, speaker=s.speaker or const.SPEAKER_OTHER) for s in monitor_segments
+    ]
     info["monitor_silent"] = monitor_silent
     merged = merge_channel_segments(mic_segments, monitor_segments, settings.pause_threshold)
     return _with_your_name(merged, settings), info

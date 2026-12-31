@@ -16,6 +16,8 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 - **Words went missing from stereo notes, about one in a hundred:** Whisper gives some words no length, and the silence filter took them for silence. "Not on Friday" could become "not Friday". In a mono recording such a word could stand under the next speaker.
 - A phrase Whisper gave without its words is no longer lost when the same person speaks right before or after it.
+- The speakers a cloud model told apart stay in the note when it gave the beginning of the call no speaker. The whole other side used to become "Other".
+- Speech on the other side that has no speaker is "Other" in the note, when the diarizer hears nobody and when a cloud model leaves a phrase without a label. It had no label at all, and when the diarizer heard nobody its short replies were left out.
 
 ## [0.12.0] — 2026-12-23
 
