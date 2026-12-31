@@ -108,11 +108,15 @@ def interrupt(
     KeyboardInterrupt once `after_recorders` recorders are logged, and polls until then.
     `polls_after` more polls first: the loop then reads what the last recorder wrote."""
     real_sleep = time.sleep
-    deadline = time.monotonic() + WAIT_SECONDS
+    # From the first poll, not from here: a test may import torch in between, for seconds.
+    deadline: list[float] = []
     polls_left = [polls_after]
 
     def _sleep(_seconds: float) -> None:
-        if len(calls()) < after_recorders and time.monotonic() < deadline:
+        deadline[:] = deadline or [time.monotonic() + WAIT_SECONDS]
+        if len(calls()) < after_recorders:
+            if time.monotonic() > deadline[0]:
+                raise TimeoutError(f"{len(calls())} of {after_recorders} recorders have started")
             real_sleep(0.01)
             return
         if polls_left[0]:
