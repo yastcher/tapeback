@@ -50,6 +50,9 @@ class Settings(BaseSettings):
         # default, "forbid", made each foreign key a validation error that printed
         # its value: secrets of an unrelated app ended up in the terminal.
         extra="ignore",
+        # A rule over several settings fails with all of them as its input, and pydantic
+        # quotes that: an API key came out whole.
+        hide_input_in_errors=True,
     )
 
     # Output directory (Obsidian vault or any folder)

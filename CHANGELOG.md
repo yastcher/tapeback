@@ -10,6 +10,9 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 <!-- New entries go HERE, via scripts/changelog_add.py — never under a dated release. -->
 <!-- Subsections in order: Security / Added / Changed / Fixed / Removed / Docs. -->
 
+### Security
+- A setting tapeback refuses is named without the others: the error could print an API key or a token whole.
+
 ## [0.12.0] — 2026-12-23
 
 ### Added
