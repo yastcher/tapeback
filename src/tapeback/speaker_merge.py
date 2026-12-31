@@ -42,14 +42,43 @@ def merge_speakers_by_voice(diarization: Diarization) -> list[DiarizationSegment
     """The segments relabeled: one person split in two made one, each other cluster joined
     to its speaker, kept as a speaker of its own, or dropped. Without the voice of any
     cluster with a fair share, the segments as they came."""
-    voices = {speaker: _unit(vector) for speaker, vector in diarization.voices.items()}
+    label = _labels(diarization)
+    return [
+        DiarizationSegment(speaker=owner, start=seg.start, end=seg.end)
+        for seg in diarization.segments
+        if (owner := label[seg.speaker]) is not None
+    ]
+
+
+def only_speaker(diarization: Diarization) -> str | None:
+    """The speaker merge_speakers_by_voice leaves when nobody else is heard; None when there is a
+    second one, or nobody. A cluster is theirs only when its voice is, and the merge says so: what
+    it gave them by a lesser likeness, or dropped, may be anyone's."""
+    speech = _speech(diarization.segments)
+    voices = _voices(diarization)
+    label = _labels(diarization)
+    main = max(speech, key=speech.__getitem__, default="")
+    others = sum(
+        seconds
+        for cluster, seconds in speech.items()
+        if label[cluster] != label[main]
+        or (cluster != main and not _same_voice(cluster, main, voices))
+    )
+    if others >= MINOR_SPEECH_SHARE * sum(speech.values()):
+        return None
+    return label[main]
+
+
+def _labels(diarization: Diarization) -> dict[str, str | None]:
+    """Each cluster's speaker, by the label of one of their clusters; None for a dropped one."""
+    voices = _voices(diarization)
     speech = _speech(diarization.segments)
     longest = _longest_turn(diarization.segments)
     total = sum(speech.values())
     by_size = sorted(speech, key=lambda s: (-speech[s], s))
     fair = {s for s in by_size if speech[s] >= MINOR_SPEECH_SHARE * total}
     if not any(s in voices for s in fair):
-        return diarization.segments
+        return {s: s for s in speech}
     speakers = [s for s in by_size if s in fair and longest[s] >= MIN_LONGEST_TURN_SECONDS]
     label = _merge_split_speakers(speakers, voices)
     for cluster in by_size:
@@ -57,11 +86,7 @@ def merge_speakers_by_voice(diarization: Diarization) -> list[DiarizationSegment
             label[cluster] = _owner(cluster, speakers, voices, label, fair)
             if label[cluster] == cluster:
                 speakers.append(cluster)
-    return [
-        DiarizationSegment(speaker=owner, start=seg.start, end=seg.end)
-        for seg in diarization.segments
-        if (owner := label[seg.speaker]) is not None
-    ]
+    return label
 
 
 def _merge_split_speakers(
@@ -78,10 +103,7 @@ def _merge_split_speakers(
             (
                 other
                 for other in speakers
-                if label.get(other) == other
-                and speaker in voices
-                and other in voices
-                and float(voices[speaker] @ voices[other]) >= SAME_VOICE_SIMILARITY
+                if label.get(other) == other and _same_voice(speaker, other, voices)
             ),
             None,
         )
@@ -112,6 +134,18 @@ def _owner(
     if others and closest[owner] - max(others) < JOIN_MARGIN:
         return None
     return owner
+
+
+def _same_voice(one: str, other: str, voices: dict[str, np.ndarray]) -> bool:
+    return (
+        one in voices
+        and other in voices
+        and float(voices[one] @ voices[other]) >= SAME_VOICE_SIMILARITY
+    )
+
+
+def _voices(diarization: Diarization) -> dict[str, np.ndarray]:
+    return {cluster: _unit(vector) for cluster, vector in diarization.voices.items()}
 
 
 def _speech(segments: Iterable[DiarizationSegment]) -> dict[str, float]:

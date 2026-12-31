@@ -12,7 +12,7 @@ import pytest
 
 from tapeback import speaker_merge
 from tapeback.models import Diarization, DiarizationSegment
-from tapeback.speaker_merge import merge_speakers_by_voice
+from tapeback.speaker_merge import merge_speakers_by_voice, only_speaker
 
 A = (1.0, 0.0, 0.0)
 B = (0.25, 0.968, 0.0)  # 0.25 to A: a different person
@@ -275,3 +275,55 @@ def test_a_fragment_joins_from_the_margin_over_the_runner_up(monkeypatch, nudge,
     merged = _merge(turns, {"SPEAKER_00": A, "SPEAKER_01": B, "SPEAKER_02": fragment})
 
     assert (("SPEAKER_00", 100.0) in merged) is joined
+
+
+ANN, ANN_AGAIN, LIKE_ANN, BORIS, CLARA, ONE_ANN, OTHER_ANN = (f"SPEAKER_0{n}" for n in range(7))
+HEARD = {
+    ANN: (1.0, 0.0, 0.0),
+    ANN_AGAIN: (0.9, 0.0, 0.436),
+    LIKE_ANN: (0.56, 0.5, 0.661),
+    BORIS: (0.0, 1.0, 0.0),
+    ONE_ANN: (0.974, -0.225, 0.0),  # she is both of these,
+    OTHER_ANN: (0.814, 0.581, 0.0),  # and they are not one: 0.66
+}
+IN_SHORT_TURNS = [(ANN, float(start), start + 8.0) for start in range(0, 48, 8)]
+
+
+@pytest.mark.parametrize(
+    ("turns", "speaker"),
+    [
+        ([], None),
+        ([(ANN, 3.0, 3.0)], None),
+        ([(ANN, 0.0, 1.0)], ANN),
+        ([(BORIS, 0.0, 4.0), (ANN, 4.0, 100.0)], ANN),
+        ([(BORIS, 0.0, 5.0), (ANN, 5.0, 100.0)], None),
+        ([(BORIS, 0.0, 6.0), (ANN, 6.0, 100.0)], None),
+        ([(BORIS, 0.0, 3.0), (ANN, 3.0, 97.0), (CLARA, 97.0, 100.0)], None),
+        ([(BORIS, 0.0, 50.0), (ANN, 50.0, 100.0)], None),
+        ([(LIKE_ANN, 0.0, 4.0), (ANN, 4.0, 100.0)], ANN),
+        ([(LIKE_ANN, 0.0, 8.0), (ANN, 8.0, 100.0)], None),
+        ([(ANN, 0.0, 60.0), (ANN_AGAIN, 60.0, 100.0)], ANN),
+        ([(ANN_AGAIN, 0.0, 9.0), (ANN, 9.0, 21.0), (ANN_AGAIN, 21.0, 30.0)], ANN),
+        ([*IN_SHORT_TURNS, (ONE_ANN, 48.0, 62.0), (OTHER_ANN, 62.0, 74.0)], None),
+    ],
+    ids=[
+        "nobody",
+        "a turn without a length",
+        "one",
+        "a stranger says less than a twentieth",
+        "exactly a twentieth",
+        "more than a twentieth",
+        "two strangers, more than a twentieth together, one without a voice",
+        "two as much",
+        "a voice a little like hers, less than a twentieth",
+        "a voice a little like hers, more than that",
+        "one person split in two",
+        "one person split in two, the larger part in short turns",
+        "a voice like two others the merge keeps apart",
+    ],
+)
+def test_the_only_speaker_has_all_the_speech_but_a_fragment(turns, speaker):
+    """Whoever the merge joined to a speaker without being sure, or left out, may be a stranger."""
+    heard = Diarization([DiarizationSegment(*turn) for turn in turns], HEARD)
+
+    assert only_speaker(heard) == speaker
