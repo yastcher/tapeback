@@ -758,9 +758,10 @@ a transcript looks wrong and you need to know which configuration produced it, o
 run died and the terminal is long gone. Credentials are never recorded — the stored
 settings are an explicit allow-list. Disable with `TAPEBACK_RUN_LOG=false`.
 
-A recording that failed to process stays in `~/.local/state/tapeback/sessions/<name>/`,
-next to `monitor.log` and `mic.log`: what each `parecord` said while it recorded, a
-missing or busy device for one. A restarted recorder logs to `mic.1.log`, `mic.2.log`…
+A recording that failed to process stays in `~/.local/state/tapeback/sessions/<name>/`
+until you delete it, next to `monitor.log` and `mic.log`: what each `parecord` said while it
+recorded, a missing or busy device for one. A restarted recorder logs to `mic.1.log`,
+`mic.2.log`… The next recording of the same name leaves it alone and records into `<name>_1/`.
 To make its note after all, give the file named after `Audio saved:` to `tapeback process`, and
 `--with` again: the file does not keep the name.
 If FFmpeg fails to merge the channels, the terminal and run record include its first

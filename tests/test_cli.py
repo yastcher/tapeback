@@ -554,7 +554,7 @@ def test_tray_missing_dependency(runner):
 def test_start_prints_remote_stt_notice(runner, vault_env):
     settings = Settings(vault_path=vault_env, stt_backend="openai")
     recorder = MagicMock()
-    recorder.start.return_value = "remote-notice"
+    recorder.start.return_value = create_session_file(vault_env / "session.json")
     recorder.is_recording.side_effect = [True, False, False]
 
     with (
@@ -574,7 +574,7 @@ def test_start_prints_remote_stt_notice(runner, vault_env):
 def test_start_remote_stt_notice_mentions_live_upload(runner, vault_env):
     settings = Settings(vault_path=vault_env, stt_backend="openai", live=True)
     recorder = MagicMock()
-    recorder.start.return_value = "remote-live"
+    recorder.start.return_value = create_session_file(vault_env / "session.json")
     recorder.is_recording.side_effect = [True, False, False]
     live = MagicMock()
     live.live_md_path = vault_env / "live.md"
@@ -598,7 +598,7 @@ def test_start_remote_stt_notice_mentions_live_upload(runner, vault_env):
 def test_start_local_backend_has_no_remote_stt_notice(runner, vault_env):
     settings = Settings(vault_path=vault_env, stt_backend="local")
     recorder = MagicMock()
-    recorder.start.return_value = "local-silent"
+    recorder.start.return_value = create_session_file(vault_env / "session.json")
     recorder.is_recording.side_effect = [True, False, False]
 
     with (

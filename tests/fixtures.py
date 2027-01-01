@@ -935,7 +935,7 @@ def create_session_file(session_file, pids=(99998, 99999), wav_dir=None, **overr
     """Write a session.json of one recorder per channel, (monitor, mic), and kwargs."""
     wav_dir = wav_dir or Path("/run/user/1000/tapeback/test_session")
     data = {
-        "session_name": "test_session",
+        "session_name": wav_dir.name,
         "started_at": "2026-03-17T14:30:00",
         "clock": 1773757800.0,
         "owner": os.getpid(),

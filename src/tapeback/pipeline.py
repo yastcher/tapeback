@@ -98,7 +98,7 @@ def stop_and_process(
         names = {"your_name": session["your_name"], "other_name": session["other_name"]}
         settings = settings.model_copy(update=names)
     output_dir = _session.directory(session)
-    session_name = output_dir.name
+    session_name = session["session_name"]
 
     with (
         _says_where_the_audio_stays(output_dir),
@@ -134,7 +134,7 @@ def stop_and_process(
         md_path = _save_note(markdown, info, settings, session_name, report)
 
         if live_transcriber is not None:
-            remove_live_markdown(settings, session_name)
+            remove_live_markdown(settings, output_dir.name)
 
         if do_summarize:
             _maybe_summarize(md_path, settings, report)

@@ -77,10 +77,11 @@ def test_start_creates_session_file(tmp_path, settings):
         patch("tapeback.recorder.shutil.which", return_value="/usr/bin/parecord"),
         patch("tapeback.recorder.os.posix_spawnp", side_effect=[12345, 12346]),
     ):
-        assert recorder.start(tokyo, session_name="test_session") == "test_session"
+        session = recorder.start(tokyo, session_name="test_session")
 
+    assert json.loads(recorder.session_file.read_text()) == session
     directory = session_dir(tokyo, "test_session")
-    assert json.loads(recorder.session_file.read_text()) == {
+    assert session == {
         "session_name": "test_session",
         "started_at": "2026-12-14T15:16:23+09:00",
         "clock": 1797228983.0,

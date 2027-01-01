@@ -109,7 +109,7 @@ def test_on_start_ignored_when_processing(tray_app):
 
 def test_do_start_success(tray_app):
     tray_app._state = TrayState.RECORDING
-    tray_app._recorder.start.return_value = "2026-05-21_10-00-00"
+    tray_app._recorder.start.return_value = {"session_name": "2026-05-21_10-00-00"}
     # detect_devices probes pactl on the host; mock it so the test is hermetic
     # (CI runners and minimal containers don't ship pulseaudio-utils).
     with patch("tapeback.tray.detect_devices"):

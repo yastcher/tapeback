@@ -9,7 +9,7 @@ from typing import get_args
 
 import click
 
-from tapeback import _stt_caps, const
+from tapeback import _session, _stt_caps, const
 from tapeback._llama_server import find_binary, model_name
 from tapeback._llm import ENDPOINT, LOCAL, endpoint_address, has_api_key
 from tapeback._monitor_watch import MonitorWatch
@@ -23,7 +23,6 @@ from tapeback.recorder import (
     Recorder,
     RecordingTooShort,
     detect_devices,
-    session_dir,
 )
 from tapeback.settings import LLMProvider, Settings, SummaryTemplate, get_settings
 
@@ -164,10 +163,10 @@ def start(
     recorder = Recorder()
 
     monitor, mic = detect_devices(settings)
-    session_name = recorder.start(settings, session_name=name)
-    session_path = session_dir(settings, session_name)
+    session = recorder.start(settings, session_name=name)
+    session_path = _session.directory(session)
 
-    click.echo(f"Recording started: {session_name}", err=True)
+    click.echo(f"Recording started: {session['session_name']}", err=True)
     click.echo(f"Monitor: {monitor}", err=True)
     click.echo(f"Mic: {mic}", err=True)
 
@@ -178,7 +177,7 @@ def start(
 
         mic_path = session_path / const.FILE_MIC
         monitor_path = session_path / const.FILE_MONITOR
-        live_transcriber = LiveTranscriber(settings, session_name, mic_path, monitor_path)
+        live_transcriber = LiveTranscriber(settings, session_path.name, mic_path, monitor_path)
         live_transcriber.start()
         click.echo(f"Live transcript: {live_transcriber.live_md_path}", err=True)
 
@@ -228,10 +227,16 @@ def start(
         click.echo(str(failed), err=True)
         sys.exit(1)
     except KeyboardInterrupt:
-        click.echo(
-            f"\nAborted during processing. Audio files kept in {session_path}/",
-            err=True,
-        )
+        _echo_aborted(recorder, session_path)
+
+
+def _echo_aborted(recorder: Recorder, directory: Path) -> None:
+    left = _session.read_session(recorder.session_file)
+    if left is not None and _session.directory(left) == directory:
+        said = "Aborted. The recording is not finished: run 'tapeback stop' to make its note."
+    else:
+        said = f"Aborted during processing. Audio files kept in {directory}/"
+    click.echo(f"\n{said}", err=True)
 
 
 @cli.command()
@@ -243,15 +248,20 @@ def stop() -> None:
     """
     settings = get_settings()
     recorder = Recorder()
-
-    _echo_remote_stt_notice(settings)
-
-    from tapeback.pipeline import stop_and_process
+    session = recorder.get_session_info()
 
     try:
+        _echo_remote_stt_notice(settings)
+
+        from tapeback.pipeline import stop_and_process
+
         stop_and_process(recorder, settings, on_status=_echo_status)
     except (RecordingTooShort, ProcessingFailed) as failed:
         click.echo(str(failed), err=True)
+        sys.exit(1)
+    except KeyboardInterrupt:
+        if session:
+            _echo_aborted(recorder, _session.directory(session))
         sys.exit(1)
 
 

@@ -214,8 +214,8 @@ class TrayApp:
     def _do_start(self) -> None:
         try:
             detect_devices(self._settings)
-            session_name = self._recorder.start(self._settings)
-            logger.info("Recording started: %s", session_name)
+            session = self._recorder.start(self._settings)
+            logger.info("Recording started: %s", session["session_name"])
         except Exception:
             logger.exception("Failed to start recording")
             self._update_state_threadsafe(TrayState.IDLE)

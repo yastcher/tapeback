@@ -11,5 +11,6 @@
 - Sound stands where it was heard (2026-12-31): the watch notes in the session when it came to each recorder, and when it came again after a break, and the merge lays every take by that. Until then the takes recording at the stop were laid to end together, which took a side whose sound had ended early for one whose sound came late. Gaps are padded with silence and named in the note up to the stop, including the tail of a channel whose recorder could not be restarted.
 - Recorders found dead at stop are not a gap: a Ctrl+C ends them itself.
 - A recorder that runs and gets nothing from the sound server is told of, not replaced (2026-12-31): another one heard no more in any case measured, and what the server still holds for the first would be lost with it.
+- Every session gets a directory of its own (2026-12-31), numbered when an earlier one of that name is still kept, since what is in it may be all there is of that call. The note keeps the name it was given.
 
 **Consequences.** `session.json` changes while a recording runs and is written atomically; a channel can be several files; merging pads instead of trimming. Proven by the flow tests that name this ADR (`tests/regressions/`, a recorder that dies mid-recording, and one that gets no sound).

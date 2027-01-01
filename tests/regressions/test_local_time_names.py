@@ -37,7 +37,7 @@ def test_session_is_named_in_the_meetings_local_time(
     recorder = Recorder(state_dir=tmp_path / "state", clock=lambda: _INSTANT)
 
     try:
-        assert recorder.start(settings) == name
+        assert recorder.start(settings)["session_name"] == name
         assert json.loads(recorder.session_file.read_text())["started_at"] == started_at
     finally:
         recorder.stop()

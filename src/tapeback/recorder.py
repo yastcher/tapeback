@@ -113,6 +113,18 @@ def session_dir(settings: Settings, session_name: str) -> Path:
     return session_root(settings) / session_name
 
 
+def _new_session_dir(settings: Settings, session_name: str) -> Path:
+    """A directory for this session alone, numbered when an earlier one of that name has left
+    its audio: no note was made of it, so it may be all there is of that call (ADR-022)."""
+    directory = first = session_dir(settings, session_name)
+    again = 0
+    while directory.exists():
+        again += 1
+        directory = first.with_name(f"{session_name}_{again}")
+    ensure_private_dir(directory)
+    return directory
+
+
 def validate_session_name(session_name: str) -> None:
     """Reject session names that could traverse the filesystem.
 
@@ -281,12 +293,12 @@ class Recorder:
         """What the seconds of a recording are counted by, in any process of this machine."""
         return self._ticks()
 
-    def start(self, settings: Settings, session_name: str | None = None) -> str:
+    def start(self, settings: Settings, session_name: str | None = None) -> SessionData:
         """Start two parecord subprocesses for monitor and mic recording.
 
         Creates a private session directory (see `session_root`) holding monitor.wav
         and mic.wav, and the takes of recorders restarted later.
-        Saves state to session.json. Returns session_name.
+        Saves the session to session.json and returns it.
         """
         if self.is_recording():
             raise RuntimeError(
@@ -305,8 +317,7 @@ class Recorder:
         else:
             validate_session_name(session_name)
 
-        directory = session_dir(settings, session_name)
-        ensure_private_dir(directory)
+        directory = _new_session_dir(settings, session_name)
 
         devices: dict[_session.Channel, str] = {"monitor": monitor_source, "mic": mic_source}
         self._state_dir.mkdir(parents=True, exist_ok=True)
@@ -334,7 +345,7 @@ class Recorder:
             with _session.locked(self._lock_file):
                 _session.write_session(self._session_file, session)
 
-        return session_name
+        return session
 
     def stop(self) -> SessionData:
         """Claim the session, stop its recorders (SIGTERM, then SIGKILL after 5 s) and
