@@ -6,6 +6,7 @@
 
 **Decision.**
 - Only a stop ends a session: `stop()` claims it under a lock, stops its recorders and removes `session.json`; nothing that reads the session changes it, and its audio stays in the session directory until it is processed.
+- One recording at a time: a start looks for another under the lock it writes its session under (2027-01-01), or two started at once would both record, and a stop would end one.
 - A stop signals only a process that records into the session's own file, since a session outlives its recorders, a reboot included; a claim left by a stop that has died is void.
 - A recorder that dies during a recording is restarted into a new take of its channel, and so are both when both die; only a stop ends a recording. Only the process that started the session restarts.
 - Sound stands where it was heard (2026-12-31): the watch notes in the session when it came to each recorder, and when it came again after a break, and the merge lays every take by that. Until then the takes recording at the stop were laid to end together, which took a side whose sound had ended early for one whose sound came late. Gaps are padded with silence and named in the note up to the stop, including the tail of a channel whose recorder could not be restarted.

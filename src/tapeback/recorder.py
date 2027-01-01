@@ -300,11 +300,7 @@ class Recorder:
         and mic.wav, and the takes of recorders restarted later.
         Saves the session to session.json and returns it.
         """
-        if self.is_recording():
-            raise RuntimeError(
-                "Recording already in progress. Run 'tapeback stop' to finish it first."
-            )
-
+        self._refuse_while_recording()
         if not shutil.which("parecord"):
             raise RuntimeError("parecord not found. Install: sudo apt install pulseaudio-utils")
 
@@ -317,11 +313,12 @@ class Recorder:
         else:
             validate_session_name(session_name)
 
-        directory = _new_session_dir(settings, session_name)
-
         devices: dict[_session.Channel, str] = {"monitor": monitor_source, "mic": mic_source}
         self._state_dir.mkdir(parents=True, exist_ok=True)
-        with _session.interrupts_held():
+        with _session.interrupts_held(), _session.locked(self._lock_file):
+            # Another one may have started while this one looked for the devices.
+            self._refuse_while_recording()
+            directory = _new_session_dir(settings, session_name)
             ticks = self.ticks()
             takes: dict[_session.Channel, list[_session.Take]] = {}
             for channel in _session.CHANNELS:
@@ -342,10 +339,15 @@ class Recorder:
             }
             if not settings.diarize or settings.diarize_mic:
                 session.update(diarize=settings.diarize, diarize_mic=settings.diarize_mic)
-            with _session.locked(self._lock_file):
-                _session.write_session(self._session_file, session)
+            _session.write_session(self._session_file, session)
 
         return session
+
+    def _refuse_while_recording(self) -> None:
+        if self.is_recording():
+            raise RuntimeError(
+                "Recording already in progress. Run 'tapeback stop' to finish it first."
+            )
 
     def stop(self) -> SessionData:
         """Claim the session, stop its recorders (SIGTERM, then SIGKILL after 5 s) and
