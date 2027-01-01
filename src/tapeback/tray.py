@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+import os
 import threading
 from collections.abc import Callable
 from enum import Enum, auto
@@ -89,7 +90,7 @@ class TrayApp:
         self._sni: StatusNotifierItem | None = None
         self._menu: DBusMenu | None = None
         self._bus: MessageBus | None = None
-        # Made for the recording in progress; on one the tray adopted it restarts nothing.
+        # Of the recording this tray has started; none of one it adopted.
         self._watch: RecorderWatch | None = None
 
     def run(self) -> None:
@@ -171,7 +172,10 @@ class TrayApp:
         if self._state != TrayState.RECORDING:
             return
         if self._watch is None:
-            self._watch = RecorderWatch(self._recorder, self._settings)
+            session = self._recorder.get_session_info()
+            if session is None or session["owner"] != os.getpid():
+                return
+            self._watch = RecorderWatch(self._recorder.of(session), self._settings)
         before = self._watch.lost
         for line in self._watch.poll():
             logger.warning("%s", line)
@@ -230,7 +234,7 @@ class TrayApp:
     def _do_stop_and_process(self) -> None:
         try:
             md_path = stop_and_process(
-                self._recorder,
+                self._recorder.of(self._recorder.session_to_stop()),
                 self._settings,
                 on_status=lambda msg: logger.info(msg),
             )
@@ -259,15 +263,24 @@ class TrayApp:
         with self._lock:
             if self._state == TrayState.RECORDING:
                 try:
-                    session = self._recorder.stop()
-                    logger.info(
-                        "Recording stopped on quit, files preserved in %s/",
-                        _session.directory(session),
-                    )
+                    self._end_recording()
                 except Exception:
                     logger.exception("Error stopping recording on quit")
         if self._stopped is not None and self._loop is not None:
             self._loop.call_soon_threadsafe(self._stopped.set)
+
+    def _end_recording(self) -> None:
+        """Without a note: the tray is quitting. One that another process runs goes on."""
+        session = self._recorder.get_session_info()
+        if session is None:
+            return
+        owner = session["owner"]  # 0: an older tapeback did not say
+        if owner not in (0, os.getpid()) and _session.process_running(owner):
+            return
+        stopped = self._recorder.of(session).stop()
+        logger.info(
+            "Recording stopped on quit, files preserved in %s/", _session.directory(stopped)
+        )
 
 
 def _warn_if_tray_host_missing(env: TrayEnv) -> None:

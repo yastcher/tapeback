@@ -6,10 +6,12 @@ call, and uploaded it if set to; Ctrl+C in the old terminal ended the new call; 
 one had to note of its recorders, or a recorder it restarted, went into the new session.
 """
 
+import errno
 import json
 import os
 import shutil
 import signal
+import subprocess
 import threading
 import time
 from collections.abc import Callable
@@ -31,7 +33,7 @@ from tapeback.recorder import NoActiveRecording, Recorder
 from tapeback.settings import Settings
 from tests.fake_openai import reply, stt_endpoint
 from tests.fake_parecord import Calls, gone, wait_until
-from tests.fixtures import create_mono_wav_segments
+from tests.fixtures import create_mono_wav_segments, requires_dbus_next
 
 RATE = 48000
 # In which a live transcript that reads once a second does so twice.
@@ -139,6 +141,14 @@ def first_terminal(runner, monkeypatch):
 
 def _ctrl_c() -> None:
     raise KeyboardInterrupt
+
+
+def _rewritten_as_before_takes(session_file: Path) -> None:
+    session = json.loads(session_file.read_text())
+    before = {name: session[name] for name in ("session_name", "started_at")}
+    for channel, (take,) in session["takes"].items():
+        before |= {f"pid_{channel}": take["pid"], f"{channel}_path": take["path"]}
+    session_file.write_text(json.dumps(before))
 
 
 def test_a_recording_stopped_elsewhere_neither_hears_the_next_one_nor_ends_it(
@@ -262,3 +272,91 @@ def test_a_stop_with_nothing_to_stop_does_not_look_again(runner, recording_start
     stops.assert_not_called()
     assert isinstance(result.exception, NoActiveRecording)
     assert str(result.exception) == said
+
+
+@pytest.fixture
+def tray(recordings, tray_app):
+    """A tray that has begun the first recording."""
+    tray_app._recorder = Recorder()
+    tray_app._state = type(tray_app._state).RECORDING
+    tray_app._do_start()
+    recordings.first_has_begun()
+    return tray_app
+
+
+@requires_dbus_next
+def test_a_tray_whose_recording_was_stopped_elsewhere_leaves_the_next_one_alone(
+    recordings, overtaken, tray
+):
+    recordings.first_gets_sound()
+    overtaken()
+
+    tray._poll_recorders()
+    tray._poll_recorders()
+    tray._on_quit()
+
+    recordings.next_goes_on()
+
+
+@requires_dbus_next
+@pytest.mark.parametrize("menu", ["_do_stop_and_process", "_on_quit"])
+def test_a_tray_too_late_to_end_its_recording_does_not_end_the_next(
+    recordings, overtaken, tray, menu
+):
+    overtaken()
+
+    getattr(tray, menu)()
+
+    recordings.next_goes_on()
+
+
+@pytest.fixture
+def quit_a_tray_that_found_it(tray_app):
+    def quit_it() -> None:
+        tray_app._recorder = Recorder()
+        tray_app._state = type(tray_app._state).RECORDING
+        tray_app._poll_recorders()
+        tray_app._on_quit()
+
+    return quit_it
+
+
+@requires_dbus_next
+def test_quitting_a_tray_leaves_a_recording_that_runs_in_a_terminal(
+    recordings, recording_started, quit_a_tray_that_found_it
+):
+    recording_started("first")
+    recordings.next_begins("daily")
+
+    quit_a_tray_that_found_it()
+
+    recordings.next_goes_on()
+
+
+@requires_dbus_next
+@pytest.mark.parametrize("its_pid", ["nobody's", "another user's", "not told"])
+def test_quitting_a_tray_ends_a_recording_nobody_watches(
+    fake_parecord, recording_started, quit_a_tray_that_found_it, monkeypatch, its_pid
+):
+    """Its terminal was closed: left alone, the microphone would be recorded with nothing to show
+    for it. After a restart of the machine the pid may be anybody's, and a tapeback older than
+    ADR-022 did not tell it."""
+    closed = subprocess.Popen(["true"])
+    closed.wait()
+    with patch("os.getpid", return_value=closed.pid):
+        recording_started("daily")
+    if its_pid == "not told":
+        _rewritten_as_before_takes(Recorder().session_file)
+    signals = os.kill
+
+    def kill(pid: int, signum: int) -> None:
+        if pid == closed.pid and its_pid == "another user's":
+            raise PermissionError(errno.EPERM, "Operation not permitted")
+        signals(pid, signum)
+
+    monkeypatch.setattr(os, "kill", kill)
+
+    quit_a_tray_that_found_it()
+
+    assert Recorder().get_session_info() is None
+    assert [gone(call.pid) for call in fake_parecord()] == [True, True]

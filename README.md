@@ -810,7 +810,7 @@ silence, and says so above the transcript:
 Only a stop ends a recording: Ctrl+C, `tapeback stop` or the tray. When both recorders
 stop at once, both are restarted. The tray shows `the microphone is not being recorded`
 in its tooltip; a tray that finds a recording another process started leaves its
-recorders to that process.
+recorders to that process, and quitting it does not end a recording whose process runs.
 
 ### Transcription is suddenly very slow, and the GPU is not even hot
 

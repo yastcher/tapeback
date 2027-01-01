@@ -180,7 +180,7 @@ def process_running(pid: int) -> bool:
     """
     try:
         os.kill(pid, 0)
-    except ProcessLookupError:
+    except (ProcessLookupError, PermissionError):  # gone, or its pid is another user's by now
         return False
     if not is_zombie(pid):
         return True

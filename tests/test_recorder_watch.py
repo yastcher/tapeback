@@ -68,7 +68,9 @@ def watched(recording_started, vault_env, monkeypatch):
         monkeypatch.setenv("FAKE_PARECORD_DIE", dying)
         clock = _Clock()
         recording_started("meeting", clock)
-        recorder = Recorder(clock=clock)
+        session = _session.read_session(Recorder().session_file)
+        assert session is not None
+        recorder = Recorder(clock=clock).of(session)
         watch = RecorderWatch(recorder, Settings(vault_path=vault_env))
         return SimpleNamespace(watch=watch, clock=clock, recorder=recorder)
 
@@ -389,24 +391,6 @@ def test_a_stop_that_claims_the_session_first_finds_it_as_it_was(deaf_mic, monke
     assert "heard" not in _takes(it, "mic")[-1]
 
 
-def test_a_watch_in_a_process_that_did_not_start_the_recording_restarts_nothing(
-    watched, fake_parecord
-):
-    """The tray adopts a session it finds at startup; the `tapeback start` that owns it
-    is the one to restart its recorders, or two processes would."""
-    it = watched("fake.mic.0")
-    session = json.loads(it.recorder.session_file.read_text())
-    it.recorder.session_file.write_text(json.dumps({**session, "owner": os.getppid()}))
-    adopted = it.recorder.session_file.read_bytes()
-
-    assert it.watch.poll() == []
-    it.clock.now += 60.0
-    assert it.watch.poll() == []
-    assert it.watch.lost == []
-    assert len(fake_parecord()) == 2
-    assert it.recorder.session_file.read_bytes() == adopted
-
-
 def test_a_stop_that_claims_the_session_during_the_wait_gets_no_new_recorder(
     watched, fake_parecord
 ):
@@ -486,9 +470,11 @@ def test_the_tray_restarts_a_recorder_of_its_own_recording_and_its_tooltip_says_
 def test_a_tray_that_adopted_a_recording_restarts_none_of_its_recorders(
     tray_app, watched, fake_parecord
 ):
+    """The `tapeback start` that owns it is the one to restart them, or two processes would."""
     it = watched("fake.mic.0")
     session = json.loads(it.recorder.session_file.read_text())
     it.recorder.session_file.write_text(json.dumps({**session, "owner": os.getppid()}))
+    adopted = it.recorder.session_file.read_bytes()
     tray_app._recorder = it.recorder
     tray_app._state = type(tray_app._state).RECORDING
 
@@ -498,3 +484,4 @@ def test_a_tray_that_adopted_a_recording_restarts_none_of_its_recorders(
 
     assert tray_app._tooltip_text() == "Recording (meeting)"
     assert len(fake_parecord()) == 2
+    assert it.recorder.session_file.read_bytes() == adopted

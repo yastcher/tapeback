@@ -32,6 +32,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A note links its own recording when the vault already had one of that name; it used to link the other meeting's.
 - The speakers a cloud model told apart stay in the note when it gave the beginning of the call no speaker. The whole other side used to become "Other".
 - Speech on the other side that has no speaker is "Other" in the note, when the diarizer hears nobody and when a cloud model leaves a phrase without a label. It had no label at all, and when the diarizer heard nobody its short replies were left out.
+- Quitting the tray no longer ends a recording that runs in a terminal.
 
 ## [0.12.0] — 2026-12-23
 

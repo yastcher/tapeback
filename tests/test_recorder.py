@@ -11,7 +11,7 @@ import pytest
 
 from tapeback import _session
 from tapeback._session import read_session
-from tapeback.recorder import Recorder, detect_devices, session_dir
+from tapeback.recorder import NoActiveRecording, Recorder, detect_devices, session_dir
 from tapeback.settings import Settings
 from tests.fake_parecord import gone, wait_until
 
@@ -211,6 +211,11 @@ def test_no_recorder_is_started_under_a_stop_that_has_claimed_the_session(
 
     assert recorder.restart("mic") is None
     assert len(fake_parecord()) == 2
+
+
+def test_a_stop_where_nothing_was_ever_recorded_says_so(tmp_path):
+    with pytest.raises(NoActiveRecording, match=r"^No recording in progress\.$"):
+        Recorder(state_dir=tmp_path / "no state yet").stop()
 
 
 def test_a_stop_says_nothing_of_when_to_a_session_an_older_tapeback_wrote(recording_started):
