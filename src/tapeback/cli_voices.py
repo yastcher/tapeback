@@ -75,14 +75,12 @@ def learn(note: Path, renames: tuple[str, ...]) -> None:
     from tapeback.vault import read_note, replace_note
     from tapeback.voice_profiles import (
         add_samples,
-        is_unlike,
         load_profiles,
         note_recording,
         note_speakers,
         rename_speakers,
         save_profiles,
-        voices_for_names,
-        worth_learning,
+        voices_to_learn,
     )
 
     settings = get_settings()
@@ -101,28 +99,7 @@ def learn(note: Path, renames: tuple[str, ...]) -> None:
         there, echoes = voices_of_recording(settings.vault_path / recording, settings, _status)
     except SpeakersUnknown as exc:
         raise click.ClickException(f"The speakers are not told apart: {exc}.") from exc
-    lines = {
-        label: spans
-        for label, spans in note_speakers(
-            renamed, max((turn.end for turn in there.segments), default=0.0)
-        ).items()
-        if not is_room_label(label) and label not in own
-    }
-    named = {label for label in lines if label in names}
-    heard, missed = voices_for_names(
-        {label: lines[label] for label in named},
-        [turn for turn in there.segments if turn.speaker not in echoes],
-        there.voices,
-        others={label: lines[label] for label in lines.keys() - named},
-    )
-    # A voice is made of every turn there was, the echo's among them.
-    found, scraps = worth_learning(heard, there.segments)
-    for name in [n for n, label in found.items() if is_unlike(n, there.voices[label])]:
-        del found[name]
-        missed[name] = (
-            "their voice is nothing like the one known by that name. Give another person another "
-            "name; if the voice known is the wrong one, `tapeback voices forget` it first"
-        )
+    found, missed = voices_to_learn(renamed, there, echoes, own, names)
     samples = {
         name: VoiceSample(vector=there.voices[label], session=note.stem, speaker=label)
         for name, label in found.items()
@@ -133,7 +110,7 @@ def learn(note: Path, renames: tuple[str, ...]) -> None:
         replace_note(note, renamed, settings)
     for name in sorted(found):
         click.echo(f"Learned {name}'s voice.")
-    for name, why in sorted((missed | scraps).items()):
+    for name, why in sorted(missed.items()):
         click.echo(f"Not learned, {name}: {why}.", err=True)
     if not found:
         raise click.ClickException("No voice learned.")

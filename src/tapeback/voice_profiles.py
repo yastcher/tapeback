@@ -19,7 +19,7 @@ import os
 import re
 import uuid
 from collections import defaultdict
-from collections.abc import Iterable, Mapping
+from collections.abc import Container, Iterable, Mapping
 from dataclasses import replace
 from pathlib import Path
 
@@ -27,9 +27,9 @@ import numpy as np
 
 from tapeback import const
 from tapeback._errors import TapebackError
-from tapeback._speaker_name import speaker_name_problem
+from tapeback._speaker_name import is_room_label, speaker_name_problem
 from tapeback.formatter import SPEAKER_LINE
-from tapeback.models import DiarizationSegment, VoiceProfile, VoiceSample
+from tapeback.models import Diarization, DiarizationSegment, VoiceProfile, VoiceSample
 from tapeback.recorder import ensure_private_dir
 from tapeback.speaker_merge import unit, voice_pieces
 
@@ -233,6 +233,40 @@ def rename_speakers(markdown: str, renames: Mapping[str, str]) -> str:
         # A function, not a template: a name is put in as it is, backslashes and all.
         markdown = whole.sub(lambda _match, name=name: name, markdown)
     return markdown
+
+
+def voices_to_learn(
+    markdown: str,
+    there: Diarization,
+    echoes: Container[str],
+    own: list[str],
+    names: Container[str],
+) -> tuple[dict[str, str], dict[str, str]]:
+    """The people a note names whose voices its recording gives to remember: (name -> the
+    diarizer's label, name -> why not theirs). `own` are the names of the user's side, `names` the
+    people among the rest."""
+    end = max((turn.end for turn in there.segments), default=0.0)
+    lines = {
+        label: spans
+        for label, spans in note_speakers(markdown, end).items()
+        if not is_room_label(label) and label not in own
+    }
+    named = {label for label in lines if label in names}
+    heard, missed = voices_for_names(
+        {label: lines[label] for label in named},
+        [turn for turn in there.segments if turn.speaker not in echoes],
+        there.voices,
+        others={label: lines[label] for label in lines.keys() - named},
+    )
+    # A voice is made of every turn there was, the echo's among them.
+    found, scraps = worth_learning(heard, there.segments)
+    for name in [n for n, label in found.items() if is_unlike(n, there.voices[label])]:
+        del found[name]
+        missed[name] = (
+            "their voice is nothing like the one known by that name. Give another person another "
+            "name; if the voice known is the wrong one, `tapeback voices forget` it first"
+        )
+    return found, missed | scraps
 
 
 def voices_for_names(
