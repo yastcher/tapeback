@@ -138,8 +138,7 @@ def stop_and_process(
 
         md_path = save_note(session_name, audio_dest, transcript, settings, report, gaps)
 
-        if live_transcriber is not None:
-            remove_live_markdown(settings, output_dir.name)
+        remove_live_markdown(settings, output_dir.name)  # whichever process has written it
 
         _maybe_summarize(md_path, settings, report)
 
@@ -462,10 +461,14 @@ def _diarize(settings: Settings, audio_path: Path, on_status: StatusCallback) ->
     pyannote's pipeline is garbage as soon as its run returns, but torch's caching allocator
     keeps its memory until asked. A long-lived process, the tray, would sit on it, and the
     next recording's Whisper would find too little VRAM and fall back to the CPU.
+
+    Ctrl+C here ends the diarization, not the note: its words are there by then.
     """
     try:
         with sample_gpu(on_status, enabled=_gpu_telemetry_enabled(settings)):
             return find_speakers(settings, audio_path, on_status)
+    except KeyboardInterrupt as pressed:
+        raise SpeakersUnknown("stopped with Ctrl+C") from pressed
     finally:
         free_gpu_memory()
 

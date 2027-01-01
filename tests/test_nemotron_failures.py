@@ -152,6 +152,30 @@ def test_whatever_breaks_the_engine_the_note_is_written(
     assert f"Warning: speakers are not told apart: {why}." in result.output
 
 
+@pytest.mark.usefixtures("nemotron")
+def test_ctrl_c_while_the_speakers_are_told_apart_leaves_the_words(
+    runner, vault_env, tmp_path, monkeypatch
+):
+    """They are all there by then, and an hour's speakers take a processor three minutes more."""
+    read, ctrl_c = json.loads, iter([KeyboardInterrupt()])
+
+    def loads(line, **options):
+        if b"device" in line:
+            for pressed in ctrl_c:
+                raise pressed
+        return read(line, **options)
+
+    monkeypatch.setattr("tapeback._engine.json.loads", loads)
+
+    result = process(runner, two_people(tmp_path), [MINE], CALL)
+
+    assert next(ctrl_c, None) is None
+    said = "speakers are not told apart: stopped with Ctrl+C."
+    assert f"Warning: {said}" in result.output.splitlines()
+    assert lines(vault_env) == WITHOUT_SPEAKERS
+    assert f"\n> [!warning] The {said} To try again, run " in note(vault_env)
+
+
 @pytest.mark.parametrize("channels", [1, 2], ids=["mono", "stereo"])
 @pytest.mark.parametrize(
     "needs",

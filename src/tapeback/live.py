@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import math
 import struct
 import sys
@@ -178,6 +179,7 @@ class LiveTranscriber:
         self._segments: list[Segment] = []
 
         self._stop_event = threading.Event()
+        self._over = False
         self._thread = threading.Thread(
             target=self._transcription_loop,
             name="live-transcriber",
@@ -209,9 +211,12 @@ class LiveTranscriber:
         self._thread.start()
 
     def stop(self) -> None:
-        """Stop the background thread, process final chunk, free GPU memory."""
+        """End the background thread once it has heard the last piece, or at another Ctrl+C: the
+        finished note needs none of it. Free GPU memory."""
         self._stop_event.set()
-        self._thread.join(timeout=120)
+        with contextlib.suppress(KeyboardInterrupt):
+            self._thread.join(timeout=120)
+        self._over = True
 
         # Free GPU memory so the full pipeline can use it (no-op for remote STT).
         if self._transcriber is not None:
@@ -229,8 +234,8 @@ class LiveTranscriber:
 
     def _say(self, line: str) -> None:
         """To the terminal, once: with every piece it would be the same. How far a piece has got is
-        nobody's business while the call goes on."""
-        if line not in self._said and not is_stage_progress(line):
+        nobody's business while the call goes on, nor anything of the draft after it."""
+        if line not in self._said and not is_stage_progress(line) and not self._over:
             self._said.add(line)
             print(line, file=sys.stderr)
 
@@ -280,7 +285,7 @@ class LiveTranscriber:
         report = self._say if self._transcriber is None else _unheard
         transcriber = self._ensure_transcriber()
         for channel, reader, pcm in chunks:
-            if pcm is None:
+            if pcm is None or self._over:
                 continue
             heard, heard_to = self._transcribe_chunk(
                 transcriber, pcm, reader, overlap_bytes, report, is_mic=channel == "mic"
@@ -380,7 +385,10 @@ class LiveTranscriber:
             wf.writeframes(samples_16k.tobytes())
 
     def _write_live_markdown(self) -> None:
-        """Write (or overwrite) the live markdown file in the vault."""
+        """Write (or overwrite) the live markdown file in the vault, until the finished note takes
+        its place."""
+        if self._over:
+            return
         markdown = format_live_markdown(
             self._segments,
             self._session_name,

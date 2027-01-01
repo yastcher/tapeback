@@ -5,21 +5,27 @@ The recorder, the session, ffmpeg, the engines' processes and the vault are real
 `parecord`, which records people as tones, and the engine that hears them (tests/fake_engine).
 """
 
+import os
 import shlex
 import shutil
+import signal
+import threading
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
 from tapeback import cli as cli_module
 from tapeback.cli import cli
+from tapeback.models import Segment
 from tapeback.settings import get_settings
 from tests.calls import LOUD, SESSION, TWO_PEOPLE, WITHOUT_SPEAKERS, lines, note
 from tests.fake_engine import they_say
 from tests.fake_engine.tones import record
 from tests.fake_hub import hub
-from tests.fake_parecord import wait_until
+from tests.fake_parecord import WAIT_SECONDS, process_state, wait_until
 from tests.fixtures import requires_dbus_next
+from tests.simulated_call import session_file
 
 pytestmark = [
     pytest.mark.default_model,
@@ -68,6 +74,18 @@ def test_a_call_stopped_from_another_terminal_gets_its_note(runner, vault_env, r
     _is_the_whole_note(vault_env)
 
 
+def test_the_draft_of_the_terminal_that_recorded_goes_too(runner, vault_env, recording_started):
+    recording_started(SESSION, summarize=False)
+    draft = vault_env / "meetings" / f"{SESSION}_live.md"
+    draft.parent.mkdir(exist_ok=True)
+    draft.write_text("recording in progress")
+
+    result = runner.invoke(cli, ["stop"])
+
+    assert result.exit_code == 0, result.output + repr(result.exception)
+    assert [path.name for path in draft.parent.iterdir()] == [f"{SESSION}.md"]
+
+
 @requires_dbus_next
 def test_a_call_stopped_from_the_tray_gets_its_note(vault_env, recording_started):
     from tapeback.tray import TrayApp  # noqa: PLC0415 -- optional dep
@@ -100,6 +118,42 @@ def test_a_first_call_without_a_network_gets_its_note_later(
 
     assert again.exit_code == 0, again.output + repr(again.exception)
     _is_the_whole_note(vault_env)
+
+
+@pytest.mark.usefixtures("ctrl_c_while_recording")
+@pytest.mark.parametrize("until", ["the recording has stopped", "the call has its note"])
+def test_ctrl_c_again_skips_the_rest_of_the_live_note_and_the_call_gets_its_own(
+    runner, vault_env, fake_parecord, monkeypatch, capsys, until
+):
+    """A piece of the draft may take minutes, and the finished note needs none of it. The one being
+    heard goes on in the background, and nothing may come of it."""
+    monkeypatch.setenv("TAPEBACK_LIVE", "true")
+    finished = vault_env / "meetings" / f"{SESSION}.md"
+    its_end = {
+        "the recording has stopped": lambda: not session_file().exists(),
+        "the call has its note": finished.exists,
+    }[until]
+    drafting: list[threading.Thread] = []
+
+    def a_slow_model(_piece, *, on_status):
+        drafting.append(threading.current_thread())
+        if len(drafting) == 1:
+            os.kill(os.getpid(), signal.SIGINT)
+            wait_until(its_end)
+        on_status("Warning: transcription failed, trying again on the CPU")
+        return [Segment(0.0, 1.0, "Too late for anybody.")], {"language": "en", "duration": 1.0}
+
+    monkeypatch.setattr("tapeback.live.load_transcriber", lambda _: Mock(transcribe=a_slow_model))
+
+    result = runner.invoke(cli, START)
+
+    assert result.exit_code == 0, result.output + repr(result.exception)
+    _is_the_whole_note(vault_env)
+    (draft,) = drafting
+    draft.join(WAIT_SECONDS)
+    assert [path.name for path in finished.parent.iterdir()] == [finished.name]
+    assert "Warning" not in result.output + capsys.readouterr().err
+    assert [process_state(recorder.pid) for recorder in fake_parecord()] == [None, None]
 
 
 def test_the_live_note_is_there_during_the_call_and_the_finished_one_after_it(
