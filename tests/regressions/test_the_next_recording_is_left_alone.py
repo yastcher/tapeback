@@ -284,6 +284,44 @@ def tray(recordings, tray_app):
     return tray_app
 
 
+@pytest.fixture
+def tray_that_found_it(tray_app):
+    """`tray_that_found_it()`: one run while a recording is in progress."""
+
+    def run():
+        tray_app._recorder = Recorder()
+        tray_app._find_recording()
+        return tray_app
+
+    return run
+
+
+@pytest.fixture(params=["it began", "it found"])
+def tray_of_the_first(request, recordings, recording_started):
+    """A tray that shows the first recording."""
+    if request.param == "it began":
+        return request.getfixturevalue("tray")
+    with patch("os.getpid", return_value=os.getppid()):
+        recording_started("first")
+    return request.getfixturevalue("tray_that_found_it")()
+
+
+@pytest.fixture
+def click():
+    """`click(tray._on_stop, late=...)`: what happens before the click gets to its work."""
+
+    def press(menu: Callable[[], None], late: Callable[[], object] = lambda: None) -> None:
+        class Worker(threading.Thread):
+            def start(self) -> None:
+                late()
+                self.run()
+
+        with patch("tapeback.tray.threading.Thread", Worker):
+            menu()
+
+    return press
+
+
 @requires_dbus_next
 def test_a_tray_whose_recording_was_stopped_elsewhere_leaves_the_next_one_alone(
     recordings, overtaken, tray
@@ -299,24 +337,80 @@ def test_a_tray_whose_recording_was_stopped_elsewhere_leaves_the_next_one_alone(
 
 
 @requires_dbus_next
-@pytest.mark.parametrize("menu", ["_do_stop_and_process", "_on_quit"])
+@pytest.mark.parametrize("menu", ["_on_stop", "_on_quit"])
 def test_a_tray_too_late_to_end_its_recording_does_not_end_the_next(
-    recordings, overtaken, tray, menu
+    recordings, overtaken, tray, click, menu
 ):
     overtaken()
 
-    getattr(tray, menu)()
+    click(getattr(tray, menu))
 
     recordings.next_goes_on()
 
 
+@requires_dbus_next
+def test_a_stop_in_the_tray_that_is_slow_to_its_work_does_not_stop_the_next(
+    recordings, tray_of_the_first, click, caplog
+):
+    click(tray_of_the_first._on_stop, late=partial(recordings.next_begins, "daily"))
+
+    recordings.next_goes_on()
+    assert [line.getMessage() for line in caplog.records] == ["No recording in progress."]
+
+
+@requires_dbus_next
+@pytest.mark.parametrize("menu", ["_on_stop", "_on_activate", "_on_quit"])
+def test_a_tray_acts_on_the_recording_it_shows_and_on_no_other(
+    recordings, tray_of_the_first, click, caplog, menu
+):
+    """The next one has begun since the tray last looked."""
+    recordings.next_begins("daily")
+
+    click(getattr(tray_of_the_first, menu))
+
+    recordings.next_goes_on()
+    assert "ERROR" not in [line.levelname for line in caplog.records]
+
+
+@requires_dbus_next
+def test_a_tray_whose_recording_was_stopped_elsewhere_goes_back_to_idle(
+    recordings, tray_of_the_first
+):
+    """It went on showing one, and its menu offered Stop alone."""
+    tray_of_the_first._poll_recorders()
+    assert tray_of_the_first._state.name == "RECORDING"
+
+    recordings.next_begins("daily")
+    tray_of_the_first._poll_recorders()
+
+    assert tray_of_the_first._state.name == "IDLE"
+    tray_of_the_first._sni.set_icon.assert_called_with("audio-input-microphone-symbolic")
+    recordings.next_goes_on()
+
+
+@requires_dbus_next
+def test_a_tray_keeps_its_recording_until_a_stop_elsewhere_has_ended_it(
+    recordings, tray_of_the_first
+):
+    """A Ctrl+C there while the recorders end gives the stop up, and the recording is not over."""
+    session_file = Recorder().session_file
+    in_progress = json.loads(session_file.read_text())
+
+    session_file.write_text(json.dumps({**in_progress, "stopping": os.getppid()}))
+    tray_of_the_first._poll_recorders()
+    assert tray_of_the_first._state.name == "RECORDING"
+
+    session_file.unlink()
+    tray_of_the_first._poll_recorders()
+    assert tray_of_the_first._state.name == "IDLE"
+
+
 @pytest.fixture
-def quit_a_tray_that_found_it(tray_app):
+def quit_a_tray_that_found_it(tray_that_found_it):
     def quit_it() -> None:
-        tray_app._recorder = Recorder()
-        tray_app._state = type(tray_app._state).RECORDING
-        tray_app._poll_recorders()
-        tray_app._on_quit()
+        tray = tray_that_found_it()
+        tray._poll_recorders()
+        tray._on_quit()
 
     return quit_it
 

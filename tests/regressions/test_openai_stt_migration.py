@@ -307,7 +307,7 @@ def test_recording_error_hides_vendor_detail_in_command_tray_and_log(
         if entry == "tray":
             tray = pytest.importorskip("tapeback.tray")
             app = tray.TrayApp(Settings())
-            app._recorder = recorder
+            app._recording = recorder
             app._do_stop_and_process()
             output = caplog.text
         else:

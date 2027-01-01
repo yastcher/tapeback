@@ -4,6 +4,7 @@ import asyncio
 import logging
 import os
 import threading
+import time
 from collections.abc import Callable
 from enum import Enum, auto
 
@@ -16,10 +17,15 @@ from tapeback._recorder_watch import RecorderWatch
 from tapeback._sni import SNI_OBJECT_PATH, StatusNotifierItem, register_with_watcher
 from tapeback._tray_env import TrayEnv, detect_tray_env
 from tapeback.pipeline import stop_and_process
-from tapeback.recorder import Recorder, RecordingTooShort, detect_devices
+from tapeback.recorder import NoActiveRecording, Recorder, RecordingTooShort, detect_devices
 from tapeback.settings import Settings, get_settings
 
 logger = logging.getLogger(__name__)
+
+# How long a quit waits for a recording still starting: finding the devices takes a second or two.
+_STARTS_IN_SECONDS = 5.0
+# And for a Stop asked for a moment before it: each of two recorders may still be loading.
+_STOPS_IN_SECONDS = 10.0
 
 
 class TrayState(Enum):
@@ -90,7 +96,12 @@ class TrayApp:
         self._sni: StatusNotifierItem | None = None
         self._menu: DBusMenu | None = None
         self._bus: MessageBus | None = None
-        # Of the recording this tray has started; none of one it adopted.
+        # The recording this tray shows, and the only one it ends (ADR-022): it has begun it, or
+        # found it when it was run. None while it is still starting.
+        self._recording: Recorder | None = None
+        self._starting: threading.Thread | None = None
+        self._stopping: threading.Thread | None = None
+        # Of the recording this tray has begun; none of one it found.
         self._watch: RecorderWatch | None = None
 
     def run(self) -> None:
@@ -101,9 +112,7 @@ class TrayApp:
         self._loop = asyncio.get_running_loop()
         self._stopped = asyncio.Event()
 
-        if self._recorder.is_recording():
-            self._state = TrayState.RECORDING
-
+        self._find_recording()
         self._menu = DBusMenu(self._current_menu_items())
         self._sni = StatusNotifierItem(
             app_id="tapeback",
@@ -138,6 +147,12 @@ class TrayApp:
         watching.cancel()
         self._bus.disconnect()
 
+    def _find_recording(self) -> None:
+        """Show the recording that is in progress as the tray is run."""
+        if session := self._recorder.get_session_info():
+            self._recording = self._recorder.of(session)
+            self._state = TrayState.RECORDING
+
     # --- menu / state ---------------------------------------------------------
 
     def _current_menu_items(self) -> list[MenuItem]:
@@ -151,7 +166,7 @@ class TrayApp:
 
     def _tooltip_text(self) -> str:
         if self._state == TrayState.RECORDING:
-            session = self._recorder.get_session_info()
+            session = self._recording.get_session_info() if self._recording else None
             name = session["session_name"] if session else "unknown"
             lost = self._watch.lost if self._watch else []
             if lost:
@@ -168,18 +183,20 @@ class TrayApp:
             self._poll_recorders()
 
     def _poll_recorders(self) -> None:
-        """Watch the recorders of this recording (ADR-022)."""
-        if self._state != TrayState.RECORDING:
+        """Watch the recorders of this recording, until it is over (ADR-022)."""
+        if self._state != TrayState.RECORDING or self._recording is None:
             return
-        if self._watch is None:
-            session = self._recorder.get_session_info()
-            if session is None or session["owner"] != os.getpid():
-                return
-            self._watch = RecorderWatch(self._recorder.of(session), self._settings)
-        before = self._watch.lost
+        if not self._recording.is_unfinished():  # stopped elsewhere
+            self._update_state(TrayState.IDLE)
+            return
+        session = self._recording.get_session_info()
+        if session is None or session["owner"] != os.getpid():
+            return
+        shown = self._watch.lost if self._watch else None  # None: not even its name
+        self._watch = self._watch or RecorderWatch(self._recording, self._settings)
         for line in self._watch.poll():
             logger.warning("%s", line)
-        if self._watch.lost != before and self._sni is not None:
+        if self._watch.lost != shown and self._sni is not None:
             self._sni.set_tooltip("tapeback", self._tooltip_text())
 
     def _update_state(self, new_state: TrayState) -> None:
@@ -199,48 +216,59 @@ class TrayApp:
     # --- menu callbacks (fire on asyncio loop thread) ------------------------
 
     def _on_activate(self) -> None:
-        """Left-click on icon: shortcut for start/stop depending on state."""
+        """Left-click on icon: shortcut for start/stop depending on state. The second click of a
+        double one, while the recording is still starting, is no stop."""
         with self._lock:
             current = self._state
         if current == TrayState.IDLE:
             self._on_start()
-        elif current == TrayState.RECORDING:
+        elif current == TrayState.RECORDING and self._recording is not None:
             self._on_stop()
 
     def _on_start(self) -> None:
         with self._lock:
             if self._state != TrayState.IDLE:
                 return
-            self._watch = None
+            self._recording = self._watch = None
             self._update_state(TrayState.RECORDING)
-        threading.Thread(target=self._do_start, daemon=True).start()
+        self._starting = threading.Thread(target=self._do_start, daemon=True)
+        self._starting.start()
 
     def _do_start(self) -> None:
         try:
             detect_devices(self._settings)
             session = self._recorder.start(self._settings)
+            self._recording = self._recorder.of(session)
             logger.info("Recording started: %s", session["session_name"])
         except Exception:
             logger.exception("Failed to start recording")
             self._update_state_threadsafe(TrayState.IDLE)
+
+    def _begun(self, timeout: float | None = None) -> Recorder | None:
+        """The recording this tray shows, once it has begun; None when it could not."""
+        if self._starting is not None:
+            self._starting.join(timeout)
+        return self._recording
 
     def _on_stop(self) -> None:
         with self._lock:
             if self._state != TrayState.RECORDING:
                 return
             self._update_state(TrayState.PROCESSING)
-        threading.Thread(target=self._do_stop_and_process, daemon=True).start()
+        self._stopping = threading.Thread(target=self._do_stop_and_process, daemon=True)
+        self._stopping.start()
 
     def _do_stop_and_process(self) -> None:
         try:
+            recording = self._begun()
+            if recording is None:  # its start has said why
+                return
             md_path = stop_and_process(
-                self._recorder.of(self._recorder.session_to_stop()),
-                self._settings,
-                on_status=lambda msg: logger.info(msg),
+                recording, self._settings, on_status=lambda msg: logger.info(msg)
             )
             logger.info("Saved: %s", md_path)
-        except RecordingTooShort as short:
-            logger.warning("%s", short)
+        except (NoActiveRecording, RecordingTooShort) as said:
+            logger.warning("%s", said)
         except Exception:
             logger.exception("Processing failed")
         finally:
@@ -261,7 +289,7 @@ class TrayApp:
 
     def _on_quit(self) -> None:
         with self._lock:
-            if self._state == TrayState.RECORDING:
+            if self._state != TrayState.IDLE:
                 try:
                     self._end_recording()
                 except Exception:
@@ -271,16 +299,28 @@ class TrayApp:
 
     def _end_recording(self) -> None:
         """Without a note: the tray is quitting. One that another process runs goes on."""
-        session = self._recorder.get_session_info()
-        if session is None:
+        recording = self._begun(_STARTS_IN_SECONDS)
+        if recording is None:
+            return
+        self._let_a_stop_end(recording)
+        if (session := recording.get_session_info()) is None:
             return
         owner = session["owner"]  # 0: an older tapeback did not say
         if owner not in (0, os.getpid()) and _session.process_running(owner):
             return
-        stopped = self._recorder.of(session).stop()
+        stopped = recording.stop()
         logger.info(
             "Recording stopped on quit, files preserved in %s/", _session.directory(stopped)
         )
+
+    def _let_a_stop_end(self, recording: Recorder) -> None:
+        """A Stop asked for here may have claimed the recording and not ended its recorders yet:
+        without the tray they would go on."""
+        given_up = time.monotonic() + _STOPS_IN_SECONDS
+        while self._stopping and self._stopping.is_alive() and recording.is_unfinished():
+            if time.monotonic() >= given_up:
+                return
+            time.sleep(0.02)
 
 
 def _warn_if_tray_host_missing(env: TrayEnv) -> None:

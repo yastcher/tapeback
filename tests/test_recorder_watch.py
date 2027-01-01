@@ -452,7 +452,7 @@ def test_the_tray_restarts_a_recorder_of_its_own_recording_and_its_tooltip_says_
 ):
     it = watched("fake.mic.0")
     tray_app._recorder = it.recorder
-    tray_app._state = type(tray_app._state).RECORDING
+    tray_app._find_recording()
 
     tray_app._poll_recorders()
 
@@ -476,7 +476,7 @@ def test_a_tray_that_adopted_a_recording_restarts_none_of_its_recorders(
     it.recorder.session_file.write_text(json.dumps({**session, "owner": os.getppid()}))
     adopted = it.recorder.session_file.read_bytes()
     tray_app._recorder = it.recorder
-    tray_app._state = type(tray_app._state).RECORDING
+    tray_app._find_recording()
 
     tray_app._poll_recorders()
     it.clock.now += 60.0

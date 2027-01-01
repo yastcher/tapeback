@@ -498,7 +498,6 @@ the recording. A check made before a stage cannot see a clamp that latches durin
   uses.** With `TAPEBACK_LLM_PROVIDER=local` on both sides and `TAPEBACK_LLM_LOCAL_MODEL` on the
   start's alone, the stop downloads the default model; 0.12.0 did the same. Owed: what the stop
   has not set is the start's, when both name one provider (`_told.at_the_stop`).
-- **The tray goes on showing a recording that was stopped elsewhere.** Its icon and "Recording"
-  stay, and its menu offers Stop alone: a new recording starts from it only after a Stop that
-  finds none and logs an error; 0.12.0 did the same. Owed: back to idle once the recording is
-  over, but not while one is still starting (`TrayApp._poll_recorders`).
+- **The tray does not show a recording begun elsewhere while it runs.** It looks for one when it
+  is run (`TrayApp._find_recording`), and not again: idle, it offers Start, which is refused.
+  0.12.0 did the same. Owed: a decision whether it shows whatever this machine records.

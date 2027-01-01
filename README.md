@@ -154,6 +154,10 @@ tapeback tray
 Icon color shows the current state:
 **gray** = idle, **red** = recording, **orange** = processing.
 
+The tray shows and stops one recording: the one started from it, or one in progress when you
+ran it. It goes back to gray when that one is stopped in a terminal. A recording you start in a
+terminal later is not shown there: end it with `tapeback stop`.
+
 To autostart on login, create `~/.config/autostart/tapeback-tray.desktop`:
 
 ```ini

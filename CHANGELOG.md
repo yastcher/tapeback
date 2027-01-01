@@ -23,6 +23,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 - **A terminal whose recording was stopped elsewhere could take over the next one.** When the next recording began right after the stop, Ctrl+C in the old terminal ended it, and a live transcript set to upload could send its sound. A `tapeback stop` pressed twice could end it too. Each now keeps to the recording it began or was asked to stop.
+- **The tray could say it was idle while the microphone was being recorded.** Two quick clicks on its icon were enough. And when its recording was stopped in a terminal, it went on showing it, and its Stop could end the next one. It now keeps to the recording it shows and goes back to idle once that is over. Quitting it no longer ends a recording that runs in a terminal.
 - **Two `tapeback start` at once both recorded, and a stop ended only one.** After a hotkey pressed twice the other one's recorders went on, the microphone included, until they were killed by hand. The second start is now refused.
 - Stopping a recording moments after its start could leave a recorder running, your microphone's included, for as long as the computer was on.
 - **A recording could erase an earlier one of the same name.** When `daily` gets no note, because its processing failed or was interrupted, its audio stays. The next `tapeback start daily` recorded over it, then removed it. Every recording now has a directory of its own, and the note keeps the name you gave.
@@ -33,7 +34,6 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A note links its own recording when the vault already had one of that name; it used to link the other meeting's.
 - The speakers a cloud model told apart stay in the note when it gave the beginning of the call no speaker. The whole other side used to become "Other".
 - Speech on the other side that has no speaker is "Other" in the note, when the diarizer hears nobody and when a cloud model leaves a phrase without a label. It had no label at all, and when the diarizer heard nobody its short replies were left out.
-- Quitting the tray no longer ends a recording that runs in a terminal.
 
 ## [0.12.0] — 2026-12-23
 
