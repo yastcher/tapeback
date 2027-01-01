@@ -6,7 +6,7 @@ import struct
 import sys
 import threading
 import wave
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
@@ -128,8 +128,8 @@ class _Reader:
     """One channel's take as the live transcript reads it."""
 
     path: Path
-    # Where the take starts on the recording's timeline: a restarted one later (ADR-022).
-    start: float = 0.0
+    # When its sound was heard, as the recording loop knows it (ADR-022).
+    heard: _session.Heard = field(default_factory=lambda: [(0, 0.0)])
     data_offset: int | None = None  # parsed lazily on the first read
     byte_offset: int = 0  # bytes of PCM data already transcribed
 
@@ -244,7 +244,9 @@ class LiveTranscriber:
         with self._takes_lock:
             for channel, takes in self._takes.items():
                 readers = self._readers[channel]
-                readers += [_Reader(Path(t["path"]), t["start"]) for t in takes[len(readers) :]]
+                readers += [_Reader(Path(t["path"])) for t in takes[len(readers) :]]
+                for reader, take in zip(readers, takes, strict=True):
+                    reader.heard = _session.heard(take)
 
         chunks = []
         for channel, readers in self._readers.items():
@@ -332,10 +334,8 @@ class LiveTranscriber:
         # Clean up temp file
         chunk_path.unlink(missing_ok=True)
 
-        # Calculate absolute time offset
-        bytes_per_second = self._settings.sample_rate * const.BYTES_PER_SAMPLE
         read_start = max(0, reader.byte_offset - overlap_bytes)
-        segments = adjust_timestamps(segments, reader.start + read_start / bytes_per_second)
+        segments = adjust_timestamps(segments, self._heard_at(reader, read_start))
 
         # Assign speaker
         speaker = self._settings.your_name if is_mic else whole_side(self._settings)
@@ -352,8 +352,12 @@ class LiveTranscriber:
 
         if not reader.byte_offset:
             return segments  # the take's first chunk: no overlap was read
-        overlap_boundary = reader.start + reader.byte_offset / bytes_per_second
+        overlap_boundary = self._heard_at(reader, reader.byte_offset)
         return deduplicate_overlap(self._segments, segments, overlap_boundary)
+
+    def _heard_at(self, reader: _Reader, byte: int) -> float:
+        bytes_per_second = self._settings.sample_rate * const.BYTES_PER_SAMPLE
+        return _session.heard_at(reader.heard, byte, bytes_per_second)
 
     @staticmethod
     def _write_chunk_wav(samples_16k: np.ndarray, path: Path) -> None:

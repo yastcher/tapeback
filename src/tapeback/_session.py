@@ -47,6 +47,8 @@ class Take(TypedDict):
     heard: NotRequired[Heard]
     # When the watch saw its recorder die. An older tapeback wrote True.
     ended: NotRequired[float]
+    # Until when the recorder of a channel's last take ran: the stop says.
+    until: NotRequired[float]
 
 
 class SessionData(TypedDict):
@@ -71,6 +73,9 @@ class SessionData(TypedDict):
     other_name: NotRequired[str]
     # The pid of the stop that claimed the session; a dead one's claim is void.
     stopping: NotRequired[int]
+    # When the recording ended, in seconds after `ticks`: with that stop, or before it with the
+    # last recorder.
+    stopped: NotRequired[float]
 
 
 def read_session(session_file: Path) -> SessionData | None:
@@ -116,10 +121,19 @@ def sound_bytes(take: Take) -> int:
         return 0
 
 
+def heard(take: Take) -> Heard:
+    """A take nobody has noted it of is heard from its start."""
+    return take.get("heard") or [(0, take["start"])]
+
+
 def heard_at(marks: Heard, byte: int, bytes_per_second: int) -> float:
     """When this byte of a take's sound was heard."""
     before, second = next(mark for mark in reversed(marks) if mark[0] <= byte)
     return second + (byte - before) / bytes_per_second
+
+
+def heard_until(take: Take, rate: int) -> float:
+    return heard_at(heard(take), sound_bytes(take), rate * const.BYTES_PER_SAMPLE)
 
 
 def log_path(wav: str | Path) -> Path:

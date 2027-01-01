@@ -3,7 +3,7 @@ from dataclasses import dataclass, replace
 
 from tapeback import const
 from tapeback._quality import has_speech, strip_hallucinations
-from tapeback.models import Gap, Segment
+from tapeback.models import Gap, GapCause, Segment
 
 # Words with probability below this are marked as uncertain (italic in markdown).
 # 0.35 is tuned for multilingual speech: English loanwords inside Russian sentences
@@ -198,6 +198,21 @@ class TranscriptMeta:
     room_speakers: bool = False
 
 
+_GAP_CAUSES: dict[GapCause, str] = {
+    "restarted": "its recorder stopped and was restarted",
+    "not restarted": "its recorder stopped and could not be restarted",
+    "no sound": "no sound reached its recorder",
+}
+
+
+def _never_recorded(channel: str, meta: TranscriptMeta) -> bool:
+    """Whether one gap is the whole recording, to the second the note counts in."""
+    return any(
+        gap.channel == channel and gap.start < 1 and gap.end > meta.duration_seconds - 1
+        for gap in meta.gaps
+    )
+
+
 def _session_date_time(session_name: str) -> tuple[str, str]:
     """The date and HH:MM of a session named YYYY-MM-DD_HH-MM-SS; 00:00 if it has no time."""
     parts = session_name.split("_")
@@ -248,7 +263,7 @@ def format_markdown(segments: list[Segment], meta: TranscriptMeta) -> str:
             "recording. Re-run to complete it."
         )
         lines.append("")
-    if meta.monitor_silent:
+    if meta.monitor_silent and not _never_recorded("monitor", meta):
         lines.append(
             "> [!warning] The system audio was silent for the whole recording, so only your "
             "side is here: if others spoke, the meeting app played to an output tapeback "
@@ -258,10 +273,7 @@ def format_markdown(segments: list[Segment], meta: TranscriptMeta) -> str:
     for gap in meta.gaps:
         name = const.CHANNEL_NAMES[gap.channel].capitalize()
         span = f"{_format_duration_hms(gap.start)} to {_format_duration_hms(gap.end)}"
-        then = "was restarted" if gap.restarted else "could not be restarted"
-        lines.append(
-            f"> [!warning] {name} was not recorded from {span}: its recorder stopped and {then}."
-        )
+        lines.append(f"> [!warning] {name} was not recorded from {span}: {_GAP_CAUSES[gap.cause]}.")
         lines.append("")
     lines += ["---", ""]
     lines.extend(_format_segments_block(segments))

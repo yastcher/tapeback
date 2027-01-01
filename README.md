@@ -778,11 +778,12 @@ The microphone is being recorded again from 10:12:08.
 ```
 
 A restarted recorder writes a new file next to the first (`mic.1.wav`). The note places
-every file where it was recorded, fills the stretch nothing recorded with silence, and
-says so above the transcript:
+what every recorder heard where it was said, fills the stretch nothing recorded with
+silence, and says so above the transcript:
 
 ```
 > [!warning] The microphone was not recorded from 00:12:05 to 00:12:08: its recorder stopped and was restarted.
+> [!warning] The microphone was not recorded from 00:12:05 to 00:12:41: no sound reached its recorder.
 ```
 
 Only a stop ends a recording: Ctrl+C, `tapeback stop` or the tray. When both recorders

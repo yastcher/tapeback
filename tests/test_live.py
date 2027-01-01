@@ -393,3 +393,24 @@ def test_the_live_note_reads_every_take_of_a_restarted_recorder_where_it_starts(
         ("You", 5.0),
         ("You", 10.0),
     ]
+
+
+def test_the_live_note_places_each_chunk_where_its_sound_was_heard(tmp_path, tmp_vault):
+    """Sound came to the microphone half a minute into the call, and again after a break."""
+    settings = Settings(
+        vault_path=tmp_vault, live_min_chunk=2.0, live_overlap=0.0, sample_rate=48000
+    )
+    mic, monitor = tmp_path / "mic.wav", tmp_path / "monitor.wav"
+    model = mock_whisper_transcribe([(0.0, 1.0, "Hello world.")])
+
+    with patch("tapeback.transcriber.WhisperModel", return_value=model):
+        live = LiveTranscriber(settings, "late-sound", mic, monitor)
+        create_mono_wav(mic, duration=3.0, sample_rate=48000)
+        live.follow({"mic": [Take(path=str(mic), pid=1, start=0.0, heard=[(0, 31.5)])]})
+        live._process_chunk()
+        create_mono_wav(mic, duration=6.0, sample_rate=48000)
+        again = [(0, 31.5), (3 * 96000, 50.0)]
+        live.follow({"mic": [Take(path=str(mic), pid=1, start=0.0, heard=again)]})
+        live._process_chunk()
+
+    assert [(s.speaker, s.start) for s in live._segments] == [("You", 31.5), ("You", 50.0)]

@@ -1,12 +1,19 @@
 import datetime
 import json
 import os
+import signal
 import time
+from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
+import pytest
+
+from tapeback import _session
 from tapeback._session import read_session
 from tapeback.recorder import Recorder, detect_devices, session_dir
 from tapeback.settings import Settings
+from tests.fake_parecord import gone, wait_until
 
 
 def test_detect_devices_auto_dynamic(settings):
@@ -121,6 +128,66 @@ def test_a_session_json_from_before_takes_is_read_as_one_take_per_channel(tmp_pa
     }
 
 
+@pytest.mark.parametrize(
+    ("last_wrote", "ran_until"),
+    [
+        pytest.param(30, 90.0, id="it wrote to its file as it ended"),
+        pytest.param(120, 0.0, id="it ended at once"),
+        pytest.param(None, 0.0, id="it left no file"),
+    ],
+)
+def test_a_stop_says_until_when_a_recorder_it_finds_dead_ran(
+    recording_started, fake_parecord, monkeypatch, last_wrote, ran_until
+):
+    """Counted from the moment the stop came, not from when the last recorder had ended. How it
+    is counted hours later: tests/regressions/test_a_recording_stopped_the_next_day.py."""
+    clock = SimpleNamespace(now=datetime.datetime(2026, 12, 14, 6, 16, 23, tzinfo=datetime.UTC))
+    ends_them = _session.wait_and_kill
+
+    def takes_long(pids):
+        ends_them(pids)
+        clock.now += datetime.timedelta(seconds=5)
+
+    monkeypatch.setattr(_session, "wait_and_kill", takes_long)
+    monkeypatch.setattr("tapeback.recorder.time.time", lambda: clock.now.timestamp())
+    recording_started("meeting", lambda: clock.now)
+    recorder = Recorder(clock=lambda: clock.now)
+    (mic,) = json.loads(recorder.session_file.read_text())["takes"]["mic"]
+    os.kill(mic["pid"], signal.SIGKILL)
+    assert wait_until(lambda: gone(mic["pid"]))
+    clock.now += datetime.timedelta(seconds=120)
+    if last_wrote is None:
+        Path(mic["path"]).unlink()
+    else:
+        wrote = clock.now.timestamp() - last_wrote
+        os.utime(mic["path"], (wrote, wrote))
+
+    session = recorder.stop()
+
+    assert session["stopped"] == 120.0
+    assert [session["takes"][channel][-1]["until"] for channel in ("monitor", "mic")] == [
+        120.0,
+        ran_until,
+    ]
+
+
+def test_a_call_whose_recorders_had_both_been_seen_to_die_lasted_to_the_stop(recording_started):
+    """The person was still in it: the watch went on trying to restart them."""
+    clock = SimpleNamespace(now=datetime.datetime(2026, 12, 14, 6, 16, 23, tzinfo=datetime.UTC))
+    recording_started("meeting", lambda: clock.now)
+    recorder = Recorder(clock=lambda: clock.now)
+    recorder.note_take("mic", ended=7.5)
+    recorder.note_take("monitor", ended=9.0)
+    clock.now += datetime.timedelta(seconds=120)
+
+    session = recorder.stop()
+
+    assert session["stopped"] == 120.0
+    (mic,), (monitor,) = session["takes"]["mic"], session["takes"]["monitor"]
+    assert (mic["ended"], monitor["ended"]) == (7.5, 9.0)
+    assert "until" not in mic.keys() | monitor.keys()
+
+
 def test_a_recording_is_timed_by_a_clock_that_stands_still_while_the_machine_sleeps(tmp_path):
     before = time.monotonic()
 
@@ -137,3 +204,16 @@ def test_no_recorder_is_started_under_a_stop_that_has_claimed_the_session(
 
     assert recorder.restart("mic") is None
     assert len(fake_parecord()) == 2
+
+
+def test_a_stop_says_nothing_of_when_to_a_session_an_older_tapeback_wrote(recording_started):
+    recording_started("meeting")
+    recorder = Recorder()
+    session = json.loads(recorder.session_file.read_text())
+    del session["ticks"]
+    recorder.session_file.write_text(json.dumps(session))
+
+    stopped = recorder.stop()
+
+    assert "stopped" not in stopped
+    assert all("until" not in row[-1] for row in stopped["takes"].values())

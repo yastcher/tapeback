@@ -189,8 +189,8 @@ def test_format_markdown_writes_one_transcript_without_a_heading():
 def test_the_note_names_each_gap_and_whether_its_recorder_came_back():
     """A gap a restart closed and one that lasted to the stop read differently (ADR-022)."""
     gaps = (
-        Gap("mic", 2.0, 5.0, restarted=True),
-        Gap("monitor", 8.0, 60.0, restarted=False),
+        Gap("mic", 2.0, 5.0, "restarted"),
+        Gap("monitor", 8.0, 60.0, "not restarted"),
     )
 
     result = format_markdown(
@@ -217,6 +217,32 @@ def test_the_note_names_each_gap_and_whether_its_recorder_came_back():
         "\n"
         "[00:00:00] **You:** Hello.\n"
     )
+
+
+@pytest.mark.parametrize(
+    ("gap", "blamed"),
+    [
+        (Gap("monitor", 0.0, 60.0, "no sound"), False),
+        (Gap("monitor", 0.5, 60.0, "not restarted"), False),
+        (Gap("monitor", 1.0, 60.0, "not restarted"), True),
+        (Gap("monitor", 30.0, 600.0, "no sound"), True),
+        (Gap("mic", 0.0, 60.0, "no sound"), True),
+    ],
+)
+def test_the_meeting_apps_output_is_not_blamed_for_a_side_that_was_never_recorded(gap, blamed):
+    result = format_markdown(
+        segments=[],
+        meta=TranscriptMeta(
+            session_name="2026-12-14_15-16-23",
+            audio_rel_path="audio.wav",
+            duration_seconds=60.0,
+            language="en",
+            monitor_silent=True,
+            gaps=(gap,),
+        ),
+    )
+
+    assert ("the meeting app played to an output tapeback" in result) is blamed
 
 
 def test_save_to_vault_pipeline(settings, tmp_vault, tmp_path):

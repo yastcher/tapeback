@@ -244,6 +244,18 @@ def _utc_now() -> datetime.datetime:
 _ticks = time.monotonic
 
 
+def _ended_at(take: _session.Take, session: SessionData, second: float, epoch: float) -> float:
+    """When the recorder of a take found dead at the stop ended, with the Ctrl+C that asked for
+    it or the day before: counted back from the stop, which came at `second` and `epoch`, on from
+    the start, and by its sound. Each can be wrong alone (the spec of 2026-12-31)."""
+    try:
+        written = Path(take["path"]).stat().st_mtime
+    except OSError:
+        return take["start"]
+    by_sound = _session.heard_until(take, session["rate"])
+    return sorted((second - (epoch - written), written - session["clock"], by_sound))[1]
+
+
 class Recorder:
     def __init__(
         self,
@@ -343,6 +355,7 @@ class Recorder:
             session["stopping"] = os.getpid()
             _session.write_session(self._session_file, session)
 
+        stopped, epoch = self.ticks(), time.time()
         recorders = [take for channel in session["takes"].values() for take in channel]
         live = [r["pid"] for r in recorders if _session.records_into(r["pid"], r["path"])]
         for pid in live:
@@ -357,6 +370,13 @@ class Recorder:
             if _session.read_session(self._session_file) == session:
                 self._session_file.unlink()
 
+        if "ticks" in session:
+            second = stopped - session["ticks"]
+            lasts = [row[-1] for row in session["takes"].values() if "ended" not in row[-1]]
+            for last in lasts:
+                alive = last["pid"] in live
+                last["until"] = second if alive else _ended_at(last, session, second, epoch)
+            session["stopped"] = max((last["until"] for last in lasts), default=second)
         return session
 
     def restart(self, channel: _session.Channel) -> _session.Take | None:
