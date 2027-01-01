@@ -11,6 +11,17 @@ import numpy as np
 from tapeback import const
 from tapeback.models import DiarizationSegment, Segment, Word
 
+# Whisper gives about one word in a hundred no length at all, and between a start and an equal end
+# nothing is heard. On recorded calls these words were as loud as any other this far around them.
+SHORTEST_SOUND_SECONDS = 0.1
+
+
+def _heard(span: Word | Segment) -> tuple[float, float]:
+    """Where to listen for a word, or for a segment, which may be a single word: for one shorter
+    than SHORTEST_SOUND_SECONDS on both sides, as a pause or the recording's end may be on one."""
+    spare = max(0.0, SHORTEST_SOUND_SECONDS - (span.end - span.start))
+    return span.start - spare, span.end + spare
+
 
 def _squared_samples(samples: np.ndarray) -> np.ndarray:
     """Square in float64: a near-full-scale int16 sample squares to over a billion."""
@@ -76,10 +87,11 @@ def filter_silent_segments(
             kept_words = []
             kept_quiet = False
             for word in seg.words:
-                rms = _rms_for_range(word.start, word.end, channel_samples, sample_rate)
+                start, end = _heard(word)
+                rms = _rms_for_range(start, end, channel_samples, sample_rate)
                 if rms >= rms_threshold:
                     kept_words.append(word)
-                elif confirm_quiet is not None and confirm_quiet(word.start, word.end, rms):
+                elif confirm_quiet is not None and confirm_quiet(start, end, rms):
                     kept_words.append(word)
                     kept_quiet = True
             if not kept_words:
@@ -328,7 +340,7 @@ def filter_mic_segments(
                 s
                 for s in filter_silent_segments([seg], mic_samples, sample_rate)
                 if classify_segment_by_channel(
-                    s.start, s.end, mic_samples, monitor_samples, sample_rate
+                    *_heard(s), mic_samples, monitor_samples, sample_rate
                 )
                 != "monitor"
             )

@@ -18,7 +18,7 @@ Works with any video call platform: Google Meet, Zoom, Teams, Telegram, Discord,
 - **Local transcription**: faster-whisper on CPU or CUDA GPU (default)
 - **Optional remote STT**: set `TAPEBACK_STT_BACKEND=openai` to use a remote transcription backend instead of local Whisper. OpenAI is the only remote backend today (requires `tapeback[stt]` + `TAPEBACK_STT_API_KEY`; meeting audio leaves the machine). Uploads retry on timeouts or transient errors. Finished chunks are cached against the prepared audio and settings.
 - **Speaker diarization**: pyannote tells remote voices apart. With `--diarize-mic` it also separates [the people in the room](#room-speakers)
-- **Known voices by name**: a speaker whose voice matches a voice profile is named in the note, and your own side can carry your name instead of "You" ([details](#speaker-names))
+- **Known voices by name**: a speaker whose voice matches a voice profile is named in the note, the other person of a one-on-one call can be named in advance (`--with Anna`), and your own side can carry your name instead of "You" ([details](#speaker-names))
 - **Stereo channel separation**: your mic (left) vs. others (right) for "You" attribution by default
 - **Says when the other side is not recorded**: while you record, it names a meeting app that plays to an output tapeback does not record, with the command that moves it ([details](#the-other-side-is-missing-from-the-note))
 - **Survives a recorder that dies**: a recorder that stops mid-meeting is restarted, and the note says where a channel was not recorded ([details](#a-recorder-stopped-during-the-meeting))
@@ -238,14 +238,38 @@ leave a task under "Unknown". Explicit mask terms still apply to the note and it
 With the default microphone mode, set `TAPEBACK_YOUR_NAME` to use your own name
 instead of "You" in the note and summary.
 
+On a one-on-one call, say who you are talking to:
+
+```bash
+tapeback start --with Anna
+tapeback process call.wav --with "Anna Smith"   # a stereo recording; quote a full name
+```
+
+The other side is Anna in the note. The name is not used, and the processing output says why,
+when:
+
+- diarization hears a second voice there, or is not sure there is only one: tapeback cannot tell
+  whose the name is. They stay "Speaker 1" and "Speaker 2", and
+  `tapeback voices learn <note> "Speaker 1=Anna"` names them;
+- the voice is one tapeback knows by another name, or likely is, or is nothing like the Anna it
+  knows;
+- a cloud model labels speakers itself: its labels start anew in every upload, and whose they are
+  cannot be told;
+- no line of the note is theirs: they said nothing, or a word inside somebody else's phrase.
+
+Somebody who says less than a twentieth of what is said there goes unnoticed, a voice you know
+too, and without diarization everybody does: their words are Anna's. No voice is learned from the
+option: `tapeback voices learn <note>` does that, with nothing to rename.
+
 A remote speaker whose voice tapeback knows goes by name. Voice profiles live in
 `~/.local/share/tapeback/voices/profiles.json`, readable by you alone: each holds a
 person's name and samples of their voice, pyannote's embeddings from past calls. A
 speaker whose voice reaches cosine 0.8 to one of a person's samples, and is clearly
 closer to that person than to anyone else, takes their name; anyone else stays
-"Speaker N", counted among the speakers without a name. Two speakers can take one name:
-pyannote sometimes hears one person as two. The processing output lists each speaker's
-similarity, without names, so the run record stays shareable.
+"Speaker N", counted among the speakers without a name, or takes the one given with
+`--with`. Two speakers can take one name: pyannote sometimes hears one person as two. The
+processing output lists each speaker's similarity, without names, so the run record stays
+shareable.
 
 To make a profile, name the speakers of a note:
 
@@ -256,7 +280,9 @@ tapeback voices learn ~/tapeback/meetings/2026-11-26_20-00-00.md "Speaker 2=Anna
 The note says Anna and Boris from then on, and their voices are kept. You can also rename
 remote speakers in the note yourself and give the note alone. Do not use renamed room
 speakers for learning: it uses the system audio. Known voices gain a sample, which helps
-when someone's microphone changes. The system audio is diarized again.
+when someone's microphone changes. A voice nothing like the one known by that name is not
+learned: two people of one name need two names, and Ann and ann are one name. The system audio
+is diarized again.
 `tapeback voices list` shows who is known, and `tapeback voices forget
 Anna` deletes a voice.
 
@@ -413,7 +439,10 @@ Emails and phone numbers are then replaced with `[EMAIL_1]` / `[PHONE_1]`
 placeholders before the transcript is sent — including on the retry and on every
 fallback provider — and the real values are restored in the summary saved to your
 vault. The transcript on disk is never masked. The names tapeback itself writes in as
-speakers, yours and the [known voices'](#speaker-names), are masked too.
+speakers, yours, the one given with `--with` and the
+[known voices'](#speaker-names), are masked too. A later `tapeback summarize` knows only the
+names the note holds: if the one given with `--with` is not in it, run it with
+`TAPEBACK_OTHER_NAME=Anna`.
 
 **Add the names yourself.** Whisper writes what people say, and what people say
 aloud in meetings is names, not email addresses — so on a typical transcript the
@@ -452,10 +481,10 @@ the tally to stderr, so `--show-masked > sent.txt` gives you something to diff.
 ## CLI reference
 
 ```
-tapeback start [NAME]              Start recording (Ctrl+C to stop)
+tapeback start [NAME] [--with N]   Start recording (Ctrl+C to stop)
 tapeback stop                      Stop recording from another terminal
 tapeback tray                      System tray icon
-tapeback process <FILE> [--name N] Transcribe an existing audio file
+tapeback process <FILE> [--name N] Transcribe an existing audio file; --with N as above
 tapeback summarize <FILE>          Add or replace the LLM summary; see --template and --template-file
 tapeback status                    Show recording status, settings and which keys are set
 tapeback setup                     Turn diarization and the summary on or off
@@ -468,9 +497,11 @@ tapeback voices forget <NAME>      Delete a person's voice profile
 tapeback start --no-live           # one-shot override: skip live transcription even if TAPEBACK_LIVE=true
 tapeback start --no-diarize        # skip local speaker identification
 tapeback start --diarize-mic       # tell room speakers apart after recording
+tapeback start --with Anna         # name the other person of a one-on-one call
 tapeback start --no-summarize      # skip LLM summary
 tapeback process meeting.mp3 --name "weekly-standup"
 tapeback process meeting.wav --diarize-mic   # for a stereo recording
+tapeback process call.wav --with Anna        # the same
 tapeback summarize notes.md --provider anthropic --model claude-opus-5-5
 tapeback summarize notes.md --provider local   # a model on this machine, no key
 tapeback summarize notes.md --show-masked   # preview what would be sent, send nothing
@@ -481,7 +512,7 @@ tapeback voices learn meetings/2026-11-26_20-00-00.md "Speaker 2=Anna" "Speaker 
 
 ## Output format
 
-The note holds one transcript. The mic is **You**; the other side is **Speaker 1**, **Speaker 2** and so on when diarized, **Other** when not.
+The note holds one transcript. The mic is **You**; the other side is **Speaker 1**, **Speaker 2** and so on when diarized, **Other** when not, or [a name](#speaker-names).
 
 Words where Whisper is uncertain (probability < 0.35) are shown in *italics*.
 
@@ -543,13 +574,14 @@ setting may start with `~`, your home directory.
 | `TAPEBACK_MEETINGS_DIR` | `meetings` | Subdirectory for meeting notes |
 | `TAPEBACK_ATTACHMENTS_DIR` | `attachments/audio` | Subdirectory for audio files |
 | `TAPEBACK_YOUR_NAME` | `You` | Your label in notes and summaries ([speaker names](#speaker-names)) |
+| `TAPEBACK_OTHER_NAME` | *(empty)* | The other person of a one-on-one call, for a script that starts tapeback; by hand, use `--with` |
 
 ### Transcription
 
 | Variable | Default | Description |
 |---|---|---|
 | `TAPEBACK_STT_BACKEND` | `local` | `local` (faster-whisper on this machine) or a remote backend id. Today: `openai` (OpenAI Audio Transcriptions API). Remote STT requires `tapeback[stt]` (or `tapeback[llm]`, which also installs the openai SDK) and `TAPEBACK_STT_API_KEY` (falls back to `OPENAI_API_KEY`, or `TAPEBACK_LLM_API_KEY` with `TAPEBACK_LLM_PROVIDER=openai`); meeting audio then leaves the machine |
-| `TAPEBACK_STT_MODEL` | *(backend default)* | Model for the active STT backend. **Local** default `large-v3-turbo` (`tiny`/`base`/`small`/`medium`/`large-v3-turbo`). **OpenAI** default `gpt-transcribe` (text and upload offsets, no diarization; target up to 600 s per upload, capped at 1500 s). Explicit legacy choices until OpenAI retires them: `whisper-1` (word timings and local diarization) and `gpt-4o-transcribe-diarize` (remote speaker labels, which may change between chunks). Deprecated local-only alias: `TAPEBACK_WHISPER_MODEL` |
+| `TAPEBACK_STT_MODEL` | *(backend default)* | Model for the active STT backend. **Local** default `large-v3-turbo` (`tiny`/`base`/`small`/`medium`/`large-v3-turbo`). **OpenAI** default `gpt-transcribe` (text and upload offsets, no diarization; target up to 600 s per upload, capped at 1500 s). Explicit legacy choices until OpenAI retires them: `whisper-1` (phrase timings and local diarization) and `gpt-4o-transcribe-diarize` (remote speaker labels, which may change between chunks). Deprecated local-only alias: `TAPEBACK_WHISPER_MODEL` |
 | `TAPEBACK_STT_API_KEY` | *(empty)* | API key for remote STT. Falls back to `OPENAI_API_KEY` then the LLM OpenAI key |
 | `TAPEBACK_STT_CONCURRENCY` | `4` | Max parallel uploads when a long recording is sliced (not used for the diarize model, which uploads slices sequentially) |
 | `TAPEBACK_STT_TIMEOUT` | `900` | Read/write timeout (seconds) for each remote STT HTTP request. Connect timeout is fixed at 10s. Needs to be long enough for diarize slices (~10 min of audio often needs several minutes of server time). App-level retries are separate from the OpenAI SDK (SDK retries are disabled). |
@@ -729,6 +761,8 @@ settings are an explicit allow-list. Disable with `TAPEBACK_RUN_LOG=false`.
 A recording that failed to process stays in `~/.local/state/tapeback/sessions/<name>/`,
 next to `monitor.log` and `mic.log`: what each `parecord` said while it recorded, a
 missing or busy device for one. A restarted recorder logs to `mic.1.log`, `mic.2.log`…
+To make its note after all, give the file named after `Audio saved:` to `tapeback process`, and
+`--with` again: the file does not keep the name.
 If FFmpeg fails to merge the channels, the terminal and run record include its first
 error line when available, rather than just the exit code.
 

@@ -178,7 +178,7 @@ def _masker(transcript: str, settings: Settings, *, room_speakers: bool) -> Mask
     """Mask actual speaker names, including configured names and user-supplied terms."""
     labels = (line[3] for line in SPEAKER_LINE.findall(transcript))
     names = {n for n in labels if not (room_speakers and is_room_label(n))}
-    names.add(settings.your_name)
+    names |= {settings.your_name, settings.other_name}
     names = {n for n in names if speaker_name_problem(n, reserved=[const.SPEAKER_YOU]) is None}
     terms = ",".join([settings.mask_terms, *sorted(names)])
     return Masker(enabled=settings.mask_pii, terms=terms)

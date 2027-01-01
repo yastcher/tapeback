@@ -36,6 +36,13 @@ from tapeback.recorder import ensure_private_dir
 PERSON_SIMILARITY = 0.8
 # ...and no other person's samples come within this of it.
 PERSON_MARGIN = 0.15
+# Under this to every sample of a person a voice is not theirs. Their own, over a service no
+# sample came from, measured 0.58 or more; another's 0.56 at most, and mostly 0.2-0.3.
+UNLIKE_SIMILARITY = 0.5
+# From this on to somebody's sample a voice is likely theirs: not enough to name them by, enough to
+# doubt another name. A stranger came this near to one of ten people in 0.4% of tries, the person
+# themselves, by six seconds of speech, in 95%.
+LIKELY_SIMILARITY = 0.6
 # A name is learned from the voice heard most in their lines, when it holds at least
 # this share of the speech heard there; below it, the lines are as much someone else's.
 LEARN_MAJORITY = 0.5
@@ -159,6 +166,36 @@ def name_speakers(
     return names, closest
 
 
+def is_unlike(name: str, voice: tuple[float, ...] | None) -> bool:
+    """The profiles know somebody by name, and this voice is another's."""
+    return _likeness(voice).get(name.casefold(), 1.0) < UNLIKE_SIMILARITY
+
+
+def is_anothers(name: str, voice: tuple[float, ...] | None) -> bool:
+    """This voice is likely somebody's the profiles know by another name, and no nearer to the
+    one they know by this."""
+    likeness = _likeness(voice)
+    own = likeness.pop(name.casefold(), 0.0)
+    return max(likeness.values(), default=0.0) >= max(LIKELY_SIMILARITY, own)
+
+
+def _likeness(voice: tuple[float, ...] | None) -> dict[str, float]:
+    """The cosine of a voice to the closest sample of each person known, by name in lower case.
+    Of nobody when there is no voice, or the profiles cannot be used."""
+    try:
+        profiles = load_profiles()
+    except ProfileError:
+        return {}
+    closest: dict[str, float] = {}
+    for profile in profiles:
+        name = profile.name.casefold()
+        for sample in profile.samples:
+            if voice is not None and len(sample.vector) == len(voice):
+                cosine = float(_unit(voice) @ _unit(sample.vector))
+                closest[name] = max(cosine, closest.get(name, cosine))
+    return closest
+
+
 def note_recording(markdown: str) -> str | None:
     """The recording a note points to, relative to the vault; None when it names none."""
     match = _AUDIO_FIELD.search(markdown)
@@ -229,7 +266,9 @@ def add_samples(
     sample of a session and label already kept replaces the old one."""
     out = list(profiles)
     for name, sample in samples.items():
-        index = next((i for i, profile in enumerate(out) if profile.name == name), None)
+        index = next(
+            (i for i, profile in enumerate(out) if profile.name.casefold() == name.casefold()), None
+        )
         if index is None:
             out.append(VoiceProfile(id=str(uuid.uuid4()), name=name, samples=(sample,)))
             continue
@@ -243,9 +282,10 @@ def forget(
     profiles: list[VoiceProfile], name: str
 ) -> tuple[list[VoiceProfile], list[VoiceProfile]]:
     """The profiles split into those kept and the ones of the person of that name."""
+    key = name.casefold()
     return (
-        [profile for profile in profiles if profile.name != name],
-        [profile for profile in profiles if profile.name == name],
+        [profile for profile in profiles if profile.name.casefold() != key],
+        [profile for profile in profiles if profile.name.casefold() == key],
     )
 
 

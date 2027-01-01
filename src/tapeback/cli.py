@@ -2,17 +2,20 @@ import shutil
 import subprocess
 import sys
 import time
+from collections.abc import Callable
 from importlib.metadata import version as _pkg_version
 from pathlib import Path
 from typing import get_args
 
 import click
 
-from tapeback import _stt_caps, _user_env, const
+from tapeback import _stt_caps, const
 from tapeback._llama_server import find_binary, model_name
 from tapeback._llm import ENDPOINT, LOCAL, endpoint_address, has_api_key
 from tapeback._monitor_watch import MonitorWatch
 from tapeback._recorder_watch import RecorderWatch
+from tapeback._speaker_name import other_name_problem
+from tapeback.cli_setup import setup
 from tapeback.cli_voices import voices
 from tapeback.recorder import (
     NoActiveRecording,
@@ -44,6 +47,65 @@ def _echo_remote_stt_notice(settings: Settings, *, live: bool = False) -> None:
     click.echo(msg, err=True)
 
 
+def _one_name(_ctx: click.Context, _param: click.Parameter, names: tuple[str, ...]) -> str | None:
+    if len(names) > 1:
+        raise click.BadParameter("give one name: it is for a one-on-one call.")
+    if names and names[0].startswith("-"):  # the next option, taken for the name
+        raise click.BadParameter("it needs a name.")
+    return names[0] if names else None
+
+
+def _with_option(where: str = "") -> Callable[[Callable], Callable]:
+    return click.option(
+        "--with",
+        "other_name",
+        metavar="NAME",
+        multiple=True,
+        callback=_one_name,
+        help=f"Name the other person of a one-on-one call{where}",
+    )
+
+
+class _OneOnOne(click.Command):
+    """Refuses `--with Anna Smith`: without quotes Smith would become the recording's name, or be
+    printed as an argument too many."""
+
+    def parse_args(self, ctx: click.Context, args: list[str]) -> list[str]:
+        _options, too_many, _order = self.make_parser(ctx).parse_args(list(args))
+        recording = self.name == "start"
+        for i, arg in enumerate(args):
+            option, equals, value = arg.partition("=")
+            after = args[i + (1 if equals else 2) :]
+            if option != "--with" or not after or after[0].startswith("-"):
+                continue
+            name = value if equals else args[i + 1]
+            if not name or name.startswith("-"):  # refused where the name is read
+                continue
+            if too_many or recording:
+                raise click.BadParameter(
+                    'quote a name of two words: --with "Anna Smith". '
+                    + (
+                        "The name of the recording goes before --with."
+                        if recording
+                        else "One recording at a time."
+                    ),
+                    ctx=ctx,
+                    param_hint="--with",
+                )
+        return super().parse_args(ctx, args)
+
+
+def _settings_with(other_name: str | None) -> Settings:
+    """The settings, with the name --with gave; one no note can hold is refused here,
+    before anything is recorded."""
+    settings = get_settings()
+    if other_name is not None:
+        if problem := other_name_problem(other_name, settings.your_name):
+            raise click.BadParameter(f"{problem}.", param_hint="--with")
+        settings.other_name = other_name
+    return settings
+
+
 @click.group()
 @click.version_option(_pkg_version("tapeback"), prog_name="tapeback")
 def cli() -> None:
@@ -68,8 +130,9 @@ def cli() -> None:
     """
 
 
-@cli.command()
+@cli.command(cls=_OneOnOne)
 @click.argument("name", required=False)
+@_with_option()
 @click.option("--diarize-mic", is_flag=True, help="Tell microphone speakers apart")
 @click.option("--no-diarize", is_flag=True, help="Skip speaker diarization")
 @click.option("--no-summarize", is_flag=True, help="Skip LLM summarization")
@@ -77,7 +140,12 @@ def cli() -> None:
     "--no-live", is_flag=True, help="Disable live transcription (overrides TAPEBACK_LIVE)"
 )
 def start(
-    name: str | None, no_diarize: bool, no_summarize: bool, no_live: bool, diarize_mic: bool
+    name: str | None,
+    other_name: str | None,
+    no_diarize: bool,
+    no_summarize: bool,
+    no_live: bool,
+    diarize_mic: bool,
 ) -> None:
     """Record the microphone and system audio into a stereo WAV.
 
@@ -87,8 +155,9 @@ def start(
 
     \b
     Name a recording: tapeback start "weekly-standup"
+    Name who you talk to: tapeback start --with Anna
     """
-    settings = get_settings()
+    settings = _settings_with(other_name)
     settings.diarize = settings.diarize and not no_diarize
     settings.diarize_mic = settings.diarize_mic or diarize_mic
 
@@ -186,14 +255,20 @@ def stop() -> None:
         sys.exit(1)
 
 
-@cli.command()
+@cli.command(cls=_OneOnOne)
 @click.argument("audio_file", type=click.Path(exists=True))
 @click.option("--name", default=None, help="Session name for output file")
+@_with_option(" in a stereo WAV")
 @click.option("--diarize-mic", is_flag=True, help="Tell microphone speakers apart in stereo WAVs")
 @click.option("--no-diarize", is_flag=True, help="Skip speaker diarization")
 @click.option("--no-summarize", is_flag=True, help="Skip LLM summarization")
 def process(
-    audio_file: str, name: str | None, no_diarize: bool, no_summarize: bool, diarize_mic: bool
+    audio_file: str,
+    name: str | None,
+    other_name: str | None,
+    no_diarize: bool,
+    no_summarize: bool,
+    diarize_mic: bool,
 ) -> None:
     """Transcribe an audio file (mp3, m4a, ogg, wav) to a Markdown note.
 
@@ -204,13 +279,20 @@ def process(
     Examples:
       tapeback process meeting.mp3
       tapeback process call.wav --name "client-call" --no-diarize
+      tapeback process call.wav --with Anna
     """
-    settings = get_settings()
+    settings = _settings_with(other_name)
     settings.diarize_mic = settings.diarize_mic or diarize_mic
     _echo_remote_stt_notice(settings)
 
-    from tapeback.pipeline import process_file
+    from tapeback.pipeline import is_stereo, process_file
 
+    if settings.other_name and not is_stereo(Path(audio_file)):
+        given = "TAPEBACK_OTHER_NAME" if other_name is None else "--with"
+        raise click.UsageError(
+            f"{given} needs a stereo WAV: your microphone in the left channel, "
+            "the other side in the right."
+        )
     try:
         process_file(
             Path(audio_file),
@@ -381,100 +463,6 @@ def status() -> None:
             click.echo(result.stdout)
 
 
-def _stdin_is_terminal() -> bool:
-    """Whether a person is there to answer, not a script or a pipe."""
-    return sys.stdin.isatty()
-
-
-def _env_name(field: str) -> str:
-    return f"{Settings.model_config['env_prefix']}{field.upper()}"
-
-
-def _speakers_elsewhere(settings: Settings) -> str | None:
-    """Why local diarization does not run with the STT model in use; None if it does."""
-    if _stt_caps.allows_local_diarize(settings.stt_backend, settings.stt_model):
-        return None
-    model = settings.stt_model
-    if settings.stt_backend == "openai" and _stt_caps.openai_capabilities_for(model).remote_diarize:
-        return f"speakers come from the STT model {model}"
-    return f"the STT model {model} gives no timings to tell speakers apart"
-
-
-def _switch(settings: Settings, field: str) -> str:
-    """ "on (source)" for a switch, naming whatever its source overrides."""
-    origin = _user_env.origin(_env_name(field))
-    where = ", ".join([origin.source, *(f"overriding {other}" for other in origin.overrides)])
-    return f"{'on' if getattr(settings, field) else 'off'} ({where})"
-
-
-@cli.command()
-@click.option("--diarize/--no-diarize", default=None, help="Turn speaker diarization on or off.")
-@click.option("--summarize/--no-summarize", default=None, help="Turn the LLM summary on or off.")
-def setup(diarize: bool | None, summarize: bool | None) -> None:
-    """Configure diarization and summaries; prompt in a terminal if no options given.
-
-    Report each source: environment, ./.env, ~/.config/tapeback/.env or the default.
-    """
-    try:
-        _user_env.require_regular_files()
-    except OSError as exc:
-        raise click.ClickException(str(exc)) from exc
-    settings = get_settings()
-    speakers_elsewhere = _speakers_elsewhere(settings)
-    flags = {"diarize": diarize, "summarize": summarize}
-    wanted = {field: value for field, value in flags.items() if value is not None}
-    if not wanted and _stdin_is_terminal():
-        if speakers_elsewhere is None:
-            wanted["diarize"] = click.confirm("Diarize speakers?", default=settings.diarize)
-        wanted["summarize"] = click.confirm(
-            "Summarize meetings with an LLM?", default=settings.summarize
-        )
-        # Enter keeps the value in effect: only a changed answer is written.
-        wanted = {
-            field: value for field, value in wanted.items() if value != getattr(settings, field)
-        }
-
-    lines = {_env_name(field): str(value).lower() for field, value in wanted.items()}
-    target = _user_env.display(_user_env.user_file())
-    try:
-        written = _user_env.write(lines)
-    except OSError as exc:
-        click.echo(f"Cannot write {target}: {exc.strerror or exc}. Add by hand:", err=True)
-        for key, value in lines.items():
-            click.echo(f"{key}={value}")
-        raise SystemExit(1) from exc
-    for key in written:
-        click.echo(f"Wrote {key}={lines[key]} to {target}")
-
-    settings = get_settings()
-    click.echo(f"Diarization: {speakers_elsewhere or _switch(settings, 'diarize')}")
-    click.echo(f"Summary: {_switch(settings, 'summarize')}")
-    if settings.diarize and speakers_elsewhere is None and not settings.hf_token.get_secret_value():
-        click.echo(
-            "Hint: diarization needs TAPEBACK_HF_TOKEN; see Speaker diarization in the README."
-        )
-    if (
-        settings.summarize
-        and settings.llm_provider == LOCAL
-        and find_binary(settings.llm_local_server) is None
-    ):
-        click.echo(
-            f"Hint: local summaries need {settings.llm_local_server}; "
-            "see Local summaries in the README."
-        )
-    if (
-        settings.summarize
-        and settings.llm_provider not in (ENDPOINT, LOCAL)
-        and not has_api_key(settings)
-    ):
-        click.echo(
-            "Hint: summaries need an LLM key in TAPEBACK_LLM_API_KEY; "
-            "see LLM summarization in the README."
-        )
-    if written:
-        click.echo("Hint: a running tray keeps its old settings until it is restarted.")
-
-
 @cli.command()
 def tray() -> None:
     """Run tapeback as a system tray icon.
@@ -497,4 +485,5 @@ def tray() -> None:
     run_tray()
 
 
+cli.add_command(setup)
 cli.add_command(voices)

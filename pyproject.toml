@@ -145,8 +145,8 @@ filterwarnings = [
     # python-dotenv up to 1.2.4 leaves the .env open when set_key cannot create its
     # temporary file (setup on a read-only directory); fixed upstream in 6a49d6d8,
     # unreleased. The finalizer reports it during whichever test runs next.
-    "default:unclosed file <_io.FileIO name='.*\\.env':ResourceWarning",
-    "default:Exception ignored while finalizing file <_io.FileIO name='.*\\.env':pytest.PytestUnraisableExceptionWarning",
+    "default:unclosed file <_io.(FileIO|TextIOWrapper) name='.*\\.env':ResourceWarning",
+    "default:Exception ignored (while finalizing file|in.) <_io.FileIO name='.*\\.env':pytest.PytestUnraisableExceptionWarning",
 ]
 
 [tool.coverage.run]

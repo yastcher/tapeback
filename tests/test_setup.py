@@ -9,7 +9,7 @@ import stat
 
 import pytest
 
-from tapeback import cli as cli_module
+from tapeback import cli_setup
 from tapeback.cli import cli
 from tapeback.settings import Settings
 
@@ -77,7 +77,7 @@ def test_in_a_terminal_setup_asks_and_writes_only_a_changed_answer(
     runner, real_env_files, monkeypatch
 ):
     user_config, _ = real_env_files
-    monkeypatch.setattr(cli_module, "_stdin_is_terminal", lambda: True)
+    monkeypatch.setattr(cli_setup, "_stdin_is_terminal", lambda: True)
 
     # Diarization off; the summary question answered with its default.
     result = runner.invoke(cli, ["setup"], input="n\n\n")
@@ -95,7 +95,7 @@ def test_no_diarization_question_when_the_stt_model_labels_speakers(
     user_config.write_text(
         "TAPEBACK_STT_BACKEND=openai\nTAPEBACK_STT_MODEL=gpt-4o-transcribe-diarize\n"
     )
-    monkeypatch.setattr(cli_module, "_stdin_is_terminal", lambda: True)
+    monkeypatch.setattr(cli_setup, "_stdin_is_terminal", lambda: True)
 
     result = runner.invoke(cli, ["setup"], input="\n")
 

@@ -118,6 +118,14 @@ def test_a_confirmed_quiet_word_keeps_its_longer_source_duration(runner, vault_e
     assert MISSING not in output
 
 
+def test_a_quiet_word_without_a_length_is_heard_too(runner, vault_env, tmp_path):
+    path = tmp_path / "quiet-no-length.wav"
+    _write_recording(path, 0.04)
+    words = [WORDS[0], (5.05, 5.05, "old"), *WORDS[1:]]
+    _, note = _process(runner, vault_env, path, [(4.43, 6.03, "Good old morning everyone.", words)])
+    assert "[00:00:04] **Other:** Good old morning everyone.\n" in note
+
+
 def test_quiet_segment_without_word_times_is_preserved(runner, vault_env, tmp_path):
     path = tmp_path / "quiet-untimed.wav"
     _write_recording(path, 0.04)

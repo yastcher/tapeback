@@ -176,7 +176,10 @@ def test_a_different_terminal_keeps_the_start_choice(
         command.append("--diarize-mic")
     if mode == "disabled":
         command.append("--no-diarize")
-    with subprocess.Popen(command, start_new_session=True, stderr=subprocess.PIPE) as started:
+    # From a folder without settings: a developer's .env lies in the repository's root.
+    with subprocess.Popen(
+        command, cwd=vault_env, start_new_session=True, stderr=subprocess.PIPE
+    ) as started:
         try:
             assert wait_until(lambda: len(fake_parecord()) == 2 or started.poll() is not None)
             assert started.poll() is None, started.communicate()

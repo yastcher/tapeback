@@ -302,6 +302,8 @@ class Recorder:
                 "rate": settings.sample_rate,
                 "devices": devices,
                 "takes": takes,
+                "your_name": settings.your_name,
+                "other_name": settings.other_name,
             }
             if not settings.diarize or settings.diarize_mic:
                 session.update(diarize=settings.diarize, diarize_mic=settings.diarize_mic)

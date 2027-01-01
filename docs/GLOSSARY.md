@@ -43,7 +43,7 @@ in [`docs/adr/`](adr/README.md).
 - **Telemetry line**: `GPU: sm … throttled NN%`, what the card did during a stage
   (ADR-005).
 - **Diarization**: telling the remote speakers apart, with pyannote. Its labels are
-  **Speaker 1**, **Speaker 2** and so on; without it the monitor side is **Other**.
+  **Speaker 1**, **Speaker 2** and so on; without it the monitor side is **Other**, or the name `--with` gave (ADR-021).
 - **Voice merge**: deciding the speakers from pyannote's clusters by the voice embedding
   pyannote gives each (`speaker_merge.py`). A speaker holds a twentieth of the speech and
   has spoken ten seconds at a stretch, or has a voice like no one else's. A **fragment**
@@ -52,7 +52,7 @@ in [`docs/adr/`](adr/README.md).
 - **Voice profile**: a person's name and samples of their voice, pyannote's embeddings
   from past calls (`voice_profiles.py`, ADR-021), learned from the speakers a note names
   (`tapeback voices learn`). A speaker whose voice is clearly one profile's person takes
-  that name in the note; any other stays **Speaker N**.
+  that name in the note; any other stays **Speaker N**, or takes the name `--with` gave.
 - **Hallucination markers**: subtitle-corpus phrases Whisper invents on silence
   ("Продолжение следует..."), counted and filtered by `_quality.py`.
 

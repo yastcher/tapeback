@@ -242,7 +242,8 @@ def consolidate_segments(segments: list[Segment], pause_threshold: float) -> lis
     Only across a gap shorter than pause_threshold, and not past const.MAX_BLOCK_SECONDS:
     merging every run of one speaker made a call in which only the user was heard one
     segment, which the note's block cap could not cut. Handles both adjacent and
-    overlapping segments.  Preserves word lists by concatenation.
+    overlapping segments.  Preserves word lists by concatenation, unless one of the two has
+    none: the note is made of the words, and would lose that one's text.
     """
     if not segments:
         return []
@@ -257,11 +258,7 @@ def consolidate_segments(segments: list[Segment], pause_threshold: float) -> lis
             and max(prev.end, seg.end) - prev.start < const.MAX_BLOCK_SECONDS
         ):
             # Merge: extend previous segment
-            words = None
-            if prev.words and seg.words:
-                words = prev.words + seg.words
-            elif prev.words or seg.words:
-                words = prev.words or seg.words
+            words = prev.words + seg.words if prev.words and seg.words else None
             sources = [d for d in (prev.source_duration, seg.source_duration) if d is not None]
             result[-1] = Segment(
                 start=prev.start,
@@ -284,13 +281,15 @@ def _find_speaker_for_time(
     *,
     nearest: bool = True,
 ) -> str | None:
-    """Find the pyannote speaker with most overlap for a time range."""
+    """The pyannote speaker whose turn covers the most of a time range; of a word without a
+    length, the first whose turn it lies in."""
     best_speaker = None
     best_overlap = 0.0
 
     for dseg in diarization_segments:
         overlap = max(0.0, min(end, dseg.end) - max(start, dseg.start))
-        if overlap > best_overlap:
+        inside = start == end and dseg.start <= start <= dseg.end
+        if overlap > best_overlap or (inside and best_speaker is None):
             best_overlap = overlap
             best_speaker = dseg.speaker
 
@@ -454,7 +453,7 @@ def assign_speakers(
 
     Speaker naming:
     - mic-dominant or user_speaker -> "You"
-    - a pyannote speaker in names -> that name (a known voice)
+    - a pyannote speaker in names -> that name (a known voice, or the one `--with` names)
     - Others -> "Speaker 1", "Speaker 2", ... (numbered by appearance order)
     - Room pass -> "Room N", or "Room" when none of the turns match
 

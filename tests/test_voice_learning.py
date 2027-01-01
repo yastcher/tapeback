@@ -159,6 +159,15 @@ def test_a_known_name_keeps_its_samples_and_gains_one():
     assert (ann.id, ann.samples) == ("id-Ann", (*known.samples, sample))
 
 
+def test_a_name_in_other_letters_is_the_same_person():
+    known = _profile("Ann", A)
+    sample = VoiceSample(vector=NEAR_A, session="2026-01-06_10-00-00", speaker="SPEAKER_01")
+
+    [ann] = add_samples([known], {"ann": sample})
+
+    assert (ann.name, ann.samples) == ("Ann", (*known.samples, sample))
+
+
 def test_learning_a_note_again_replaces_its_sample():
     first = VoiceSample(vector=A, session="2026-01-06_10-00-00", speaker="SPEAKER_01")
     again = VoiceSample(vector=NEAR_A, session="2026-01-06_10-00-00", speaker="SPEAKER_01")
@@ -168,10 +177,11 @@ def test_learning_a_note_again_replaces_its_sample():
     assert ann.samples == (again,)
 
 
-def test_forgetting_a_person_takes_every_profile_of_their_name():
+@pytest.mark.parametrize("name", ["Ann", "ann"], ids=["as it is kept", "in other letters"])
+def test_forgetting_a_person_takes_every_profile_of_their_name(name):
     ann, boris = _profile("Ann", A), _profile("Boris", B)
 
-    assert forget([ann, boris, ann], "Ann") == ([boris], [ann, ann])
+    assert forget([ann, boris, ann], name) == ([boris], [ann, ann])
 
 
 def test_a_line_past_the_first_hour_starts_where_its_timecode_says():

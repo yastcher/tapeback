@@ -17,6 +17,7 @@ from tapeback.live import (
 )
 from tapeback.models import Segment, Word
 from tapeback.settings import Settings
+from tests.fake_openai import stt_endpoint
 from tests.fixtures import create_mono_wav, mock_whisper_transcribe
 
 # --- find_data_offset ---
@@ -304,7 +305,8 @@ def test_write_chunk_wav_creates_valid_wav(tmp_path):
         assert wf.getnframes() == 5
 
 
-def test_the_live_note_gives_the_mic_side_your_name(tmp_path, tmp_vault):
+@pytest.mark.parametrize("other_name", ["", "Ann"])
+def test_the_live_note_gives_each_side_its_name(tmp_path, tmp_vault, other_name):
     settings = Settings(
         vault_path=tmp_vault,
         live_interval=60,
@@ -312,6 +314,7 @@ def test_the_live_note_gives_the_mic_side_your_name(tmp_path, tmp_vault):
         live_overlap=0.0,
         sample_rate=48000,
         your_name="Mira",
+        other_name=other_name,
     )
     mic_path = tmp_path / "mic.wav"
     monitor_path = tmp_path / "monitor.wav"
@@ -325,7 +328,37 @@ def test_the_live_note_gives_the_mic_side_your_name(tmp_path, tmp_vault):
         live = LiveTranscriber(settings, "name-test", mic_path, monitor_path)
         live._process_chunk()
 
-    assert {s.speaker for s in live._segments} == {"Mira", "Other"}
+    assert [s.speaker for s in live._segments] == ["Mira", other_name or "Other"]
+
+
+def test_the_live_note_names_nobody_with_a_cloud_model_that_labels_speakers(
+    tmp_path, tmp_vault, monkeypatch
+):
+    """Every piece of the draft is an upload of its own, and its letters start anew."""
+    turns = [
+        {"start": 0.0, "end": 0.5, "text": "We ship.", "speaker": "A"},
+        {"start": 0.5, "end": 1.0, "text": "On Friday.", "speaker": "B"},
+    ]
+    said = (200, {"text": "We ship. On Friday.", "duration": 1.0, "segments": turns})
+    for channel in ("mic", "monitor"):
+        create_mono_wav(tmp_path / f"{channel}.wav", duration=1.0, sample_rate=48000)
+
+    with stt_endpoint(monkeypatch, [said, said]):
+        settings = Settings(
+            vault_path=tmp_vault,
+            live_min_chunk=0.01,
+            live_overlap=0.0,
+            sample_rate=48000,
+            stt_model="gpt-4o-transcribe-diarize",
+            other_name="Ann",
+        )
+        live = LiveTranscriber(settings, "cloud", tmp_path / "mic.wav", tmp_path / "monitor.wav")
+        live._process_chunk()
+
+    assert [(s.speaker, s.text) for s in live._segments if s.speaker != "You"] == [
+        ("Other", "We ship."),
+        ("Other", "On Friday."),
+    ]
 
 
 def test_the_live_note_reads_every_take_of_a_restarted_recorder_where_it_starts(

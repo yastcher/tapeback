@@ -10,6 +10,23 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 <!-- New entries go HERE, via scripts/changelog_add.py — never under a dated release. -->
 <!-- Subsections in order: Security / Added / Changed / Fixed / Removed / Docs. -->
 
+### Security
+- A setting tapeback refuses is named without the others: the error could print an API key or a token whole.
+
+### Added
+- **Name the other person of a one-on-one call:** `tapeback start --with Anna`, or `tapeback process call.wav --with Anna` for a stereo recording. The other side goes by that name in the note, with or without diarization. The name is not used when diarization hears a second voice there, when the voice is like one you know by another name, or when it is nothing like the one you know by that name.
+
+### Changed
+- `TAPEBACK_YOUR_NAME` is taken where the recording starts, not where it is stopped.
+- `tapeback voices learn` does not add a voice to a person it is nothing like: with two people of one name in a profile, both went by it in every later note. A name typed in other letters, `ann` for `Ann`, is the same person, and a note with both is refused.
+
+### Fixed
+- **Words went missing from stereo notes, about one in a hundred:** Whisper gives some words no length, and the silence filter took them for silence. "Not on Friday" could become "not Friday". In a mono recording such a word could stand under the next speaker.
+- A phrase Whisper gave without its words is no longer lost when the same person speaks right before or after it.
+- A note links its own recording when the vault already had one of that name; it used to link the other meeting's.
+- The speakers a cloud model told apart stay in the note when it gave the beginning of the call no speaker. The whole other side used to become "Other".
+- Speech on the other side that has no speaker is "Other" in the note, when the diarizer hears nobody and when a cloud model leaves a phrase without a label. It had no label at all, and when the diarizer heard nobody its short replies were left out.
+
 ## [0.12.0] — 2026-12-23
 
 ### Added
