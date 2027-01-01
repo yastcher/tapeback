@@ -51,7 +51,10 @@ in [`docs/adr/`](adr/README.md).
   and Nemotron. The diarizer's engine, `TAPEBACK_DIARIZE_ENGINE`, is what hears who speaks when:
   Nemotron, which comes with tapeback, or pyannote, an option for more than eight people on a
   side (ADR-023).
-- **Echo**: the user's own voice coming back faintly from the other side. To the engine it is
+- **Crosstalk**: words heard in the channel they were not said in: the other side, out of the
+  loudspeakers into the microphone, or the user's echo. They are told by their sound, which is
+  the other channel's, later (`_crosstalk.py`, ADR-025).
+- **Echo**: the user's own voice coming back faintly from the other side. To the diarizer it is
   a speaker, one nearly without words, under whom the microphone is many times louder; it is
   left out of the note (`drop_echo`) and is nobody's voice to learn.
 - **Voice**: a speaker's embedding, made from the pieces of the recording where they talk and

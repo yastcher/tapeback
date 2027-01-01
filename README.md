@@ -249,8 +249,10 @@ Vulkan, and about three minutes on the CPU. The CPU does it when the card is
 [held back by heat](#transcription-is-suddenly-very-slow-and-the-gpu-is-not-even-hot), has
 under 300 MiB free, fails, or shares the CPU's memory; the output says which one ran.
 
-Your own voice can come back faintly from the other side. A speaker with hardly a word under
-whom your microphone is many times louder is such an echo, and is left out of the note.
+Your own voice can come back from the other side, and the other side can reach your microphone
+from the loudspeakers. Such a copy is told by its sound and left out of the note, and the output
+says how many words went. What two people said in the same words stays with both. Headphones keep
+the two sides apart.
 
 ### More than eight people on one side
 

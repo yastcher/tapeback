@@ -17,6 +17,7 @@ if TYPE_CHECKING:
     from tapeback.live import LiveTranscriber
 
 from tapeback import _session, const
+from tapeback._crosstalk import Channel, drop_crosstalk
 from tapeback._foreign import doubt_language
 from tapeback._gpu import free_gpu_memory, sample_gpu
 from tapeback._lazy import TranscriberLike, engine_ignores, engine_lacks, load_transcriber
@@ -266,6 +267,9 @@ def process_stereo_file(
     )
     monitor_segments, monitor_silent = filter_monitor_segments(
         monitor_segments, monitor_raw, raw_sr, monitor_16k, on_status, given=given
+    )
+    mic_segments, monitor_segments = drop_crosstalk(
+        Channel(mic_segments, mic_raw), Channel(monitor_segments, monitor_raw), raw_sr, on_status
     )
 
     want_diarize = diarize and settings.diarize

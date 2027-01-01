@@ -38,7 +38,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Words went missing from stereo notes, about one in a hundred:** Whisper gives some words no length, and the silence filter took them for silence. "Not on Friday" could become "not Friday". In a mono recording such a word could stand under the next speaker.
 - **Ctrl+C while Whisper transcribes keeps what it has heard by then.** The note came out without a word, and a Whisper that ran out of memory half-way left no note at all. Now the note has everything up to that moment, and your side of the call too when only the other one broke off.
 - A phrase Whisper gave without its words is no longer lost when the same person speaks right before or after it.
-- Your own voice coming back faintly from the other side is no longer a speaker in the note.
+- **What was heard in both channels stands in the note once, under who said it.** Your voice coming back from the other side used to make a speaker of its own, and the other side coming out of your loudspeakers could stand under your name. Such a copy is told by its sound, so an answer in the same words stays, and the output says how many words were left out.
 - `tapeback process` that fails or is stopped with Ctrl+C no longer leaves a copy of the meeting's sound in `/tmp`.
 - Processing a recording again reuses the words of the last run, as the README said, so only the speakers and the summary take time. It used to transcribe the whole meeting again, and to pay for a cloud upload again.
 - A note links its own recording when the vault already had one of that name; it used to link the other meeting's.

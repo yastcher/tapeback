@@ -286,11 +286,14 @@ def filter_mic_channel(
     *,
     given: Given,
 ) -> list[Segment]:
-    """Check the mic against the monitor. Only timed words can be cut at a pause."""
+    """Check the mic against the monitor. Only timed words can be cut at a pause. A model given
+    speech alone has cut it there itself, and has made nothing up over silence."""
+    if given == "speech":
+        return segments
     if given == "uploads":
         return _keep_active_uploads(segments, lambda a, b: _user_speaks(a, b, mic, monitor, rate))
     split = split_on_silence(segments, mic, rate, pause_threshold, monitor_samples=monitor)
-    return filter_mic_segments(split, mic, monitor, rate, pause_threshold, given=given)
+    return filter_mic_segments(split, mic, monitor, rate, pause_threshold)
 
 
 def filter_monitor_segments(

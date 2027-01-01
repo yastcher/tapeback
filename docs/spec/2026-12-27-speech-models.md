@@ -90,6 +90,28 @@ letters. On the put-together meetings, whose speakers are known, with Nemotron's
 given to the wrong person are as few: Whisper 0.0%, 0.6% and 1.1%, GigaAM 0.7%, 0.6% and 1.3%, Ultra
 0.8%, 0.6% and 1.5%. Starting the words 0.1 to 0.3 s earlier changed nothing.
 
+**One voice in both channels.** Told by loudness, phrase by phrase, GigaAM's lost 24 words of the user
+on four calls, 23 of them their own. Told by the words that stand in both channels and are louder in
+the other one, on 18 calls: two sentences, both the user's own. With a loudspeaker mixed in as loud as
+the call that left 66 to 90% of the other side's words under the user, and twice as loud all of them.
+
+Told by its sound a copy is hard to miss. The other side is in the microphone of all 18 calls, though
+all were in a headset: 50 times quieter, and later by 4 to 34 ms, the same to a tenth of a millisecond
+through a call. The user's voice is in the other channel of one. The rule takes nothing from any of
+them, 90 thousand words, and nothing at 176 delays made wrong on purpose. Mixed into three calls, 150 s
+of each, and heard by GigaAM:
+
+- a loudspeaker 0.4 to 1.5 m from the microphone in a simulated room, 0.3 to 2 times as loud as the
+  call: 0 to 2 of 144–293 words of theirs stay under the user, 0 to 2 of the user's own are lost;
+- the user's voice back through Opus twice, 4 and 12 times quieter, its delay jumping by 20 ms: 10 to
+  28 of 112–152 words stay, none of the other side's is lost. Where the user said six phrases in all,
+  the echo's 3 and 11 words stay.
+
+The real echo, 11 times quieter than the voice and 1.0 to 1.1 s late, a program there has half
+suppressed. GigaAM and Whisper wrote no more of the user's words after it than anywhere else; the
+some 30 others GigaAM made of its eight minutes went with the label the diarizer gave them (ADR-023).
+It takes 3 to 6 seconds for a call of an hour and a half.
+
 **Lines under a second.** The note left them all out as noise. Cut at pauses and at the ends of
 sentences, 37% of GigaAM's segments last under a second and hold a tenth of its text, and all but 8
 of 402 were heard by another model too; 5 of the 8 are hums. Of Whisper's such lines, after the
@@ -197,15 +219,15 @@ Each is the agent's default unless a name stands by it.
     the other two wrote none of them, and a real "thanks for watching" would be lost to it. So is
     the silence filter, which judges every word by its level: these models are given speech alone
     and make nothing up over silence, and a word of theirs may last a twentieth of a second. It
-    took one word in seven of a quietly recorded call. The microphone is still held against the
-    other side, which it hears.
+    took one word in seven of a quietly recorded call. Nor is a stretch of theirs left out for
+    being quieter than the other side: what came over from it is told by its sound (ADR-025).
 12. **The device** is chosen as the diarizer's: the card through Vulkan when `resolve_device` clears
     it (ADR-004), the CPU otherwise and after a failure on the card. The engine gets two threads
     beside the card and one a core on the CPU, not its default (Measured, "Threads").
 13. **Without the model there is no note**, as with Whisper: the first run without a network ends
     saying where the recording stays and how to process it later.
 
-ADR-024 records decisions 1–6 and 9; ADR-001 gains a dated line.
+ADR-024 records decisions 1–6 and 9, ADR-025 the last of 11; ADR-001 gains a dated line.
 
 ## Shape
 
@@ -274,6 +296,33 @@ Scenario: A short reply is a line of its own
 Scenario: A call recorded quietly
   Given GigaAM or Parakeet, and the other side recorded under the level of silence
   Then every word the model heard is in the note
+
+Scenario: The other side comes out of my loudspeakers
+  Given the microphone hears the other side, quieter or louder than the call has it
+  Then the other side's words are in the note once, under who said them, and the output says how
+    many were left out of my side
+
+Scenario: I answer before the loudspeakers are silent
+  Given the model hears the end of their sentence and my answer as one
+  Then my answer is in the note under me, and their sentence under them
+
+Scenario: My voice comes back from the other side
+  Given the call has my phrases again, half a second late, with diarization or without
+  Then they are in the note once, under me, and nobody else has said them
+
+Scenario: We say goodbye together
+  Then "bye, bye" is in the note under each of us
+
+Scenario: We say the same one after the other
+  Given a greeting said back, a "right" to my "right?", or a number read back, quieter than I am
+  Then each of us has said it in the note
+
+Scenario: A stereo file whose two microphones both hear everybody
+  Then all that was said is in the note, and once
+
+Scenario: Somebody there says "yes" and no more
+  Given a quiet person whom loudness alone would take for my echo
+  Then they are a speaker of the note, with every "yes"
 
 Scenario: Somebody speaks with pauses
   Given GigaAM or Parakeet

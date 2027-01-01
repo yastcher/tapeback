@@ -511,11 +511,6 @@ Nemotron loads the card for half a minute an hour and does the hour in three on 
   none could be measured here, and the CPU does an hour in three minutes.
 - **Diarization on the GPU is measured on one card**, a GTX 1650 Ti. Any other failure falls
   back to the CPU and is quoted in the output; what users report there comes here.
-- **An echo loud enough to be transcribed stays a speaker.** It is told by having hardly a word
-  of its own (ADR-023). Where the other side plays the call on a loudspeaker, Whisper may hear
-  whole sentences of the user in it, and the note has them twice. The microphone would still be
-  several times louder; dropping a speaker by that alone would cost a quiet person beside a
-  noisy microphone all their words. No such recording is at hand.
 
 ## 23. Found 2026-12-26: a reply under a second was dropped. Fixed 2026-12-27
 
@@ -547,12 +542,14 @@ names the folder alone.
 ## 27. Found 2026-12-27: the silence filter judges the other side word by word
 
 `channel.filter_silent_segments` drops a silent word out of a segment that is loud as a whole. On the
-microphone that takes out the other side heard through it. Nothing leaks into the system audio, so
-there the check can only catch what Whisper invented; on recorded calls it dropped 0.6% of the words
-there, and Whisper was sure of four in five of these: it had timed them into a pause. Whole segments of
-a cloud model are kept or dropped whole, and the words of GigaAM and Parakeet are not judged so since
-2026-12-28 (spec of 2026-12-27, decision 11). Open: do the same for local Whisper, once it is measured
-how many invented words would come back.
+microphone that takes out the other side heard through it. The user's echo on the other side is told
+by its sound (ADR-025), so there the check can only catch what Whisper invented; on recorded calls it
+dropped 0.6% of the words there, and Whisper was sure of four in five of these: it had timed them into
+a pause. Whole segments of a cloud model are kept or dropped whole, and the words of GigaAM and Parakeet
+are not judged so since 2026-12-28 (spec of 2026-12-27, decision 11). Open: do the same for local
+Whisper, once it is measured how many invented words would come back; and spare its phrases on the
+microphone the comparison by loudness (`filter_mic_segments`), by which a loud "yes" takes a short one
+along.
 
 ## 28. Found 2026-12-27: a space between every two words where the language has none
 

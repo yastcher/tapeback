@@ -9,7 +9,6 @@ from pathlib import Path
 import numpy as np
 
 from tapeback import const
-from tapeback._stt_caps import Given
 from tapeback.models import DiarizationSegment, Segment, Word
 
 # Whisper gives about one word in a hundred no length at all, and between a start and an equal end
@@ -324,14 +323,11 @@ def filter_mic_segments(
     monitor_samples: np.ndarray,
     sample_rate: int,
     pause_threshold: float,
-    *,
-    given: Given = "sound",
 ) -> list[Segment]:
     """Keep the mic segments that carry the user's voice, dropping silence and the
     monitor heard through the mic (headphone bleed).
 
-    A segment with word timestamps has its silent words dropped, unless the model was given
-    speech alone and could make none up; then what is left is
+    A segment with word timestamps has its silent words dropped; then what is left is
     compared with the monitor once: pause splitting has already cut it at the mic's
     pauses. For text without word timestamps, speech can be diluted across the
     segment. Check the stretches between pauses and retain the text once if
@@ -342,11 +338,7 @@ def filter_mic_segments(
         if seg.words:
             kept.extend(
                 s
-                for s in (
-                    [seg]
-                    if given == "speech"
-                    else filter_silent_segments([seg], mic_samples, sample_rate)
-                )
+                for s in filter_silent_segments([seg], mic_samples, sample_rate)
                 if classify_segment_by_channel(
                     *_heard(s), mic_samples, monitor_samples, sample_rate
                 )

@@ -1,8 +1,8 @@
 """Domain models — data structures shared across modules."""
 
 from collections.abc import Mapping
-from dataclasses import dataclass, field
-from typing import Literal
+from dataclasses import dataclass, field, replace
+from typing import Literal, Self
 
 # What tells the speakers apart (ADR-023). Each engine errs in its own way, so each has its
 # own rules after it (speaker_merge.py, diarizer.py).
@@ -27,6 +27,11 @@ class Segment:
     # Length of the Whisper segment diarization rebuilt this one from; None if it was
     # not rebuilt. Its words can span less than that segment, which was speech.
     source_duration: float | None = None
+
+    def cut_to(self, words: list[Word]) -> Self:
+        """The same person's phrase with these of its words, one at least."""
+        text = "".join(word.word for word in words).strip()
+        return replace(self, start=words[0].start, end=words[-1].end, text=text, words=words)
 
 
 @dataclass

@@ -33,3 +33,4 @@ of the specs on 2026-10-28; each spec points here where the decision used to be.
 - [ADR-022](ADR-022-a-recording-session-lasts-until-it-is-processed.md) — A recording session lasts until it is processed.
 - [ADR-023](ADR-023-nemotron-tells-speakers-apart-and-pyannote-is-an-option.md) — Nemotron tells speakers apart out of the box, and pyannote is an option.
 - [ADR-024](ADR-024-the-language-picks-the-speech-model-and-gigaam-is-the-default.md) — The language picks the speech model, and GigaAM is the default.
+- [ADR-025](ADR-025-what-came-over-from-the-other-channel-is-told-by-its-sound.md) — What came over from the other channel is told by its sound.
