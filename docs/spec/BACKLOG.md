@@ -541,7 +541,8 @@ Nothing takes it away later: `tapeback process` on the same recording makes the 
 folder, and no command says it is there. At 1.6 GB an hour they add up to gigabytes, and the sound of
 a meeting stays on the disk after its recording was deleted from the vault. Open: `tapeback status`
 could count them with their size, and a command remove the ones whose recording lies in the vault byte
-for byte.
+for byte. A failure ends with the command that makes the note; Ctrl+C while a recording is processed
+names the folder alone.
 
 ## 27. Found 2026-12-27: the silence filter judges the other side word by word
 

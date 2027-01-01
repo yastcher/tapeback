@@ -23,11 +23,13 @@ class NoActiveRecording(TapebackError):
 
 
 class ProcessingFailed(TapebackError):
-    """A stopped recording whose processing failed; its audio stays for another try."""
+    """A stopped recording whose processing failed; its audio stays for another try, and `again`
+    tells of that try, once there is a file for it."""
 
-    def __init__(self, directory: Path, error: Exception) -> None:
+    def __init__(self, directory: Path, error: Exception, again: str) -> None:
         reason = str(error) or type(error).__name__
-        super().__init__(f"Processing failed: {reason}. Its audio stays in {directory}.")
+        then = f" To make its note, {again}." if again else ""
+        super().__init__(f"Processing failed: {reason}. Its audio stays in {directory}.{then}")
 
 
 class RecordingTooShort(TapebackError):

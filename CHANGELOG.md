@@ -27,6 +27,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **pyannote is an option now, for more than eight people on one side of a call.** Set `TAPEBACK_DIARIZE_ENGINE=pyannote`; its package and token are as before. Without that setting `TAPEBACK_HF_TOKEN`, `TAPEBACK_MAX_SPEAKERS` and `TAPEBACK_CLUSTERING_THRESHOLD` do nothing, as the output says of the last two when they are set, and the `tapeback-diarize` package can be removed.
 - `tapeback voices learn` takes 15 seconds of a person's own speech with nobody talking over it: a voice learned from scraps could give a stranger their name.
 - `tapeback voices learn` does not add a voice to a person it is nothing like: with two people of one name in a profile, both went by it in every later note. A name typed in other letters, `ann` for `Ann`, is the same person, and a note with both is refused.
+- When a recording cannot be processed, or the vault cannot be written, the line about it ends with the command that makes its note later, with the options the recording was started with.
 
 ### Fixed
 - **Short replies stay in the note.** Everything said in under a second was left out as noise, so "Agreed?" stood there and "Yes." did not, nor a "No." with a pause after it. Now only a hum ("mm-hmm"), however long, and a word Whisper was unsure of are left out. A reply that is a number stays, too.

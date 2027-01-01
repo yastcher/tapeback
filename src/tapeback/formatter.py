@@ -25,7 +25,7 @@ ROOM_SPEAKERS_FIELD = "room_speakers: true"
 SPEAKER_LINE = re.compile(r"^\[(\d{2}):(\d{2}):(\d{2})\] \*\*([^*\n]+):\*\* ", re.MULTILINE)
 # The notice with the command that runs a recording again, as format_markdown writes it.
 RUN_AGAIN = re.compile(
-    r"^> \[!warning\] .* To try again, run `.*` in the vault\.\n\n", re.MULTILINE
+    r"^> \[!warning\] .* To try again, run `.*` in the vault.*\n\n", re.MULTILINE
 )
 
 
@@ -302,8 +302,8 @@ def format_markdown(segments: list[Segment], meta: TranscriptMeta) -> str:
             "did not record."
         )
         lines.append("")
-    for wrong, command in meta.run_again:
-        lines.append(f"> [!warning] {wrong}. To try again, run `{command}` in the vault.")
+    for wrong, again in meta.run_again:
+        lines.append(f"> [!warning] {wrong}. To try again, {again}.")
         lines.append("")
     for gap in meta.gaps:
         name = const.CHANNEL_NAMES[gap.channel].capitalize()

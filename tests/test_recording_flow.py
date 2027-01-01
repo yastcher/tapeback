@@ -12,6 +12,7 @@ so that check lives in tests/regressions/test_stop_reaps_recorders.py.
 """
 
 import os
+import shlex
 import time
 import wave
 from pathlib import Path
@@ -171,7 +172,7 @@ def test_failed_processing_keeps_the_recording_for_recovery(
 ):
     """Sessions outlive a reboot so that a meeting whose processing failed can still be
     processed. That promise is only worth something if a failure leaves the audio, and
-    says where it is: one line, not a traceback (ADR-022)."""
+    says where it is and what makes the note: one line, not a traceback (ADR-022)."""
     model = MagicMock()
     model.transcribe.side_effect = RuntimeError("decoder exploded")
 
@@ -179,10 +180,13 @@ def test_failed_processing_keeps_the_recording_for_recovery(
         result = runner.invoke(cli, START)
 
     session = _sessions_root() / SESSION
+    audio = vault_env / "attachments" / "audio" / f"{SESSION}.wav"
+    command = f"tapeback process {audio} --no-diarize --no-summarize"
     assert result.exit_code == 1
     assert isinstance(result.exception, SystemExit)
     assert result.output.splitlines()[-1] == (
-        f"Error: Processing failed: decoder exploded. Its audio stays in {session}."
+        f"Error: Processing failed: decoder exploded. Its audio stays in {session}. "
+        f"To make its note, run `{command}`."
     )
     assert sorted(p.name for p in session.iterdir() if p.name.endswith(".wav")) == [
         "mic.wav",
@@ -193,6 +197,20 @@ def test_failed_processing_keeps_the_recording_for_recovery(
     ]
     assert [process_state(call.pid) for call in fake_parecord()] == [None, None]
     assert not (vault_env / "meetings").exists()
+
+    with patch("tapeback._whisper.WhisperModel", return_value=_meeting()):
+        again = runner.invoke(cli, shlex.split(command)[1:])
+
+    assert again.exit_code == 0, again.output + repr(again.exception)
+    assert (
+        (vault_env / "meetings" / f"{SESSION}.md")
+        .read_text()
+        .endswith(
+            "[00:00:00] **You:** I will send the report.\n\n"
+            "[00:00:02] **Other:** Thanks, see you Friday.\n"
+        )
+    )
+    assert list(audio.parent.iterdir()) == [audio]
 
 
 @pytest.mark.usefixtures("ctrl_c_while_recording")

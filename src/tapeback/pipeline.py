@@ -20,7 +20,7 @@ from tapeback import _session, const
 from tapeback._foreign import doubt_language
 from tapeback._gpu import free_gpu_memory, sample_gpu
 from tapeback._lazy import TranscriberLike, engine_ignores, engine_lacks, load_transcriber
-from tapeback._note import save_note
+from tapeback._note import command_again, save_note
 from tapeback._other_side import label_the_rest, name_only_voice
 from tapeback._runlog import run_log
 from tapeback._speaker_name import is_room_label
@@ -71,15 +71,26 @@ def _gpu_telemetry_enabled(settings: Settings) -> bool:
 
 
 @contextlib.contextmanager
-def _says_where_the_audio_stays(directory: Path) -> Iterator[None]:
+def _says_where_the_audio_stays(
+    directory: Path, session_name: str, settings: Settings, held: str
+) -> Iterator[list[Path]]:
     """A failure once the recording has stopped becomes one line naming where its audio
-    stays (ADR-022); the run log keeps the error itself."""
+    stays (ADR-022) and what makes the note of the last file the body has given, if it gave one;
+    the run log keeps the error itself. What was held to the start's word is set there, and not
+    here."""
+    files: list[Path] = []
     try:
-        yield
+        yield files
     except RecordingTooShort:
         raise
     except Exception as error:
-        raise ProcessingFailed(directory, error) from error
+        again = ""
+        if files:
+            # The copy in the vault has the name of the recording already.
+            name = ("--name", session_name) if files[-1].parent == directory else ()
+            again = f"run `{command_again(str(files[-1]), settings, *name)}`"
+            again += " where the recording started" if held else ""
+        raise ProcessingFailed(directory, error, again) from error
 
 
 def stop_and_process(
@@ -98,37 +109,50 @@ def stop_and_process(
 
     on_status("Stopping recording...")
     session = recorder.stop()
-    own, settings = settings, at_the_stop(settings, session)
+    own = _without(settings, diarize=diarize, summarize=do_summarize)
+    settings = at_the_stop(own, session)
+    held = what_was_held(own, settings)
     output_dir = _session.directory(session)
     session_name = session["session_name"]
 
     with (
-        _says_where_the_audio_stays(output_dir),
+        _says_where_the_audio_stays(output_dir, session_name, settings, held) as files,
         run_log(session_name, settings, on_status) as report,
     ):
-        if said := what_was_held(own, settings):
-            report(said)
+        if held:
+            report(held)
         report("Merging audio channels...")
         with stage_timer("merge", report):
             stereo_path, gaps = merge_takes(session, output_dir, settings.sample_rate)
+        files.append(stereo_path)
 
         audio_dest = save_audio_to_vault(stereo_path, settings, session_name)
+        files.append(audio_dest)
         report(f"Audio saved: {audio_dest}")
 
         transcript = process_stereo_file(
-            stereo_path, output_dir, settings, diarize=diarize, on_status=report
+            stereo_path, output_dir, settings, diarize=settings.diarize, on_status=report
         )
+        transcript[1]["held"] = held
 
         md_path = save_note(session_name, audio_dest, transcript, settings, report, gaps)
 
         if live_transcriber is not None:
             remove_live_markdown(settings, output_dir.name)
 
-        if do_summarize:
-            _maybe_summarize(md_path, settings, report)
+        _maybe_summarize(md_path, settings, report)
 
     shutil.rmtree(output_dir, ignore_errors=True)
     return md_path
+
+
+def _without(settings: Settings, *, diarize: bool, summarize: bool) -> Settings:
+    """The settings, less what was refused on the command line."""
+    left = {
+        "diarize": diarize and settings.diarize,
+        "summarize": summarize and settings.summarize,
+    }
+    return settings.model_copy(update=left)
 
 
 def process_file(
@@ -144,11 +168,7 @@ def process_file(
     if name is None:
         name = audio_path.stem
     validate_session_name(name)
-    refused = {
-        "diarize": diarize and settings.diarize,
-        "summarize": do_summarize and settings.summarize,
-    }
-    settings = settings.model_copy(update=refused)
+    settings = _without(settings, diarize=diarize, summarize=do_summarize)
 
     with _working_folder() as tmp_dir, run_log(name, settings, on_status) as report:
         audio_dest = save_audio_to_vault(audio_path, settings, name)
@@ -166,8 +186,7 @@ def process_file(
 
         md_path = save_note(name, audio_dest, transcript, settings, report)
 
-        if settings.summarize:
-            _maybe_summarize(md_path, settings, report)
+        _maybe_summarize(md_path, settings, report)
 
     return md_path
 

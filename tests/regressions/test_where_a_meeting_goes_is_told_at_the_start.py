@@ -94,6 +94,27 @@ def test_a_meeting_for_the_model_on_this_machine_stays_on_it(
     assert told in json.loads(run.read_text())["events"]
 
 
+@pytest.mark.parametrize(
+    ("told", "settings"),
+    [({}, ""), ({"mask_pii": True}, ", with the settings the recording started with")],
+    ids=["nothing", "masking"],
+)
+def test_the_command_in_the_note_says_whose_settings_it_needs(  # noqa: PLR0913 -- fixtures
+    recording_started, an_endpoint_here, stop, vault_env, monkeypatch, told, settings
+):
+    """Run with the stop's, it would send what the start held back."""
+    monkeypatch.setenv("TAPEBACK_DIARIZE", "true")
+    monkeypatch.setenv("TAPEBACK_DIARIZE_ENGINE", "pyannote")  # which lacks its token here
+    recording_started(SESSION, **told)
+
+    stop()
+
+    note = (vault_env / "meetings" / f"{SESSION}.md").read_text()
+    assert f"{SESSION}.wav --model large-v3-turbo` in the vault{settings}.\n\n---\n" in note
+    (request,) = an_endpoint_here.requests
+    assert b"To try again" not in request.body
+
+
 def test_a_stop_set_to_a_server_on_this_machine_keeps_the_meeting_on_it(
     recording_started, an_endpoint_here, stop
 ):

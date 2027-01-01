@@ -57,15 +57,17 @@ def command_again(recording: str, settings: Settings, *options: str) -> str:
 def _mendable(
     recording: str, info: dict[str, str | float], settings: Settings
 ) -> Iterator[tuple[str, str]]:
-    """What another run may mend, and its command."""
+    """What another run may mend, and how to run it."""
     foreign = bool(info.get("foreign"))
     model = PARAKEET.name if foreign else settings.stt_model
-    command = command_again(recording, settings, "--model", model)
+    again = f"run `{command_again(recording, settings, '--model', model)}` in the vault"
+    if info.get("held"):
+        again += ", with the settings the recording started with"
     if foreign:
         yield (
             f"{READS_FOREIGN}. {PARAKEET.title} knows {PARAKEET.knows}; Whisper knows "
             f"{len(WHISPER_LANGUAGES)}: for it take --model {WHISPER_SIZES[0]}",
-            command,
+            again,
         )
     if unknown := info.get("speakers_unknown"):
-        yield str(unknown), command
+        yield str(unknown), again

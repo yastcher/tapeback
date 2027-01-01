@@ -833,9 +833,10 @@ A recording that failed to process stays in `~/.local/state/tapeback/sessions/<n
 until you delete it, next to `monitor.log` and `mic.log`: what each `parecord` said while it
 recorded, a missing or busy device for one. A restarted recorder logs to `mic.1.log`,
 `mic.2.log`… The next recording of the same name leaves it alone and records into `<name>_1/`.
-To make its note after all, give the file named after `Audio saved:` to `tapeback process`, with
-the options the recording was started with: the file keeps neither the name given with `--with`
-nor `--no-summarize`.
+To make its note after all, run the command that the line about the failure ends with. If the
+terminal is gone, give the file named after `Audio saved:` in the run record to `tapeback process`,
+or `stereo.wav` from this folder when the vault could not be written, with the options the recording
+was started with, `--no-summarize` and `--with` among them: the file does not keep them.
 If FFmpeg fails to merge the channels, the terminal and run record include its first
 error line when available, rather than just the exit code.
 

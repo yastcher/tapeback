@@ -232,6 +232,10 @@ Scenario: A fresh install transcribes a call
   Then GigaAM transcribes it, the output says so and names its languages, and the note has the
     language of the call
 
+Scenario: The first run has no network
+  When I stop a recording and the model cannot be downloaded
+  Then the output says where the recording stays, and the command it ends with makes the note later
+
 Scenario: The model is picked in setup
   When I run `tapeback setup` and pick Parakeet
   Then it is downloaded at once, and the next call is transcribed by it
