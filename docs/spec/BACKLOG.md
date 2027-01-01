@@ -323,11 +323,12 @@ the recording. A check made before a stage cannot see a clamp that latches durin
   [stray from the phrases](https://community.openai.com/t/707497) by up to a second and a half,
   into a pause or another's turn. Read that way, made-up calls lost short answers and swapped
   lines that the phrases alone keep.
-- Found 2026-12-27, open: on the microphone a phrase without times of words is judged between the
-  middles of its pauses (`filter_mic_segments`), so half of the other side's question counts
-  against a short answer after it, and the answer is dropped as an echo. Cut at the edges of the
-  pauses, it is kept: the user's phrases lost fall from 6 % to 2 % on recorded calls, though a
-  little more echo stays.
+- Found 2026-12-27, not planned: on the microphone a phrase without times of words is judged
+  between the middles of its pauses (`filter_mic_segments`), so half of the other side's
+  question counts against a short answer after it, and the answer is dropped as an echo. Cut at
+  the edges of the pauses, it is kept: the user's phrases lost fall from 6 % to 2 % on recorded
+  calls, though a little more echo stays. Only the two models above give such phrases, and they
+  have two months left.
 
 ## 12. Found 2026-10-28, while turning warnings into errors
 
@@ -586,3 +587,93 @@ What the gate leaves them now, and the counts: ADR-025. Whisper keeps the old ba
 side's level and the level of silence, since it makes words up over what is quiet: a quiet microphone
 loses words there, and so does whoever talks over a loud call. Open: how many words Whisper invents
 with the lower bars, on calls with a quiet microphone.
+
+## 31. Found 2026-12-28: the filter of made-up subtitles knows two languages
+
+Whisper signs silence with subtitle credits in the language it transcribes. Since the language picks
+the model, it is left with those Parakeet does not know, while `_SUBTITLES_RE` in `_quality.py` has
+Russian and English credits, and Amara.org's where its community is named in one of a dozen European
+languages. Open: what Whisper writes there over silence with the silence detector on. Nothing is
+measured: it takes a recording with long pauses, processed with `--language` for Japanese, Chinese,
+Korean, Arabic, Turkish and Hindi.
+
+## 32. Found 2026-12-28: a note by Parakeet does not know its language
+
+Parakeet Ultra writes 25 languages and does not say which one it heard, so unless `TAPEBACK_LANGUAGE`
+names it the note has `language: unknown` and the summary's prompt only its general rule, "the same
+language as the transcript". A 4B local model followed the language of the prompt instead and wrote in
+English (`_LANGUAGE_RULE` in `summarizer.py`). `tapeback setup` and README say to name the language.
+Open: tell it by the commonest words, as `_foreign.py` tells that a text is neither Russian nor
+English. FLEURS has all 25 languages to check it on. Its hums are one list for all of them as well:
+"um" is "one" in Portuguese, and a line of that word alone is left out.
+
+## 33. Found 2026-12-28: GigaAM and Parakeet leave half of some processors idle
+
+`_transducer_worker._cores` halves the number of processors the system counts, since most cores are
+counted twice. Where they are counted once (a chip without SMT, most virtual machines), half of them
+stand idle, and transcription without a graphics card may take up to twice as long. Not measured. A
+thread for every processor is no answer: beside other work they wait for one another (the spec of
+2026-12-27, "Threads"). Open: read the real cores from `/proc/cpuinfo`, and measure on such a machine,
+idle and busy.
+
+## 34. Idea, 2026-12-28: take the loudspeakers out of the microphone before it is transcribed
+
+Whoever has no headset is recorded together with the other side, out of the loudspeakers. Today the
+mic gate silences the moments when only the other side sounds (§30), and the copies of its words that
+get through are left out by their sound (ADR-025). Words said over the other side are heard badly by
+the model or not at all. But the way from the loudspeakers to the microphone can be measured on the
+call itself: on 18 recorded calls the delay stayed within 0.1 ms for the whole call, and a filter of
+64 ms explained the copy. The other side's sound put through that filter can be subtracted from the
+microphone, and the gate's bar can follow the measured leak instead of a fixed share of the level.
+Open: how much of a loud leak is left after the subtraction, and whether the models hear the words
+under it better; to be measured on the mixed calls the rule of ADR-025 was measured on.
+
+## 35. Found 2026-12-28: the check of a sound source cannot say no, and delays every recording
+
+Before a recording `detect_devices` tries `@DEFAULT_MONITOR@` and `@DEFAULT_SOURCE@` with a `parecord`
+of 0.2 s each (`_probe_source` in `recorder.py`), and `tapeback start` asks twice, so the first 0.8 s
+of a call are not recorded. The answer is always yes: it is read from the exit code after the process
+was stopped, which is there in any case; a source that does not exist gets a yes, too. So the names
+from `pactl info`, meant for a sound server that does not know those two, are never used, and a source
+that is not there shows as a recorder that dies and is restarted (ADR-022). Two ways out: read whether
+`parecord` is still alive before stopping it, and ask once; or drop the check with the names from
+`pactl info`, since every PulseAudio and PipeWire of the last ten years knows the two. The second
+begins to record 0.8 s sooner. With the first, a computer without a microphone would not record at
+all, where today it records the other side.
+
+## 36. Found 2026-12-28: a file that was not transcribed leaves a copy in the vault each time
+
+`tapeback process` copies the file into the vault first and transcribes it then. When that fails or is
+stopped with Ctrl+C, the copy stays without a note, and the next try makes another, `call_1.wav`: an
+hour of a stereo recording is 690 MB. `tapeback start` needs the copy, its other one is in the session
+folder; here the file itself is where it was. Open: remove the copy this run has made when it leaves no
+note, or copy only once there are words.
+
+## 37. Found 2026-12-31: `voices learn` renames the note first and then looks for the voices by the new names
+
+The labels of a note tell its speakers apart, the names typed for them may not. The command rewrites
+the text before it finds whose voice is whose, so what it needed is gone:
+
+- A known person renamed, `"Anna=Anya"`, leaves one voice in two profiles. Neither is clearly the closer
+  one (ADR-021 asks for 0.15 over the next), and later notes name nobody.
+- Another Ann beside the one known, `"Speaker 1=Ann"`: her voice is refused, as it should be, but the
+  note already says Ann for both, and the advice to give her another name cannot be followed.
+- Two names swapped, `"Boris=Anna" "Anna=Boris"`, are replaced one after the other: both lines say
+  Boris, and who said what cannot be told any more.
+- The front matter is rewritten too: a call named after the person loses the link to its recording.
+
+All but the second are in 0.12.0. Proposed: find each label's voice in the note as it stands, check
+every pair of a voice and the name typed against the profiles and against the other pairs, then rename
+in one pass, the transcript and the summary but not the front matter, and only what holds. **Decision
+to be made:** what a known voice typed under another name does. Moving the profile to the new name,
+with the samples that are like this voice, takes one command and keeps the samples; refusing sends the
+person to `voices forget`, which drops them.
+
+## 38. Found 2026-12-31: the note of a named recording does not say when it was
+
+- `tapeback start standup` writes `date: standup` and `time: "00:00"` into the note, and "# Meeting
+  standup 00:00" above it: `formatter._session_date_time` reads both out of the name, and a name of
+  one's own has neither. A name with an underscore is worse, `client_call` gives `time: "call"`. For
+  a recording the answer is in the session, `started_at`.
+- Needs a decision for `tapeback process FILE --name standup`: nothing tells when a file was
+  recorded for certain. Its name when it is a session's, the file's own time, or no date at all.
