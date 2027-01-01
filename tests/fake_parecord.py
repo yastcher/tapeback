@@ -66,16 +66,18 @@ def read_calls(log: Path) -> list[ParecordCall]:
     return [ParecordCall(int(pid), device, mode) for pid, device, mode in map(str.split, lines)]
 
 
-def kill_leftovers(calls: list[ParecordCall]) -> None:
-    for call in calls:
-        # Only this process's unreaped children: a reaped pid may already be another's.
+def kill_leftovers(script: Path) -> None:
+    """Kill every recorder this process still has: one started a moment before its test ended,
+    or failed, has not logged itself yet, and would run for ever."""
+    for process in Path("/proc").glob("[0-9]*"):
         try:
-            still_running = os.waitpid(call.pid, os.WNOHANG) == (0, 0)
-        except ChildProcessError:
+            parent = (process / "stat").read_text().rsplit(")", 1)[1].split()[1]
+            command = (process / "cmdline").read_bytes().split(b"\0")
+        except (FileNotFoundError, ProcessLookupError):
             continue
-        if still_running:
-            os.kill(call.pid, signal.SIGKILL)
-            os.waitpid(call.pid, 0)
+        if int(parent) == os.getpid() and os.fsencode(script) in command:
+            os.kill(int(process.name), signal.SIGKILL)
+            os.waitpid(int(process.name), 0)
 
 
 def process_state(pid: int) -> str | None:

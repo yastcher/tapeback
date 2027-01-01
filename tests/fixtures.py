@@ -304,7 +304,7 @@ def fake_parecord(tmp_path, monkeypatch, fake_audio):
     monkeypatch.setenv("TAPEBACK_MONITOR_SOURCE", "fake.monitor")
     monkeypatch.setenv("TAPEBACK_MIC_SOURCE", "fake.mic")
     yield partial(fake_parecord_module.read_calls, log)
-    fake_parecord_module.kill_leftovers(fake_parecord_module.read_calls(log))
+    fake_parecord_module.kill_leftovers(bin_dir / "parecord")
 
 
 @pytest.fixture

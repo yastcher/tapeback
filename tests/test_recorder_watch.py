@@ -21,7 +21,7 @@ from tapeback import _session
 from tapeback._recorder_watch import RecorderWatch
 from tapeback.recorder import Recorder
 from tapeback.settings import Settings
-from tests.fake_parecord import gone, wait_until
+from tests.fake_parecord import gone, kill_leftovers, process_state, wait_until
 from tests.fixtures import requires_dbus_next
 
 # Shorter than any wait, and exact both in binary and in a datetime's microseconds, so a
@@ -78,6 +78,15 @@ def _restarts_after(it, fake_parecord, wait: float) -> None:
     it.clock.now += TICK
     assert _masked(it.watch.poll()) == [AGAIN]
     assert wait_until(lambda: len(fake_parecord()) == recorders + 1)
+
+
+def test_a_recorder_started_as_its_test_ends_does_not_outlive_it(fake_parecord, tmp_path):
+    """Dozens of them once kept this machine busy after a run of failing tests."""
+    pid = _session.spawn_take(48000, "fake.mic", tmp_path / "mic.wav")
+
+    kill_leftovers(tmp_path / "fake-bin" / "parecord")
+
+    assert process_state(pid) is None
 
 
 def test_a_restart_waits_a_second_then_twice_as_long_while_restarts_die(watched, fake_parecord):
