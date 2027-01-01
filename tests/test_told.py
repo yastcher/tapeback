@@ -97,20 +97,22 @@ def test_speech_goes_by_the_key_the_stop_would_have_found_for_it(stopped):
     assert (settings.speech_key(), settings.llm_api_key.get_secret_value()) == ("of the stop", "")
 
 
+HEARD_HERE = {"stt_backend": "local", "stt_model": "parakeet-ultra", "language": "de"}
+HEARD_HERE_TOO = {"stt_backend": "local", "stt_model": "tiny", "language": "ja"}
+UPLOADED = {"stt_backend": "openai", "stt_model": "gpt-transcribe", "language": "ja"}
+
+
 @pytest.mark.parametrize(
-    ("start", "stop", "transcribed_by"),
+    ("start", "stop", "heard_by"),
     [
-        (("local", "medium"), ("openai", "gpt-transcribe"), ("local", "medium")),
-        (("local", "medium"), ("local", "tiny"), ("local", "tiny")),
-        (("openai", "gpt-transcribe"), ("local", "tiny"), ("local", "tiny")),
+        (HEARD_HERE, UPLOADED, HEARD_HERE),
+        (HEARD_HERE, HEARD_HERE_TOO, HEARD_HERE_TOO),
+        (UPLOADED, HEARD_HERE, HEARD_HERE),
     ],
 )
-def test_sound_is_uploaded_only_if_both_would(stopped, start, stop, transcribed_by):
-    fields = ("stt_backend", "stt_model")
-
-    settings = stopped(dict(zip(fields, start, strict=True)), dict(zip(fields, stop, strict=True)))
-
-    assert (settings.stt_backend, settings.stt_model) == transcribed_by
+def test_sound_is_uploaded_only_if_both_would(stopped, start, stop, heard_by):
+    """And the model goes with the language it was chosen for: it may know no other."""
+    assert stopped(start, stop).model_dump(include=set(heard_by)) == heard_by
 
 
 @pytest.mark.parametrize(

@@ -597,7 +597,7 @@ def test_start_local_backend_has_no_remote_stt_notice(runner, vault_env):
 
 @pytest.mark.parametrize(("started_with", "uploaded"), [("openai", True), ("local", False)])
 def test_stop_prints_the_remote_stt_notice_of_the_start(
-    runner, recording_started, monkeypatch, started_with, uploaded
+    runner, vault_env, recording_started, monkeypatch, started_with, uploaded
 ):
     recording_started("call", stt_backend=started_with)
     monkeypatch.setenv("TAPEBACK_STT_BACKEND", "openai")
@@ -606,7 +606,8 @@ def test_stop_prints_the_remote_stt_notice_of_the_start(
         result = runner.invoke(cli, ["stop"])
 
     assert result.exit_code == 0, result.output + str(result.exception or "")
-    assert ("Remote STT enabled: meeting audio will be uploaded" in result.stderr) is uploaded
+    notice = "Remote STT enabled: meeting audio will be uploaded to openai."
+    assert (notice in result.stderr.splitlines()) is uploaded
 
 
 def test_process_prints_remote_stt_notice(runner, tmp_path, vault_env):

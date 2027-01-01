@@ -45,7 +45,8 @@ def at_the_start(settings: Settings) -> Told:
         "summarize": settings.summarize,
         "mask_pii": settings.mask_pii,
         "mask_terms": settings.mask_terms,
-        "speech": _set_about("stt_", settings),
+        # A model on this machine is chosen by the language, and may know no other.
+        "speech": _set_about("stt_", settings) | {"language": settings.language},
         "summary": _set_about("llm_", settings),
     }
     if not settings.diarize or settings.diarize_mic:

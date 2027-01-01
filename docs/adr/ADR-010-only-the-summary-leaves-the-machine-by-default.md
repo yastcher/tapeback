@@ -15,7 +15,8 @@ transcript out; remote STT (2026-09) uploads the meeting's audio.
 - `TAPEBACK_SUMMARIZE=false` and `TAPEBACK_LLM_PROVIDER=local` keep everything local.
 - The choice is made where the recording starts (2026-12-31). The tray and another terminal
   have settings of their own, so the session keeps what the start was told: no summary,
-  masking, and everything set about who hears the speech and who writes the summary, but a key.
+  masking, and everything set about who hears the speech, in which language, and who writes the
+  summary, but a key.
   Each of the two is taken whole from the start or from the stop, whichever is nearer: this
   machine, an address on it, an address the person named, a company. Of two addresses as near
   as each other it is the start's. In one and the same place the stop's model answers, and which
