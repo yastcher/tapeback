@@ -17,14 +17,11 @@ from tapeback.settings import Settings
 from tests.fixtures import create_silent_wav
 
 
-def test_resolve_api_key_from_stt_api_key(tmp_vault):
-    s = Settings(vault_path=tmp_vault, stt_api_key=SecretStr("sk-from-stt"))
-    assert _resolve_api_key(s) == "sk-from-stt"
-
-
-def test_resolve_api_key_from_openai_env(monkeypatch, settings):
+def test_resolve_api_key_from_openai_env_unless_stt_has_its_own(monkeypatch, settings):
     monkeypatch.setenv("OPENAI_API_KEY", "sk-from-env")
     assert _resolve_api_key(settings) == "sk-from-env"
+    own = settings.model_copy(update={"stt_api_key": SecretStr("sk-from-stt")})
+    assert _resolve_api_key(own) == "sk-from-stt"
 
 
 def test_resolve_api_key_from_llm_key_when_provider_openai(monkeypatch, tmp_vault):

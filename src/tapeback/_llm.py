@@ -5,7 +5,6 @@ provider is one row of PROVIDERS, which the test isolation reads too: a provider
 here is cut off from the suite's environment the moment it exists.
 """
 
-import ipaddress
 import os
 import time
 from collections.abc import Callable, Iterator
@@ -98,7 +97,7 @@ def endpoint_url(settings: Settings) -> str:
             f"TAPEBACK_LLM_BASE_URL for {parts.hostname} carries credentials; "
             "put the key in TAPEBACK_LLM_API_KEY."
         )
-    if parts.scheme == "http" and not _is_loopback(parts.hostname):
+    if parts.scheme == "http" and not settings.llm_endpoint_is_here:
         click.echo(f"Warning: the transcript goes to {parts.hostname} over plain http.", err=True)
     return url
 
@@ -114,15 +113,6 @@ def endpoint_address(settings: Settings) -> str:
     except ValueError:
         port = None
     return f"{host}:{port}" if port else host
-
-
-def _is_loopback(host: str) -> bool:
-    if host == "localhost":
-        return True
-    try:
-        return ipaddress.ip_address(host).is_loopback
-    except ValueError:
-        return False
 
 
 def api_key(provider: str, settings: Settings) -> str:

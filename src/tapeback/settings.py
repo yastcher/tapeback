@@ -1,5 +1,8 @@
+import ipaddress
+import os
 from pathlib import Path
 from typing import Literal, Self
+from urllib.parse import urlsplit
 from warnings import warn
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -352,6 +355,23 @@ class Settings(BaseSettings):
                 f"live_interval ({self.live_interval}s); otherwise cycles starve."
             )
         return self
+
+    def speech_key(self) -> str:
+        """The key a recording is uploaded with: its own, else OPENAI_API_KEY, else the LLM's
+        when that is OpenAI's; "" when there is none."""
+        keys = [self.stt_api_key.get_secret_value(), os.environ.get("OPENAI_API_KEY", "")]
+        if self.llm_provider == "openai":
+            keys.append(self.llm_api_key.get_secret_value())
+        return next(filter(None, keys), "")
+
+    @property
+    def llm_endpoint_is_here(self) -> bool:
+        """Whether TAPEBACK_LLM_BASE_URL is an address of this machine."""
+        try:
+            host = urlsplit(self.llm_base_url.strip()).hostname or ""
+            return host == "localhost" or ipaddress.ip_address(host).is_loopback
+        except ValueError:
+            return False
 
 
 def get_settings() -> Settings:
