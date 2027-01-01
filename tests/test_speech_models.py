@@ -300,6 +300,34 @@ def test_the_model_picked_in_setup_transcribes_the_next_call(
     assert "\nstt_model: parakeet-ultra\n" in note(vault_env)
 
 
+def test_a_run_that_broke_off_is_picked_up_where_it_did(
+    runner, vault_env, tmp_path, monkeypatch, speech_model
+):
+    """Scenario: an interrupted run is picked up. The engine fails on whoever it is given no words
+    for, so a side that should come from the cache cannot be heard again unnoticed."""
+    audio = two_people(tmp_path)
+    mine = {"Me": ["Shall we start?"]}
+    theirs = {"Ann": ["The report is ready."], "Boris": ["Then we ship on Friday."]}
+    other_model = {"gigaam-v4": "parakeet-ultra", "parakeet-ultra": "gigaam-v4"}[speech_model]
+    command = ["process", str(audio), "--name", SESSION, "--no-summarize"]
+    they_say(monkeypatch, **theirs)
+    assert runner.invoke(cli, command).exit_code == 1
+    they_say(monkeypatch, **mine)
+
+    result = process(runner, audio)
+
+    assert "Reusing the 'transcribe monitor' result from an earlier run." in result.output
+    assert lines(vault_env) == TWO_PEOPLE
+    assert runner.invoke(cli, [*command, "--model", other_model]).exit_code == 1
+
+    they_say(monkeypatch, **mine, **theirs)
+    result = process(runner, audio, "--model", other_model)
+
+    assert "Reusing" not in result.output
+    assert f"\nstt_model: {other_model}\n" in note(vault_env, AGAIN)
+    assert lines(vault_env, AGAIN) == TWO_PEOPLE
+
+
 def test_the_option_comes_before_the_setting(runner, vault_env, tmp_path, monkeypatch):
     """Even one that is refused by itself: GigaAM knows no German."""
     monkeypatch.setenv("TAPEBACK_STT_MODEL", "gigaam-v4")
