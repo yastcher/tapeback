@@ -152,9 +152,10 @@ class TrayApp:
         if self._state == TrayState.RECORDING:
             session = self._recorder.get_session_info()
             name = session["session_name"] if session else "unknown"
-            restarting = self._watch.restarting if self._watch else []
-            if restarting:
-                return f"Recording ({name}) — restarting {' and '.join(restarting)}"
+            lost = self._watch.lost if self._watch else []
+            if lost:
+                verb = "is" if len(lost) == 1 else "are"
+                return f"Recording ({name}) — {' and '.join(lost)} {verb} not being recorded"
             return f"Recording ({name})"
         if self._state == TrayState.PROCESSING:
             return "Processing..."
@@ -166,15 +167,15 @@ class TrayApp:
             self._poll_recorders()
 
     def _poll_recorders(self) -> None:
-        """Bring back a recorder of this recording that died (ADR-022)."""
+        """Watch the recorders of this recording (ADR-022)."""
         if self._state != TrayState.RECORDING:
             return
         if self._watch is None:
             self._watch = RecorderWatch(self._recorder, self._settings)
-        before = self._watch.restarting
+        before = self._watch.lost
         for line in self._watch.poll():
             logger.warning("%s", line)
-        if self._watch.restarting != before and self._sni is not None:
+        if self._watch.lost != before and self._sni is not None:
             self._sni.set_tooltip("tapeback", self._tooltip_text())
 
     def _update_state(self, new_state: TrayState) -> None:

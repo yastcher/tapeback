@@ -119,7 +119,7 @@ def test_takes_that_recorded_nothing_are_too_short_to_merge(tmp_path):
         merge_takes(session, tmp_path, 48000)
 
     assert str(raised.value) == (
-        "The recording is shorter than a second: nothing to transcribe. "
+        "Less than a second of sound was recorded: nothing to transcribe. "
         f"Its audio stays in {tmp_path}."
     )
 

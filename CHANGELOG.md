@@ -21,6 +21,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `tapeback voices learn` does not add a voice to a person it is nothing like: with two people of one name in a profile, both went by it in every later note. A name typed in other letters, `ann` for `Ann`, is the same person, and a note with both is refused.
 
 ### Fixed
+- **A side that was not recorded at all was noticed only at the stop.** The sound server can give a recorder nothing, not even silence. After 10 seconds the terminal now says so, with the command that may bring the sound back, and the note says what was not recorded, up to the stop.
 - **The two sides of a call could stand seconds apart in the note.** A device that woke up late, or a break in its sound, moved all its later words earlier. What each side said now stands where it was heard.
 - **Words went missing from stereo notes, about one in a hundred:** Whisper gives some words no length, and the silence filter took them for silence. "Not on Friday" could become "not Friday". In a mono recording such a word could stand under the next speaker.
 - A phrase Whisper gave without its words is no longer lost when the same person speaks right before or after it.

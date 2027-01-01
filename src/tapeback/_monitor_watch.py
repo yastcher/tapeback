@@ -124,6 +124,16 @@ def streams_playing_elsewhere(sink: str) -> list[Stream]:
     return streams
 
 
+def restart_command() -> str | None:
+    """What restarts the sound server running here; None when it does not say which it is."""
+    info = _pactl_json("info")
+    name = info.get("server_name") if isinstance(info, dict) else None
+    if not isinstance(name, str):
+        return None
+    units = "pipewire pipewire-pulse wireplumber" if "PipeWire" in name else "pulseaudio"
+    return f"systemctl --user restart {units}"
+
+
 class MonitorWatch:
     """Reads what the monitor recorded since the last poll, and says when to worry."""
 

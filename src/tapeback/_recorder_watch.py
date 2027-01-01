@@ -1,5 +1,5 @@
-"""Watches the recorders while they record (ADR-022): restarts one that died, and notes when
-the sound of each was heard.
+"""Watches the recorders while they record (ADR-022): restarts one that died, says when one
+gets no sound, and notes when the sound of each was heard.
 
 `tapeback start` and the tray poll it. Only the process that started the session does any
 of this: a tray that adopted a session only shows it.
@@ -11,14 +11,17 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from tapeback import _session, const
+from tapeback._monitor_watch import restart_command
 from tapeback.recorder import Recorder, meeting_time
 from tapeback.settings import Settings
 
 # The wait before a restart, doubling while restarts keep dying (spec of 2026-12-09).
 _FIRST_DELAY_SECONDS = 1.0
 _MAX_DELAY_SECONDS = 30.0
-# Sound this far behind the clock was lost; less than that may be on its way (spec of
-# 2026-12-31).
+# How long a running recorder may get nothing, not even silence, before the person is told
+# (spec of 2026-12-31).
+_NO_SOUND_SECONDS = 10.0
+# Sound this far behind the clock was lost; less than that may be on its way (the same spec).
 _LOST_SECONDS = 1.0
 
 # How the person reads about each channel: its recorder, and the channel itself.
@@ -87,6 +90,14 @@ class RecorderWatch:
         self._delays: dict[_session.Channel, float] = {}
         self._takes: dict[_session.Channel, list[_session.Take]] = {}
         self._heard: dict[_session.Channel, _Heard] = {}
+        # When sound last came to each channel, in epoch seconds, and for how long none has.
+        self._last: dict[_session.Channel, float] = {}
+        self._quiet: dict[_session.Channel, float] = {}
+        # The channels nothing is recorded on, as the person was told.
+        self._lost: set[_session.Channel] = set()
+        self._polled_at = recorder.ticks()
+        # Asked while it answers: one that hangs later gives no sound and no name.
+        self._restarts_the_server = restart_command()
 
     @property
     def takes(self) -> dict[_session.Channel, list[_session.Take]]:
@@ -94,9 +105,9 @@ class RecorderWatch:
         return {channel: list(row) for channel, row in self._takes.items()}
 
     @property
-    def restarting(self) -> list[str]:
-        """The recorders that died and wait for their restart, as the person reads them."""
-        return [_NAMES[channel][0] for channel in self._retry_at]
+    def lost(self) -> list[str]:
+        """The channels nothing is recorded on now, as the person reads them."""
+        return [const.CHANNEL_NAMES[ch] for ch in _session.CHANNELS if ch in self._lost]
 
     def poll(self) -> list[str]:
         """Check each channel's recorder once; returns what to tell the person."""
@@ -104,21 +115,32 @@ class RecorderWatch:
         if session is None:
             # Stopped, from here or elsewhere: nothing is waiting for a restart any more.
             self._retry_at.clear()
+            self._lost.clear()
             return []
         self._takes = session["takes"]
         if session["owner"] != os.getpid():
             return []
-        lines = []
+        ticks = self._recorder.ticks()
+        # A poll that came late counts for one: a machine that froze gave the recorders no
+        # time either.
+        waited = min(ticks - self._polled_at, const.RECORDER_POLL_SECONDS)
+        self._polled_at = ticks
+        lines, deaf = [], False
         for channel in _session.CHANNELS:
             take = session["takes"][channel][-1]
             retry_at = self._retry_at.get(channel)
             if retry_at is not None:
-                if self._recorder.ticks() >= retry_at:
+                if ticks >= retry_at:
                     lines.extend(self._restart(channel))
             elif not _session.process_running(take["pid"]):
                 lines.append(self._died(channel, session, take))
-            else:
-                self._hears(channel, session, take)
+            elif (since := self._hears(channel, session, take)) is not None:
+                lines.extend(self._back(channel, session, since))
+            elif said := self._deaf(channel, session, waited):
+                lines.append(said)
+                deaf = True
+        if deaf:
+            lines.append(self._what_helps())
         return lines
 
     def _hears(
@@ -131,6 +153,7 @@ class RecorderWatch:
             bytes_per_second = session["rate"] * const.BYTES_PER_SAMPLE
             heard = _Heard(take["path"], take["start"], bytes_per_second)
             self._heard[channel] = heard
+            self._quiet[channel] = 0.0
         size = _session.sound_bytes(take)
         # The clock after the size: what came between the two is then late, not early.
         since = heard.look(size, self._recorder.ticks() - session["ticks"])
@@ -139,10 +162,45 @@ class RecorderWatch:
             self._recorder.note_take(channel, heard=marks)
         return since
 
+    def _back(
+        self, channel: _session.Channel, session: _session.SessionData, since: float
+    ) -> list[str]:
+        """Say that a lost channel is recorded again, once sound has come to it."""
+        now = self._recorder.now()
+        self._last[channel], self._quiet[channel] = now, 0.0
+        if channel not in self._lost:
+            return []
+        self._lost.remove(channel)
+        ago = self._recorder.ticks() - session["ticks"] - since
+        return [f"{_NAMES[channel][1]} is being recorded again from {self._clock_time(now - ago)}."]
+
+    def _deaf(
+        self, channel: _session.Channel, session: _session.SessionData, waited: float
+    ) -> str | None:
+        """Say once of a recorder that runs and gets no sound that nothing is recorded."""
+        before = self._quiet[channel]
+        self._quiet[channel] = before + waited
+        if not before < _NO_SOUND_SECONDS <= before + waited:
+            return None
+        self._lost.add(channel)
+        since = self._clock_time(self._last.get(channel, session["clock"]))
+        return (
+            f"Warning: {const.CHANNEL_NAMES[channel]} is not being recorded: no sound has come "
+            f"to its recorder since {since}."
+        )
+
+    def _what_helps(self) -> str:
+        command = self._restarts_the_server
+        return (
+            f"  Restarting the sound server may help{f': {command}' if command else ''}\n"
+            "  (every app loses sound for a moment; the recording goes on by itself)"
+        )
+
     def _died(
         self, channel: _session.Channel, session: _session.SessionData, take: _session.Take
     ) -> str:
         second = self._recorder.ticks() - session["ticks"]
+        self._lost.add(channel)
         self._recorder.note_take(channel, ended=second)
         self._wait(channel, ran=second - take["start"])
         reason = _last_line(_session.log_path(take["path"]))
@@ -151,6 +209,8 @@ class RecorderWatch:
         return f"Warning: {stopped}{because}. Restarting it."
 
     def _restart(self, channel: _session.Channel) -> list[str]:
+        """Start the next recorder; that its channel is recorded again is said once sound
+        has come to it."""
         try:
             take = self._recorder.restart(channel)
         except OSError as error:
@@ -159,11 +219,9 @@ class RecorderWatch:
             self._wait(channel, ran=0.0)
             return [f"Warning: {_NAMES[channel][0]} could not be restarted ({error}). Retrying."]
         del self._retry_at[channel]
-        if take is None:
-            return []
-        self._takes.setdefault(channel, []).append(take)
-        at = self._clock_time(self._recorder.now())
-        return [f"{_NAMES[channel][1]} is being recorded again from {at}."]
+        if take is not None:
+            self._takes.setdefault(channel, []).append(take)
+        return []
 
     def _wait(self, channel: _session.Channel, ran: float) -> None:
         """Schedule the next attempt: the first wait again once a take ran for the

@@ -294,7 +294,7 @@ def _says_it_is_too_short(result) -> None:
     assert result.exit_code == 1
     assert isinstance(result.exception, SystemExit)
     assert result.output.splitlines()[-1] == (
-        "The recording is shorter than a second: nothing to transcribe. "
+        "Less than a second of sound was recorded: nothing to transcribe. "
         f"Its audio stays in {session}."
     )
     assert sorted(p.name for p in session.iterdir() if p.suffix == ".wav") == [

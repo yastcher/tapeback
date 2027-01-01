@@ -1,5 +1,7 @@
 # A recorder that gets no sound
 
+**Status:** done 2027-01-01.
+
 Seen on 2026-12-28: the sound server gave neither recorder a byte. Both processes lived, both
 files kept the 44 bytes of their header, `tapeback start` said nothing for 108 s, and the stop
 called it a recording shorter than a second. `_recorder_watch.py` asked only whether a recorder

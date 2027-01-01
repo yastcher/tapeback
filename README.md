@@ -21,7 +21,7 @@ Works with any video call platform: Google Meet, Zoom, Teams, Telegram, Discord,
 - **Known voices by name**: a speaker whose voice matches a voice profile is named in the note, the other person of a one-on-one call can be named in advance (`--with Anna`), and your own side can carry your name instead of "You" ([details](#speaker-names))
 - **Stereo channel separation**: your mic (left) vs. others (right) for "You" attribution by default
 - **Says when the other side is not recorded**: while you record, it names a meeting app that plays to an output tapeback does not record, with the command that moves it ([details](#the-other-side-is-missing-from-the-note))
-- **Survives a recorder that dies**: a recorder that stops mid-meeting is restarted, and the note says where a channel was not recorded ([details](#a-recorder-stopped-during-the-meeting))
+- **Survives a recorder that dies, and says when one gets no sound**: the first is restarted, for the second the terminal names what helps, and the note says where a channel was not recorded ([details](#a-recorder-stopped-or-got-no-sound))
 - **Obsidian-native output**: Markdown with YAML frontmatter, wikilinks to audio files
 - **LLM summarization**: Anthropic, OpenAI, Groq, Gemini, DeepSeek, OpenRouter, Qwen (with automatic provider fallback), any OpenAI-compatible API, or a model on this machine (`TAPEBACK_LLM_PROVIDER=local`, no key needed). Choose a [template](#summary-templates); the summary stays in the meeting's language
 - **System tray**: start/stop recording from the tray icon, no terminal needed
@@ -766,7 +766,7 @@ To make its note after all, give the file named after `Audio saved:` to `tapebac
 If FFmpeg fails to merge the channels, the terminal and run record include its first
 error line when available, rather than just the exit code.
 
-### A recorder stopped during the meeting
+### A recorder stopped or got no sound
 
 Each channel is recorded by its own `parecord`. One that exits mid-meeting (the sound
 server restarted, the process was killed) is restarted after 1 s, then 2, 4… up to 30 s
@@ -775,6 +775,17 @@ while restarts keep failing, and the terminal says so:
 ```
 Warning: the microphone recorder stopped at 10:12:05 (Stream error: Connection terminated). Restarting it.
 The microphone is being recorded again from 10:12:08.
+```
+
+The sound server can also give a running recorder nothing at all, not even silence. After
+10 s of that the terminal says so and names what may help. The recorder goes on running:
+another one would hear no more.
+
+```
+Warning: the microphone is not being recorded: no sound has come to its recorder since 10:12:05.
+  Restarting the sound server may help: systemctl --user restart pulseaudio
+  (every app loses sound for a moment; the recording goes on by itself)
+The microphone is being recorded again from 10:12:41.
 ```
 
 A restarted recorder writes a new file next to the first (`mic.1.wav`). The note places
@@ -787,7 +798,7 @@ silence, and says so above the transcript:
 ```
 
 Only a stop ends a recording: Ctrl+C, `tapeback stop` or the tray. When both recorders
-stop at once, both are restarted. The tray shows `restarting the microphone recorder`
+stop at once, both are restarted. The tray shows `the microphone is not being recorded`
 in its tooltip; a tray that finds a recording another process started leaves its
 recorders to that process.
 

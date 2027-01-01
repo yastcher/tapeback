@@ -29,11 +29,11 @@ class ProcessingFailed(RuntimeError):
 
 
 class RecordingTooShort(RuntimeError):
-    """Neither channel holds a second of audio: a stop came that soon."""
+    """Neither channel holds a second of audio: a stop came that soon, or no sound did."""
 
     def __init__(self, directory: Path) -> None:
         super().__init__(
-            "The recording is shorter than a second: nothing to transcribe. "
+            "Less than a second of sound was recorded: nothing to transcribe. "
             f"Its audio stays in {directory}."
         )
 
