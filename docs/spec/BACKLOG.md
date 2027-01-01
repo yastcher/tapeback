@@ -481,8 +481,8 @@ the recording. A check made before a stage cannot see a clamp that latches durin
   (`pactl load-module module-null-sink`, `parecord --device=<sink>.monitor`, `pactl
   unload-module`, then `pactl list short source-outputs`). In a meeting, a headset or an
   HDMI or Bluetooth output that goes away would put the user's own voice into the monitor
-  channel, and nothing in the note would say so. Not measured on PipeWire. Owed: notice
-  the move (the stream's source against the device the recorder was given) and decide
-  whether that channel stops or warns.
+  channel, and nothing in the note would say so. PipeWire 1.0.5 and 1.4.2 move the stream
+  the same way (measured 2026-12-31). Owed: notice the move (the stream's source against
+  the device the recorder was given) and decide whether that channel stops or warns.
 - So a recorder dies when it is killed or the sound server restarts, not when a device
   goes away: a fix for a dead recorder does not cover this case.
