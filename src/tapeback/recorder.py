@@ -326,28 +326,32 @@ class Recorder:
 
         devices: dict[_session.Channel, str] = {"monitor": monitor_source, "mic": mic_source}
         self._state_dir.mkdir(parents=True, exist_ok=True)
-        with _session.interrupts_held(), _session.locked(self._lock_file):
-            # Another one may have started while this one looked for the devices.
-            self._refuse_while_recording()
-            directory = _new_session_dir(settings, session_name)
-            ticks = self.ticks()
-            takes: dict[_session.Channel, list[_session.Take]] = {}
-            for channel in _session.CHANNELS:
-                wav = _session.take_path(directory, channel, 0)
-                pid = _session.spawn_take(settings.sample_rate, devices[channel], wav)
-                takes[channel] = [{"path": str(wav), "pid": pid, "start": 0.0}]
-            session: SessionData = {
-                "session_name": session_name,
-                "started_at": started.isoformat(),
-                "clock": instant.timestamp(),
-                "ticks": ticks,
-                "owner": os.getpid(),
-                "rate": settings.sample_rate,
-                "devices": devices,
-                "takes": takes,
-                **at_the_start(settings),
-            }
-            _session.write_session(self._session_file, session)
+        try:
+            with _session.interrupts_held(), _session.locked(self._lock_file):
+                # Another one may have started while this one looked for the devices.
+                self._refuse_while_recording()
+                directory = _new_session_dir(settings, session_name)
+                ticks = self.ticks()
+                takes: dict[_session.Channel, list[_session.Take]] = {}
+                for channel in _session.CHANNELS:
+                    wav = _session.take_path(directory, channel, 0)
+                    pid = _session.spawn_take(settings.sample_rate, devices[channel], wav)
+                    takes[channel] = [{"path": str(wav), "pid": pid, "start": 0.0}]
+                session: SessionData = {
+                    "session_name": session_name,
+                    "started_at": started.isoformat(),
+                    "clock": instant.timestamp(),
+                    "ticks": ticks,
+                    "owner": os.getpid(),
+                    "rate": settings.sample_rate,
+                    "devices": devices,
+                    "takes": takes,
+                    **at_the_start(settings),
+                }
+                _session.write_session(self._session_file, session)
+        except KeyboardInterrupt:  # held until now: its recorders run, and nobody will watch them
+            self.of(session).stop()
+            raise
 
         return session
 

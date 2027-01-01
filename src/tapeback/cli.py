@@ -166,30 +166,30 @@ def start(
     session = Recorder().start(settings, session_name=name)
     recorder = Recorder().of(session)
     session_path = _session.directory(session)
-
-    click.echo(f"Recording started: {session['session_name']}", err=True)
-    click.echo(f"Monitor: {monitor}", err=True)
-    click.echo(f"Mic: {mic}", err=True)
-
     live_transcriber = None
-    if settings.live and not no_live:
-        from tapeback.live import LiveTranscriber
-
-        channels = (session_path / const.FILE_MIC, session_path / const.FILE_MONITOR)
-        live_transcriber = LiveTranscriber(
-            settings, session_path.name, *channels, is_recording=recorder.is_recording
-        )
-        live_transcriber.start()
-        click.echo(f"Live transcript: {live_transcriber.live_md_path}", err=True)
-
-    _echo_remote_stt_notice(settings, live=live_transcriber is not None)
-
-    click.echo("Run 'tapeback stop' to finish and transcribe.", err=True)
-    click.echo("Or press Ctrl+C to stop and transcribe now.", err=True)
-
-    recorders = RecorderWatch(recorder, settings)
-    watch = MonitorWatch(session_path / const.FILE_MONITOR, settings)
     try:
+        click.echo(f"Recording started: {session['session_name']}", err=True)
+        click.echo(f"Monitor: {monitor}", err=True)
+        click.echo(f"Mic: {mic}", err=True)
+
+        if settings.live and not no_live:
+            with _session.interrupts_held():  # numpy cut short is not imported again
+                from tapeback.live import LiveTranscriber
+
+            channels = (session_path / const.FILE_MIC, session_path / const.FILE_MONITOR)
+            live_transcriber = LiveTranscriber(
+                settings, session_path.name, *channels, is_recording=recorder.is_recording
+            )
+            live_transcriber.start()
+            click.echo(f"Live transcript: {live_transcriber.live_md_path}", err=True)
+
+        _echo_remote_stt_notice(settings, live=live_transcriber is not None)
+
+        click.echo("Run 'tapeback stop' to finish and transcribe.", err=True)
+        click.echo("Or press Ctrl+C to stop and transcribe now.", err=True)
+
+        recorders = RecorderWatch(recorder, settings)
+        watch = MonitorWatch(session_path / const.FILE_MONITOR, settings)
         while recorder.is_recording():
             for line in recorders.poll():
                 click.echo(line, err=True)
