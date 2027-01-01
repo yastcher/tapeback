@@ -272,6 +272,9 @@ TAPEBACK_DIARIZE_ENGINE=pyannote
 TAPEBACK_HF_TOKEN=hf_your_token_here
 ```
 
+pyannote's own statistics, which would tell its authors the length of every recording, are
+turned off. To send them, set `PYANNOTE_METRICS_ENABLED=true` in the environment.
+
 Voices learned with either engine are known to the other. If you installed
 `tapeback-diarize` when it was the only way to tell speakers apart, you can remove it:
 `yay -R tapeback-diarize`, or `sudo dpkg -r tapeback-diarize`.

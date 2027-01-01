@@ -28,5 +28,12 @@ once, knowingly. The fallback exists because a summary that silently fails is wo
 for most users than a second provider, and masking (ADR-009) covers that path. A start set to
 a company may have chosen nothing, since that is the default: there the stop's choice counts.
 
+**Now (2026-12-28).** A library can have an outbound path of its own: pyannote.audio 4 posts the
+length of every recording to otel.pyannote.ai, and tapeback up to 0.12.0 let it. `_pyannote.py`
+turns that off before the import, unless the person has set `PYANNOTE_METRICS_ENABLED` themselves
+(`tests/regressions/test_pyannote_sends_no_statistics.py`). GigaAM, Parakeet, Whisper and
+Nemotron, once their models are downloaded, ask for no host at all: `connect` and `getaddrinfo`
+were counted through a whole `tapeback process`, child processes included.
+
 **Consequences.** Each new outbound path asks for a rerun of the security review
 (BACKLOG §10). Providers that never join the chain: ADR-011.

@@ -5,6 +5,7 @@ and a Hugging Face token whose account accepted the model's terms. diarizer.py i
 module only when it is chosen.
 """
 
+import os
 import sys
 import wave
 from collections.abc import Callable
@@ -29,6 +30,10 @@ DIARIZATION_VRAM_MIN_MIB = 1500
 PYANNOTE_OUTPUT_WITH_EMBEDDINGS = 4
 # pyannote's embeddings: one row per speaker, one column per dimension.
 EMBEDDING_MATRIX_NDIM = 2
+
+# pyannote posts statistics of its use, the length of every recording among them, unless told not
+# to before it is imported (ADR-010).
+os.environ.setdefault("PYANNOTE_METRICS_ENABLED", "false")
 
 
 def diarize(settings: Settings, audio_path: Path, on_status: Callable[[str], None]) -> Diarization:
