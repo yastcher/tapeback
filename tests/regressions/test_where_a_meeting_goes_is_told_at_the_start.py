@@ -14,6 +14,7 @@ from unittest.mock import patch
 import pytest
 
 from tapeback.cli import cli
+from tapeback.recorder import Recorder
 from tests.fake_openai import reply, stt_endpoint
 from tests.fixtures import mock_whisper_by_channel
 
@@ -121,6 +122,40 @@ def test_a_meeting_for_your_own_server_goes_to_it_without_a_company_s_key(
     (request,) = llm_endpoint.requests
     assert b"about it" in request.body
     assert b"a-company-s-key" not in request.raw
+
+
+@pytest.mark.parametrize("stopped", ["in the same terminal", "elsewhere"])
+@pytest.mark.parametrize(
+    "refused",
+    [
+        ("http://ann:a-key@{}", "carries credentials; put the key in TAPEBACK_LLM_API_KEY."),
+        (
+            "http://{}?token=a-key",
+            "has a query, so no request would reach the API; put a key in TAPEBACK_LLM_API_KEY.",
+        ),
+    ],
+    ids=["a login", "a query"],
+)
+def test_a_key_in_the_address_of_your_api_is_not_written_into_the_session(
+    recording_started, llm_endpoint, stop, monkeypatch, stopped, refused
+):
+    """It is no place for one, and the summary is refused wherever the recording is stopped."""
+    with_a_key, why = refused
+    address = with_a_key.format(llm_endpoint.url.removeprefix("http://"))
+    own = {"llm_provider": "openai_compatible", "llm_base_url": address, "llm_model": "qwen3.5-4b"}
+    recording_started(SESSION, **own)
+    session = Recorder().session_file.read_text()
+    if stopped == "in the same terminal":
+        for name, value in own.items():
+            monkeypatch.setenv(f"TAPEBACK_{name.upper()}", value)
+
+    said = stop()
+
+    assert llm_endpoint.url.removeprefix("http://") in session
+    assert "a-key" not in session
+    assert llm_endpoint.requests == []
+    said_why = f"Warning: Summarization failed: TAPEBACK_LLM_BASE_URL for 127.0.0.1 {why}"
+    assert said_why in said.splitlines()
 
 
 def test_the_sound_of_a_meeting_transcribed_here_is_not_uploaded(

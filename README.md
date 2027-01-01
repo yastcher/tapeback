@@ -400,9 +400,9 @@ may keep what they receive, as with OpenRouter's above.
 
 The key comes from `TAPEBACK_LLM_API_KEY` only. This provider never falls back to the
 ones above, and they never fall back to it. Masking applies as with any provider. An
-address with credentials in it is refused, and plain `http` to another machine works
-but warns. `TAPEBACK_LLM_TIMEOUT` (600 s) bounds one answer. `tapeback status` shows
-the host and port, never the rest of the address.
+address with credentials or a query in it is refused, and plain `http` to another
+machine works but warns. `TAPEBACK_LLM_TIMEOUT` (600 s) bounds one answer.
+`tapeback status` shows the host and port, never the rest of the address.
 
 ### PII masking
 

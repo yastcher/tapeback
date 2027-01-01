@@ -22,6 +22,9 @@ transcript out; remote STT (2026-09) uploads the meeting's audio.
   company is up to the stop too, since the keys are its own; a key goes only where the stop's
   settings would send it (`tests/test_told.py`,
   `tests/regressions/test_where_a_meeting_goes_is_told_at_the_start.py`).
+- A key may stand in an address too (2027-01-01). Its login and query are struck out of what the
+  session keeps, and a summary by an address with either is refused wherever the recording is
+  stopped. One in the path is kept, since without it the address is another.
 
 **Why.** A meeting is personal data; sending it anywhere is the user's choice, made
 once, knowingly. The fallback exists because a summary that silently fails is worse
