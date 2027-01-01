@@ -675,7 +675,7 @@ setting may start with `~`, your home directory.
 | `TAPEBACK_RUN_LOG` | `true` | Write one JSON record per run (settings used, every status line, outcome) so a failed or interrupted run can be diagnosed afterwards. Never contains credentials |
 | `TAPEBACK_RUN_LOG_DIR` | *(XDG)* | Where run records go. Default `~/.local/share/tapeback/runs` (honours `XDG_DATA_HOME`). Oldest records are pruned past 200 |
 | `TAPEBACK_PAUSE_THRESHOLD` | `1.0` | Seconds of silence after which the same person's next words start a new line of the note. With GigaAM and Parakeet it is at least 2, with Whisper at least 1; Whisper's phrases from the microphone are cut at such pauses too |
-| `TAPEBACK_GATE_MIC_SILENCE` | `true` | Silence the mic channel where you're only listening (mic quiet / monitor dominant) before transcription, so the other side is not heard through your microphone and Whisper doesn't loop on the pauses. Dual-channel pipeline only |
+| `TAPEBACK_GATE_MIC_SILENCE` | `true` | Silence the microphone before transcription where the other side is much louder, so that it is not heard through your loudspeakers. For Whisper also where the microphone is quiet: it makes words up over silence. Dual-channel pipeline only |
 
 How Whisper decodes. GigaAM and Parakeet take none of these, and the output says so when one is set:
 

@@ -245,10 +245,11 @@ def process_stereo_file(
     with stage_timer("split", on_status):
         mic_16k, monitor_16k = split_channels_16k(stereo_path, output_dir)
 
+    given = given_to(settings.stt_backend, settings.stt_model)
     if settings.gate_mic_silence:
         # Silence the mic where the user only listens, so Whisper doesn't loop on it.
         with stage_timer("gate mic", on_status):
-            gate_wav_inactive(mic_16k, mic_raw, monitor_raw, raw_sr)
+            gate_wav_inactive(mic_16k, mic_raw, monitor_raw, raw_sr, given=given)
 
     mic_segments, monitor_segments, info = _hear(
         settings,
@@ -256,7 +257,6 @@ def process_stereo_file(
         lambda model: model.transcribe_stereo(mic_16k, monitor_16k, on_status=on_status),
     )
     doubt_language(settings, [mic_segments, monitor_segments], info, on_status)
-    given = given_to(settings.stt_backend, settings.stt_model)
     mic_segments = filter_mic_channel(
         mic_segments,
         mic_raw,

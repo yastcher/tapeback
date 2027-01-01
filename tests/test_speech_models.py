@@ -107,9 +107,8 @@ def test_nothing_is_said_of_whispers_settings_nobody_set(
 
 
 def test_quiet_words_stay_in_the_note(runner, vault_env, tmp_path, monkeypatch, speech_model):
-    """The other side recorded under the level of silence, and a word of yours said under it. The
-    filter is for what Whisper makes up over silence, and these models are given speech alone."""
-    monkeypatch.setenv("TAPEBACK_GATE_MIC_SILENCE", "false")
+    """Both sides are recorded under the level of silence, all of them or a word. That level is for
+    what Whisper makes up over silence, and these models are given speech alone."""
     they_say(
         monkeypatch,
         Me=["One two three four five six seven eight nine ten."],

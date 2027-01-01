@@ -27,6 +27,9 @@ levelled before it (ADR-006).
 - Loudness decides nothing. A leak may be louder than the call, and an answer as quiet as an echo.
 - It holds for every speech model whose words have times, with diarization and without. Whisper
   makes words up over silence, so its words are judged by their level first, as before.
+- The mic gate, which silences the microphone where the other side is much louder, stays in front
+  of it. For GigaAM and Parakeet its bar is 0.13 of the other side's level instead of 0.3, and it
+  no longer silences what is merely quiet: these models hear speech alone and make nothing up.
 - The output says how many words were left out of which side.
 - What is left of an echo under a diarizer's label is told by ADR-023's rule, by words a second.
 
@@ -43,6 +46,9 @@ levelled before it (ADR-006).
   as loud as the call, up to 2 of the 144–293 words of the other side stay under the user, and up to
   2 of the user's own are lost. Of an echo through a codec twice, 4 to 30 times quieter than the
   voice, a tenth to a fifth stays, and nothing is lost.
+- The gate cost the user their own words. With the lower bar there were 28 more of 2181 on four
+  calls. With a microphone four times quieter there were 153 in three minutes instead of 38: the
+  rest had lain under the level of silence.
 
 **Consequences.**
 - A copy the model misheard from beginning to end stays: 4 to 11 words in two and a half minutes of

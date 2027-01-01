@@ -112,6 +112,12 @@ suppressed. GigaAM and Whisper wrote no more of the user's words after it than a
 some 30 others GigaAM made of its eight minutes went with the label the diarizer gave them (ADR-023).
 It takes 3 to 6 seconds for a call of an hour and a half.
 
+**The mic gate** silenced the microphone under the level of silence and under 0.3 of the other side's.
+GigaAM hears no more of the other side with the second bar at 0.13 and without the first, and more of
+the user: 2209 words instead of 2181 on four calls, 22 instead of 13 in three minutes of the call with
+the loudest loudspeakers, and 153 instead of 38 in three minutes with a microphone made four times
+quieter.
+
 **Lines under a second.** The note left them all out as noise. Cut at pauses and at the ends of
 sentences, 37% of GigaAM's segments last under a second and hold a tenth of its text, and all but 8
 of 402 were heard by another model too; 5 of the 8 are hums. Of Whisper's such lines, after the
@@ -220,7 +226,8 @@ Each is the agent's default unless a name stands by it.
     the silence filter, which judges every word by its level: these models are given speech alone
     and make nothing up over silence, and a word of theirs may last a twentieth of a second. It
     took one word in seven of a quietly recorded call. Nor is a stretch of theirs left out for
-    being quieter than the other side: what came over from it is told by its sound (ADR-025).
+    being quieter than the other side: what came over from it is told by its sound, and the mic
+    gate silences only what leaks out of the loudspeakers (ADR-025).
 12. **The device** is chosen as the diarizer's: the card through Vulkan when `resolve_device` clears
     it (ADR-004), the CPU otherwise and after a failure on the card. The engine gets two threads
     beside the card and one a core on the CPU, not its default (Measured, "Threads").
@@ -294,8 +301,12 @@ Scenario: A short reply is a line of its own
   Then the answer is in the note, under who gave it, and a "mm-hmm" is not
 
 Scenario: A call recorded quietly
-  Given GigaAM or Parakeet, and the other side recorded under the level of silence
+  Given GigaAM or Parakeet, and either side recorded under the level of silence
   Then every word the model heard is in the note
+
+Scenario: Somebody says "yes" while I speak
+  Given GigaAM or Parakeet, and a "yes" four times louder than my microphone
+  Then my sentence is in the note, and the "yes" too, each under who said it
 
 Scenario: The other side comes out of my loudspeakers
   Given the microphone hears the other side, quieter or louder than the call has it

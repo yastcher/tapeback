@@ -70,6 +70,10 @@ CHANNEL_EPSILON = 1e-10
 SILENCE_WINDOW_SEC = 0.1
 SILENCE_ADAPTIVE_FACTOR = 0.4
 SILENCE_MONITOR_FACTOR = 0.3
+# The same for a model given speech alone, which makes nothing up where the user is quiet: no more
+# than what leaks out of the loudspeakers. On recorded calls that was an eighth at most in most of
+# a call, and a louder leak is told by its sound (ADR-025).
+LEAK_MONITOR_FACTOR = 0.13
 # RMS energy floor (raw int16 scale) below which audio counts as silence
 SILENCE_RMS_THRESHOLD = 200.0
 

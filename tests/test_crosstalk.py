@@ -34,6 +34,21 @@ def process(runner, audio, *args: str) -> str:
     return result.output
 
 
+def test_a_loud_yes_in_the_middle_of_a_sentence_leaves_it_in_the_note(
+    runner, vault_env, tmp_path, monkeypatch
+):
+    """Scenario: somebody says "yes" while I speak."""
+    they_say(monkeypatch, Me=["First we ship it.", "Then we call them back."], Ann=["Yes."])
+    mine = [(0.0, 2.0, "Me", 0.1), (2.6, 4.2, "Me", 0.1)]
+
+    process(runner, record(tmp_path / "call.wav", 6.0, mine, [(3.2, 3.6, "Ann", 0.4)]))
+
+    assert lines(vault_env) == [
+        "[00:00:00] **You:** First we ship it. Then we call them back.",
+        "[00:00:03] **Speaker 1:** Yes.",
+    ]
+
+
 def test_a_sentence_said_while_they_talk_louder_stays(runner, vault_env, tmp_path, monkeypatch):
     they_say(monkeypatch, Me=["Wait a moment."], Ann=["Do not forget the invoice, please."])
     audio = record(tmp_path / "call.wav", 6.0, [(2.0, 3.0, "Me", 0.1)], [(1.0, 3.5, "Ann", 0.3)])

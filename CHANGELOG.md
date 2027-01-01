@@ -30,6 +30,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - When a recording cannot be processed, or the vault cannot be written, the line about it ends with the command that makes its note later, with the options the recording was started with.
 
 ### Fixed
+- **A quiet microphone no longer costs you your words.** What you said under a fixed level was taken for silence, and so was what you said while the other side was three times louder. GigaAM and Parakeet hear it now; with Whisper it is as before.
 - **Short replies stay in the note.** Everything said in under a second was left out as noise, so "Agreed?" stood there and "Yes." did not, nor a "No." with a pause after it. Now only a hum ("mm-hmm"), however long, and a word Whisper was unsure of are left out. A reply that is a number stays, too.
 - **Two `tapeback start` at once both recorded, and a stop ended only one.** After a hotkey pressed twice the other one's recorders went on, the microphone included, until they were killed by hand. The second start is now refused.
 - **A recording could erase an earlier one of the same name.** When `daily` gets no note, because its processing failed or was interrupted, its audio stays. The next `tapeback start daily` recorded over it, then removed it. Every recording now has a directory of its own, and the note keeps the name you gave.

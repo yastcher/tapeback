@@ -124,6 +124,7 @@ def gate_inactive_regions(
     other_raw: np.ndarray,
     raw_sr: int,
     rms_threshold: float = const.SILENCE_RMS_THRESHOLD,
+    monitor_factor: float = const.SILENCE_MONITOR_FACTOR,
 ) -> np.ndarray:
     """Zero windows of target_16k where the speaker is inactive.
 
@@ -144,7 +145,7 @@ def gate_inactive_regions(
         t1 = (start + window_samples) / out_sr
         target_rms = _rms_for_range(t0, t1, target_raw, raw_sr)
         other_rms = _rms_for_range(t0, t1, other_raw, raw_sr)
-        listening = target_rms < other_rms * const.SILENCE_MONITOR_FACTOR
+        listening = target_rms < other_rms * monitor_factor
         if target_rms < rms_threshold or listening:
             out[start : start + window_samples] = 0.0
     return out

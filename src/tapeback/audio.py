@@ -158,19 +158,23 @@ def gate_wav_inactive(
     target_raw: np.ndarray,
     other_raw: np.ndarray,
     raw_sr: int,
+    *,
+    given: Given = "sound",
 ) -> None:
     """Silence the listening regions of a 16 kHz mono WAV in place.
 
     Reads the WAV, zeroes windows where the speaker is inactive (see
     channel.gate_inactive_regions), and writes it back — so Whisper never sees the
-    mic channel's pauses and can't hallucinate loops on them.
+    mic channel's pauses and can't hallucinate loops on them. From a model given speech
+    alone it keeps only the other side, heard out of the loudspeakers.
     """
     with wave.open(str(wav_path), "rb") as wf:
         sample_rate = wf.getframerate()
         frames = wf.readframes(wf.getnframes())
 
     samples = np.frombuffer(frames, dtype=np.int16).astype(np.float32)
-    gated = gate_inactive_regions(samples, target_raw, other_raw, raw_sr)
+    bars = (0.0, const.LEAK_MONITOR_FACTOR) if given == "speech" else ()
+    gated = gate_inactive_regions(samples, target_raw, other_raw, raw_sr, *bars)
 
     with wave.open(str(wav_path), "wb") as wf:
         wf.setnchannels(1)

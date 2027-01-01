@@ -577,3 +577,10 @@ module at its first use ([PEP 810](https://peps.python.org/pep-0810/)). Tried on
 Open: what `PYTHON_LAZY_IMPORTS=all` gives with no code changed (`time tapeback --help` is half a
 second now); the `.deb` brings its own Python and could have it first. Then what is left of `_lazy.py`
 and of the exceptions from PLC0415. The tray has to run on 3.15 before any of it (§7).
+
+## 30. Found 2026-12-28: the mic gate silences the user. Fixed the same day for GigaAM and Parakeet
+
+What the gate leaves them now, and the counts: ADR-025. Whisper keeps the old bars, 0.3 of the other
+side's level and the level of silence, since it makes words up over what is quiet: a quiet microphone
+loses words there, and so does whoever talks over a loud call. Open: how many words Whisper invents
+with the lower bars, on calls with a quiet microphone.
