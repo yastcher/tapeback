@@ -23,21 +23,30 @@ LOCK_FILE = "session.lock"
 # spec of 2026-12-09, "Alignment measured").
 _LATENCY_MSEC = 100
 
+# What a recorder's file holds before any sound comes.
+_WAV_HEADER_BYTES = 44
+
 Channel = Literal["monitor", "mic"]
 CHANNELS: tuple[Channel, ...] = ("monitor", "mic")
 _FIRST_TAKE = {"monitor": const.FILE_MONITOR, "mic": const.FILE_MIC}
 
 
+# From which bytes on a take's sound goes without a break, and when each of them was heard.
+type Heard = list[tuple[int, float]]
+
+
 class Take(TypedDict):
     """One recorder's run: a channel gets a new take each time its recorder is
-    restarted (ADR-022)."""
+    restarted (ADR-022). Its times are in seconds after the session's `ticks`."""
 
     path: str
     pid: int
-    # Seconds after the session's `clock`, read when the recorder was spawned.
+    # When the recorder was spawned.
     start: float
-    # Set when the watch saw its recorder die: it did not run until the stop.
-    ended: NotRequired[bool]
+    # Noted by the watch as sound comes.
+    heard: NotRequired[Heard]
+    # When the watch saw its recorder die. An older tapeback wrote True.
+    ended: NotRequired[float]
 
 
 class SessionData(TypedDict):
@@ -45,6 +54,9 @@ class SessionData(TypedDict):
     started_at: str
     # Epoch seconds when the first recorders were spawned.
     clock: float
+    # That moment by `Recorder.ticks`, which stands still while the machine sleeps. An older
+    # tapeback wrote none.
+    ticks: NotRequired[float]
     # The process that started the recording; only it restarts recorders.
     owner: int
     # What a restarted recorder records, as resolved at start: the rate and each source.
@@ -95,6 +107,19 @@ def take_path(directory: Path, channel: Channel, index: int) -> Path:
 def directory(session: SessionData) -> Path:
     """The session's directory, where its takes and everything made of them are."""
     return Path(session["takes"]["monitor"][0]["path"]).parent
+
+
+def sound_bytes(take: Take) -> int:
+    try:
+        return max(0, Path(take["path"]).stat().st_size - _WAV_HEADER_BYTES)
+    except OSError:
+        return 0
+
+
+def heard_at(marks: Heard, byte: int, bytes_per_second: int) -> float:
+    """When this byte of a take's sound was heard."""
+    before, second = next(mark for mark in reversed(marks) if mark[0] <= byte)
+    return second + (byte - before) / bytes_per_second
 
 
 def log_path(wav: str | Path) -> Path:

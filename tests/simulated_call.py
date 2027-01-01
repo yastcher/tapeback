@@ -68,6 +68,7 @@ class SimulatedCall:
         monkeypatch.setenv("FAKE_PACTL_INFO", '{"server_name": "pulseaudio"}')
         monkeypatch.setattr(cli_module, "time", SimpleNamespace(sleep=self.sleep))
         monkeypatch.setattr(recorder_module, "_utc_now", self.clock)
+        monkeypatch.setattr(recorder_module, "_ticks", lambda: self.clock().timestamp())
 
     @staticmethod
     def said_meanwhile(terminal: str) -> list[str]:

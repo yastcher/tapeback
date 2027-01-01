@@ -1,6 +1,7 @@
 import datetime
 import json
 import os
+import time
 from unittest.mock import MagicMock, patch
 
 from tapeback._session import read_session
@@ -76,6 +77,7 @@ def test_start_creates_session_file(tmp_path, settings):
         "session_name": "test_session",
         "started_at": "2026-12-14T15:16:23+09:00",
         "clock": 1797228983.0,
+        "ticks": 1797228983.0,
         "owner": os.getpid(),
         "rate": 48000,
         "devices": {"monitor": "monitor_dev", "mic": "mic_dev"},
@@ -117,3 +119,21 @@ def test_a_session_json_from_before_takes_is_read_as_one_take_per_channel(tmp_pa
             "mic": [{"path": "/s/meeting/mic.wav", "pid": 4002, "start": 0.0}],
         },
     }
+
+
+def test_a_recording_is_timed_by_a_clock_that_stands_still_while_the_machine_sleeps(tmp_path):
+    before = time.monotonic()
+
+    assert before <= Recorder(state_dir=tmp_path).ticks() <= time.monotonic()
+
+
+def test_no_recorder_is_started_under_a_stop_that_has_claimed_the_session(
+    recording_started, fake_parecord
+):
+    recording_started("meeting")
+    recorder = Recorder()
+    session = json.loads(recorder.session_file.read_text())
+    recorder.session_file.write_text(json.dumps({**session, "stopping": os.getpid()}))
+
+    assert recorder.restart("mic") is None
+    assert len(fake_parecord()) == 2

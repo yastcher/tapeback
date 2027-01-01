@@ -58,7 +58,7 @@ def _read_take(take: _session.Take) -> _Take:
         frames,
         header_bytes // _FRAME_BYTES,
         take["start"],
-        take.get("ended", False),
+        "ended" in take,
     )
 
 

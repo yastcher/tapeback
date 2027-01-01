@@ -1,3 +1,4 @@
+import contextlib
 import datetime
 import json
 import os
@@ -239,6 +240,10 @@ def _utc_now() -> datetime.datetime:
     return datetime.datetime.now(datetime.UTC)
 
 
+# On Linux neither a sleep of the machine nor a clock set by hand moves it.
+_ticks = time.monotonic
+
+
 class Recorder:
     def __init__(
         self,
@@ -248,16 +253,21 @@ class Recorder:
         self._state_dir = state_dir or default_state_dir()
         self._session_file = self._state_dir / const.FILE_SESSION
         self._lock_file = self._state_dir / _session.LOCK_FILE
-        # The current instant: names a session and times its takes; a test sets it.
+        # The current instant: names a session; a test sets it, and its ticks with it.
         self._clock = clock or _utc_now
+        self._ticks = self.now if clock else _ticks
 
     @property
     def session_file(self) -> Path:
         return self._session_file
 
     def now(self) -> float:
-        """Epoch seconds by this recorder's clock, the one its takes are timed by."""
+        """Epoch seconds: what the person's clock shows."""
         return self._clock().timestamp()
+
+    def ticks(self) -> float:
+        """What the seconds of a recording are counted by, in any process of this machine."""
+        return self._ticks()
 
     def start(self, settings: Settings, session_name: str | None = None) -> str:
         """Start two parecord subprocesses for monitor and mic recording.
@@ -289,6 +299,7 @@ class Recorder:
         devices: dict[_session.Channel, str] = {"monitor": monitor_source, "mic": mic_source}
         self._state_dir.mkdir(parents=True, exist_ok=True)
         with _session.interrupts_held():
+            ticks = self.ticks()
             takes: dict[_session.Channel, list[_session.Take]] = {}
             for channel in _session.CHANNELS:
                 wav = _session.take_path(directory, channel, 0)
@@ -298,6 +309,7 @@ class Recorder:
                 "session_name": session_name,
                 "started_at": started.isoformat(),
                 "clock": instant.timestamp(),
+                "ticks": ticks,
                 "owner": os.getpid(),
                 "rate": settings.sample_rate,
                 "devices": devices,
@@ -361,19 +373,30 @@ class Recorder:
             take: _session.Take = {
                 "path": str(wav),
                 "pid": pid,
-                "start": self.now() - session["clock"],
+                "start": self.ticks() - session["ticks"],
             }
             takes.append(take)
             _session.write_session(self._session_file, session)
         return take
 
-    def mark_ended(self, channel: _session.Channel) -> None:
-        """Note that the channel's last take died before the stop (ADR-022)."""
-        with _session.locked(self._lock_file):
+    def note_take(
+        self,
+        channel: _session.Channel,
+        *,
+        heard: _session.Heard | None = None,
+        ended: float | None = None,
+    ) -> None:
+        """Note when the sound of the channel's last take was heard, or when its recorder
+        died (ADR-022). A full disk keeps the note poorer, never the recording."""
+        with contextlib.suppress(OSError), _session.locked(self._lock_file):
             session = _session.read_session(self._session_file)
             if session is None or _session.claimed(session):
                 return
-            session["takes"][channel][-1]["ended"] = True
+            take = session["takes"][channel][-1]
+            if heard is not None:
+                take["heard"] = heard
+            if ended is not None:
+                take["ended"] = ended
             _session.write_session(self._session_file, session)
 
     def is_recording(self) -> bool:
