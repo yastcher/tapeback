@@ -64,12 +64,12 @@ PROVIDERS: dict[str, Provider] = {
 # it has no key variable of its own and no default model, and it stands alone. A failing
 # endpoint never falls back to a key the environment happens to hold for one of
 # PROVIDERS, and none of them falls back to it.
-ENDPOINT = "openai_compatible"
+ENDPOINT = const.LLM_ENDPOINT
 
 # A llama-server tapeback starts for a summary and stops after it (_llama_server). Like
 # ENDPOINT it stands alone: the transcript stays on this machine, so a failure never
 # falls back to a cloud provider.
-LOCAL = "local"
+LOCAL = const.LLM_LOCAL
 
 
 def endpoint_url(settings: Settings) -> str:

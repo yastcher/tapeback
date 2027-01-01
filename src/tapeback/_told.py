@@ -82,7 +82,7 @@ def at_the_stop(settings: Settings, told: Told) -> Settings:
 def what_was_held(own: Settings, held: Settings) -> str:
     """What the start's word changed for the stop, as the person reads it; "" when nothing."""
     summary = held.summarize and _where_the_transcript_goes(own) != _where_the_transcript_goes(held)
-    local = held.llm_provider == "local"
+    local = held.llm_provider == const.LLM_LOCAL
     changed = {
         "no diarization": own.diarize and not held.diarize,
         "transcription on this machine": own.stt_backend != held.stt_backend,
@@ -108,9 +108,9 @@ def _where_speech_goes(settings: Settings) -> _Place:
 
 
 def _where_the_transcript_goes(settings: Settings) -> _Place:
-    if settings.llm_provider == "local":
+    if settings.llm_provider == const.LLM_LOCAL:
         return _HERE
-    if settings.llm_provider != "openai_compatible":
+    if settings.llm_provider != const.LLM_ENDPOINT:
         return _A_COMPANY
     # What listens at an address of this machine may still pass it on.
     return 1 if settings.llm_endpoint_is_here else 2, settings.llm_base_url.strip().rstrip("/")

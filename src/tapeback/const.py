@@ -127,6 +127,10 @@ WAV_HEADER_FALLBACK = 44
 WAV_CHUNK_HEADER_BYTES = 4  # RIFF chunk id / size fields are 4 bytes each
 RESAMPLE_FACTOR = 3  # 48000 / 16000
 
+# The two LLM providers that are no company's cloud; _llm.py says what each is.
+LLM_ENDPOINT = "openai_compatible"
+LLM_LOCAL = "local"
+
 # LLM providers (_llm.PROVIDERS): the OpenAI-compatible addresses, and the model each
 # provider uses when TAPEBACK_LLM_MODEL is not set. Vendors retire models; update here.
 API_BASE_GROQ = "https://api.groq.com/openai/v1"

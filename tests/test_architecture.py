@@ -110,6 +110,40 @@ def heavy_modules_loaded_by(module: str, pythonpath: Path) -> list[str]:
     return sorted(set(json.loads(result.stdout)) & HEAVY)
 
 
+def _at_load(body: list[ast.stmt]) -> Iterator[str]:
+    """The tapeback modules imported as these statements run, a function's own left out."""
+    for node in body:
+        if isinstance(node, ast.If) and "TYPE_CHECKING" in ast.unparse(node.test):
+            yield from _at_load(node.orelse)
+        elif isinstance(node, ast.ImportFrom) and node.module == "tapeback":
+            yield from (alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and (node.module or "").startswith("tapeback."):
+            yield str(node.module).removeprefix("tapeback.")
+
+
+def import_cycles(root: Path) -> list[str]:
+    """Modules that load each other: which of them can be imported first is then a matter of
+    luck, and the CLI's order hides it."""
+    imports = {path.stem: set(_at_load(_parse(path).body)) for path in _modules(root)}
+
+    def reached(module: str) -> set[str]:
+        seen: set[str] = set()
+        ahead = [module]
+        while ahead:
+            new = imports.get(ahead.pop(), set()) - seen
+            seen |= new
+            ahead += new
+        return seen
+
+    after = {module: reached(module) for module in imports}
+    cycles = {
+        " ".join(sorted(other for other in imports if other in after[one] and one in after[other]))
+        for one in imports
+        if one in after[one]
+    }
+    return sorted(cycles)
+
+
 def sdk_imports_outside_their_modules(root: Path) -> list[str]:
     return [
         f"{_where(root, path, line)} imports {name}"
@@ -263,6 +297,7 @@ def test_importing_the_cli_loads_no_heavy_module():
 
 
 def test_the_rules_find_nothing_in_this_repository():
+    assert import_cycles(REPO_ROOT) == []
     assert sdk_imports_outside_their_modules(REPO_ROOT) == []
     assert text_sent_past_the_masking_seam(REPO_ROOT) == []
     assert domain_models_outside_models(REPO_ROOT) == []
@@ -280,6 +315,21 @@ def test_a_heavy_import_at_module_level_is_caught(tmp_path):
     (tmp_path / "probe_module.py").write_text("import numpy\n")
 
     assert heavy_modules_loaded_by("probe_module", tmp_path) == ["numpy"]
+
+
+def test_modules_that_load_each_other_are_caught(tmp_path):
+    root = _package(
+        tmp_path,
+        recorder="from tapeback import _session, const\n",
+        _session="from tapeback._told import Told\n",
+        _told="from tapeback.recorder import state\n",
+        const="",
+        cli="from tapeback.recorder import Recorder\n",
+        pipeline="def f():\n    from tapeback import live\n",
+        live="if TYPE_CHECKING:\n    from tapeback.cli import cli\nfrom tapeback import pipeline\n",
+    )
+
+    assert import_cycles(root) == ["_session _told recorder"]
 
 
 def test_an_sdk_imported_elsewhere_is_caught(tmp_path):
