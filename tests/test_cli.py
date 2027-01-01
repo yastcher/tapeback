@@ -551,67 +551,34 @@ def test_tray_missing_dependency(runner):
 # --- remote STT runtime notice ---
 
 
-def test_start_prints_remote_stt_notice(runner, vault_env):
-    settings = Settings(vault_path=vault_env, stt_backend="openai")
-    recorder = MagicMock()
-    recorder.start.return_value = create_session_file(vault_env / "session.json")
-    recorder.is_recording.side_effect = [True, False, False]
-
+@pytest.mark.usefixtures("ctrl_c_while_recording")
+@pytest.mark.parametrize(
+    ("set_to", "notice"),
+    [
+        ({"stt_backend": "local"}, []),
+        (
+            {"stt_backend": "openai"},
+            ["Remote STT enabled: meeting audio will be uploaded to openai."],
+        ),
+        (
+            {"stt_backend": "openai", "live": True},
+            [
+                "Remote STT enabled: meeting audio will be uploaded to openai "
+                "during the meeting and again after stop."
+            ],
+        ),
+    ],
+)
+def test_start_prints_the_remote_stt_notice(runner, vault_env, set_to, notice):
     with (
-        patch("tapeback.cli.get_settings", return_value=settings),
-        patch("tapeback.cli.Recorder", return_value=recorder),
-        patch("tapeback.cli.detect_devices", return_value=("mon", "mic")),
+        patch("tapeback.cli.get_settings", return_value=Settings(vault_path=vault_env, **set_to)),
+        patch("tapeback.live.LiveTranscriber"),
         patch("tapeback.pipeline.stop_and_process"),
-        patch("time.sleep"),
     ):
-        result = runner.invoke(cli, ["start", "remote-notice", "--no-summarize"])
+        result = runner.invoke(cli, ["start", "call", "--no-summarize"])
 
     assert result.exit_code == 0, result.output + str(result.exception or "")
-    assert "Remote STT enabled: meeting audio will be uploaded to openai." in result.stderr
-    assert "during the meeting" not in result.stderr
-
-
-def test_start_remote_stt_notice_mentions_live_upload(runner, vault_env):
-    settings = Settings(vault_path=vault_env, stt_backend="openai", live=True)
-    recorder = MagicMock()
-    recorder.start.return_value = create_session_file(vault_env / "session.json")
-    recorder.is_recording.side_effect = [True, False, False]
-    live = MagicMock()
-    live.live_md_path = vault_env / "live.md"
-
-    with (
-        patch("tapeback.cli.get_settings", return_value=settings),
-        patch("tapeback.cli.Recorder", return_value=recorder),
-        patch("tapeback.cli.detect_devices", return_value=("mon", "mic")),
-        patch("tapeback.live.LiveTranscriber", return_value=live),
-        patch("tapeback.pipeline.stop_and_process"),
-        patch("time.sleep"),
-    ):
-        result = runner.invoke(cli, ["start", "remote-live", "--no-summarize"])
-
-    assert result.exit_code == 0, result.output + str(result.exception or "")
-    assert "Remote STT enabled: meeting audio will be uploaded to openai" in result.stderr
-    assert "during the meeting" in result.stderr
-    assert "again after stop" in result.stderr
-
-
-def test_start_local_backend_has_no_remote_stt_notice(runner, vault_env):
-    settings = Settings(vault_path=vault_env, stt_backend="local")
-    recorder = MagicMock()
-    recorder.start.return_value = create_session_file(vault_env / "session.json")
-    recorder.is_recording.side_effect = [True, False, False]
-
-    with (
-        patch("tapeback.cli.get_settings", return_value=settings),
-        patch("tapeback.cli.Recorder", return_value=recorder),
-        patch("tapeback.cli.detect_devices", return_value=("mon", "mic")),
-        patch("tapeback.pipeline.stop_and_process"),
-        patch("time.sleep"),
-    ):
-        result = runner.invoke(cli, ["start", "local-silent", "--no-summarize"])
-
-    assert result.exit_code == 0, result.output + str(result.exception or "")
-    assert "Remote STT enabled" not in result.stderr
+    assert [line for line in result.stderr.splitlines() if "Remote STT" in line] == notice
 
 
 @pytest.mark.parametrize(("started_with", "uploaded"), [("openai", True), ("local", False)])
