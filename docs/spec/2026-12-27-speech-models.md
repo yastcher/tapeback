@@ -118,6 +118,13 @@ the user: 2209 words instead of 2181 on four calls, 22 instead of 13 in three mi
 the loudest loudspeakers, and 153 instead of 38 in three minutes with a microphone made four times
 quieter.
 
+**The live note's seams.** Its pieces are a minute long, each with the last two seconds of the one
+before. GigaAM hears a word in both within 0.06 s of the same moment. On 11 seams of three calls,
+against 24 seconds around each heard at one go: with the second piece taking over at its first word
+past the middle of what the two share, no word is lost and 5 are there twice or heard otherwise. The
+rule before it, which left out a phrase that begins where one was heard already, lost 20 and doubled
+26.
+
 **Lines under a second.** The note left them all out as noise. Cut at pauses and at the ends of
 sentences, 37% of GigaAM's segments last under a second and hold a tenth of its text, and all but 8
 of 402 were heard by another model too; 5 of the 8 are hums. Of Whisper's such lines, after the

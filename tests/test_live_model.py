@@ -138,6 +138,98 @@ def test_the_terminals_ctrl_c_ends_the_engine_too_and_that_is_no_news(
     assert [segment.text for segment in live._segments] == ["Shall we start?"]
 
 
+def test_a_side_that_fails_does_not_take_the_other_ones_words_along(
+    tmp_path, tmp_vault, monkeypatch
+):
+    monkeypatch.setattr(live_module, "CTRL_C_SECONDS", 0.01)
+    they_say(monkeypatch, Me=["Shall we start?"], Ann=[])  # no line for her: the engine fails
+    live = _my_side_of_a_call(tmp_path, tmp_vault)
+    record(tmp_path / "monitor.wav", 6.0, [(3.0, 5.0, "Ann", 0.5)])
+
+    live._try_chunk()
+
+    assert _lines(live) == ["[00:00:00] **You:** Shall we start?"]
+    they_say(monkeypatch, Ann=["Yes, let us."])
+
+    live._try_chunk()
+
+    assert _lines(live) == [
+        "[00:00:00] **You:** Shall we start?",
+        "[00:00:03] **Other:** Yes, let us.",
+    ]
+
+
+def test_a_reply_begun_along_with_the_other_side_is_not_taken_for_its_repeat(
+    tmp_path, tmp_vault, monkeypatch
+):
+    """The end of a piece is read again with the next one, and what was in it already is left
+    out: of the same side, for two people may begin at once."""
+    they_say(monkeypatch, Me=["Shall we start?"], Ann=[""])  # too little of her for a word
+    record(tmp_path / "mic.wav", 6.0, [(4.5, 6.0, "Me", 0.5)])
+    record(tmp_path / "monitor.wav", 6.0, [(4.7, 6.0, "Ann", 0.5)])
+    settings = Settings(vault_path=tmp_vault, stt_model="gigaam-v4")
+    live = LiveTranscriber(settings, "draft", tmp_path / "mic.wav", tmp_path / "monitor.wav")
+    live._process_chunk()
+    they_say(monkeypatch, Me=["Shall we start?"], Ann=["Yes, let us."])
+    record(tmp_path / "mic.wav", 14.0, [(4.5, 6.0, "Me", 0.5)])
+    record(tmp_path / "monitor.wav", 14.0, [(4.7, 7.0, "Ann", 0.5)])
+
+    live._process_chunk()
+
+    assert _lines(live) == [
+        "[00:00:04] **You:** Shall we start?",
+        "[00:00:04] **Other:** Yes, let us.",
+    ]
+
+
+def test_a_sentence_two_pieces_share_is_whole(tmp_path, tmp_vault, monkeypatch):
+    """The first piece ends in the middle of it, and the next one begins a little earlier: the
+    stump used to stand in the note, and the sentence was left out as its repeat."""
+    they_say(monkeypatch, Me=["We should"])
+    record(tmp_path / "mic.wav", 6.0, [(4.4, 6.0, "Me", 0.5)])
+    record(tmp_path / "monitor.wav", 6.0, [])
+    settings = Settings(vault_path=tmp_vault, stt_model="gigaam-v4")
+    live = LiveTranscriber(settings, "draft", tmp_path / "mic.wav", tmp_path / "monitor.wav")
+    live._process_chunk()
+    assert _lines(live) == ["[00:00:04] **You:** We should"]
+    they_say(monkeypatch, Me=["We should ship it on Friday.", "Agreed?"])
+    record(tmp_path / "mic.wav", 14.0, [(4.4, 8.6, "Me", 0.5), (11.0, 12.5, "Me", 0.5)])
+    record(tmp_path / "monitor.wav", 14.0, [])
+
+    live._process_chunk()
+
+    assert _lines(live) == [
+        "[00:00:04] **You:** We should ship it on Friday.",
+        "[00:00:11] **You:** Agreed?",
+    ]
+
+
+def test_a_piece_the_engine_did_not_finish_is_taken_up_where_it_stopped(
+    tmp_path, tmp_vault, monkeypatch
+):
+    monkeypatch.setenv("FAKE_ENGINE", "dies later")  # at the second stretch of speech
+    they_say(monkeypatch, Me=["The first thing.", "The second thing."])
+    first, second = (1.0, 3.0, "Me", 0.5), (35.0, 38.0, "Me", 0.5)
+    record(tmp_path / "mic.wav", 50.0, [first, second])
+    record(tmp_path / "monitor.wav", 50.0, [])
+    settings = Settings(vault_path=tmp_vault, stt_model="gigaam-v4")
+    live = LiveTranscriber(settings, "draft", tmp_path / "mic.wav", tmp_path / "monitor.wav")
+    live._try_chunk()
+    assert _lines(live) == ["[00:00:01] **You:** The first thing."]
+
+    monkeypatch.delenv("FAKE_ENGINE")
+    they_say(monkeypatch, Me=["thing.", "The second thing.", "The third thing."])
+    record(tmp_path / "mic.wav", 60.0, [first, second, (55.0, 57.0, "Me", 0.5)])
+    record(tmp_path / "monitor.wav", 60.0, [])
+    live._try_chunk()
+
+    assert _lines(live) == [
+        "[00:00:01] **You:** The first thing.",
+        "[00:00:35] **You:** The second thing.",
+        "[00:00:55] **You:** The third thing.",
+    ]
+
+
 def test_a_piece_is_not_kept_for_another_run(tmp_path, tmp_vault, monkeypatch):
     """Nobody asks for it again, and two hours of pieces pushed out the channels somebody will."""
     they_say(monkeypatch, Me=["Shall we start?"])

@@ -11,9 +11,9 @@ from tapeback._session import Take
 from tapeback.live import (
     LiveTranscriber,
     adjust_timestamps,
-    deduplicate_overlap,
     find_data_offset,
     resample_48k_to_16k,
+    splice,
 )
 from tapeback.models import Segment, Word
 from tapeback.settings import Settings
@@ -134,49 +134,108 @@ def test_adjust_timestamps_preserves_text():
     assert result[0].speaker == "You"
 
 
-# --- deduplicate_overlap ---
+# --- splice ---
 
 
-def test_deduplicate_overlap_removes_duplicates():
-    """Segments matching existing ones in the overlap zone should be removed."""
-    existing = [
-        Segment(start=55.0, end=58.0, text="Old segment", speaker="You"),
-        Segment(start=58.0, end=60.0, text="Boundary", speaker="Other"),
-    ]
-
-    new_segments = [
-        # Duplicate of existing (within tolerance)
-        Segment(start=55.1, end=58.0, text="Old segment", speaker="You"),
-        Segment(start=58.2, end=60.0, text="Boundary", speaker="Other"),
-        # New segment past overlap
-        Segment(start=62.0, end=65.0, text="New content", speaker="You"),
-    ]
-
-    result = deduplicate_overlap(existing, new_segments, overlap_start=60.0)
-
-    # Only the new segment past the overlap should remain
-    assert len(result) == 1
-    assert result[0].text == "New content"
+def _phrase(*words: tuple[float, float, str]) -> Segment:
+    said = [Word(start, end, f" {word}", 1.0) for start, end, word in words]
+    text = " ".join(word for _, _, word in words)
+    return Segment(start=words[0][0], end=words[-1][1], text=text, words=said, speaker="You")
 
 
-def test_deduplicate_overlap_no_existing():
-    """With no existing segments, all new ones are kept."""
-    new_segments = [
-        Segment(start=0.0, end=2.0, text="First", speaker="You"),
-    ]
-    result = deduplicate_overlap([], new_segments, overlap_start=0.0)
-    assert len(result) == 1
+FIRST = _phrase((57.0, 57.4, "Yes,"), (59.2, 59.6, "we"), (59.7, 60.0, "shoot"))
 
 
-def test_deduplicate_overlap_zero_overlap():
-    """With overlap_start=0, all segments are kept."""
-    existing = [Segment(start=0.0, end=2.0, text="Old", speaker="You")]
-    new_segments = [
-        Segment(start=0.0, end=2.0, text="Old", speaker="You"),
-        Segment(start=2.0, end=4.0, text="New", speaker="You"),
-    ]
-    result = deduplicate_overlap(existing, new_segments, overlap_start=0.0)
-    assert len(result) == 2
+@pytest.mark.parametrize(
+    ("again", "said"),
+    [
+        pytest.param([], ["Yes, we shoot"], id="silence"),
+        pytest.param(
+            [_phrase((59.2, 59.6, "we"), (59.7, 60.2, "should"), (60.3, 60.6, "go."))],
+            ["Yes,", "we should go."],
+            id="a word cut off",
+        ),
+        pytest.param([_phrase((58.0, 58.3, "yes,"))], ["Yes, we shoot"], id="nothing after"),
+        pytest.param(
+            [_phrase((58.99, 59.4, "we"), (59.7, 60.2, "should"))],
+            ["Yes, we should"],
+            id="a word on the line, earlier",
+        ),
+        pytest.param(
+            [_phrase((59.0, 59.4, "we"), (59.7, 60.2, "should"))],
+            ["Yes,", "we should"],
+            id="a word on the line",
+        ),
+        pytest.param([_phrase((61.0, 61.5, "Sure."))], ["Yes, we shoot", "Sure."], id="later"),
+        pytest.param(
+            [_phrase((59.3, 59.65, "we"), (59.7, 60.2, "should"))],
+            ["Yes,", "we should"],
+            id="the same word, a moment later",
+        ),
+        pytest.param(
+            [_phrase((58.9, 59.5, "we"), (59.55, 60.2, "should"))],
+            ["Yes, we should"],
+            id="the next word, before the end of the last",
+        ),
+    ],
+)
+def test_two_pieces_change_over_in_the_middle_of_what_they_share(again, said):
+    """The first piece ends at 60 s, and the second one begins at 58."""
+    assert [segment.text for segment in splice([FIRST], again, middle=59.0)] == said
+
+
+@pytest.mark.parametrize(
+    ("last", "said"),
+    [
+        (57.9, "Yes, Go on."),
+        (58.2, "Yes, Go on."),
+        (58.21, "Yes, on."),
+        (58.9, "Yes, on."),
+    ],
+)
+def test_what_the_first_piece_has_not_heard_is_taken_before_the_middle_too(last, said):
+    """Somebody began a second before its end, and it made nothing of so little. But a word right
+    behind its last one is that word again."""
+    heard = _phrase((last - 0.3, last, "Yes,"))
+    again = _phrase((58.5, 58.6, "Go"), (59.5, 60.5, "on."))
+
+    assert " ".join(s.text for s in splice([heard], [again], middle=59.0)) == said
+
+
+def test_a_phrase_heard_in_two_goes_is_one():
+    """The other side may have begun in the middle of it, and would stand between its halves."""
+    again = _phrase((58.9, 59.4, "we"), (59.7, 60.2, "should"), (60.3, 60.6, "go."))
+
+    [phrase] = splice([FIRST], [again], middle=59.0)
+
+    assert phrase.text == "Yes, we should go."
+    assert (phrase.start, phrase.end, phrase.speaker) == (57.0, 60.6, "You")
+
+
+def test_the_end_of_a_phrase_does_not_go_to_one_said_long_before():
+    heard = [_phrase((20.0, 20.4, "Yes,")), _phrase((59.7, 60.0, "shoot"))]
+    again = [_phrase((58.9, 59.3, "we"), (59.6, 60.2, "should"))]
+
+    said = splice(heard, again, middle=59.0)
+
+    assert [(phrase.start, phrase.text) for phrase in said] == [(20.0, "Yes,"), (59.6, "should")]
+
+
+def test_a_phrase_is_as_long_as_the_words_left_of_it():
+    [before, after] = splice([FIRST], [_phrase((59.7, 60.2, "should"), (60.3, 60.6, "go."))], 59.0)
+
+    assert (before.start, before.end) == (57.0, 59.6)
+    assert (after.start, after.end) == (59.7, 60.6)
+
+
+def test_a_phrase_without_words_stays_when_it_goes_on_past_what_was_heard():
+    """OpenAI's text has no words, and one phrase is the whole piece."""
+    heard = Segment(0.0, 60.0, "The first minute.")
+    minute = Segment(58.0, 120.0, "The second minute.")
+    repeated = Segment(58.5, 60.0, "minute.")
+
+    assert splice([heard], [repeated, minute], middle=59.0) == [heard, minute]
+    assert splice([], [repeated], middle=59.0) == [repeated]
 
 
 # --- LiveTranscriber ---

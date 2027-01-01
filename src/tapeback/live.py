@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import math
 import struct
 import sys
 import threading
 import traceback
 import wave
-from collections.abc import Callable
-from dataclasses import dataclass, field
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import numpy as np
@@ -24,8 +25,8 @@ from tapeback.models import Segment, Word
 from tapeback.settings import Settings
 from tapeback.vault import save_live_markdown
 
-# Tolerance for deduplication: segments within this many seconds are considered duplicates
-DEDUP_TOLERANCE_SEC = 0.5
+# A word heard twice, with other sound around it, does not begin at the same moment.
+SAME_WORD_SECONDS = 0.3
 
 # The terminal's Ctrl+C ends the model's process too, this long before stop() at most: `start` has
 # the pipeline to import in between.
@@ -102,33 +103,36 @@ def adjust_timestamps(segments: list[Segment], offset_seconds: float) -> list[Se
     return result
 
 
-def deduplicate_overlap(
-    existing: list[Segment],
-    new_segments: list[Segment],
-    overlap_start: float,
-) -> list[Segment]:
-    """Remove segments from new_segments that duplicate existing ones in the overlap zone.
-
-    A new segment is considered a duplicate if its start time is within
-    DEDUP_TOLERANCE_SEC of any existing segment's start time AND it falls
-    within the overlap region (before overlap_start + tolerance).
-    """
-    if not existing or overlap_start <= 0:
-        return new_segments
-
-    existing_starts = {s.start for s in existing}
-
-    kept: list[Segment] = []
-    for seg in new_segments:
-        # Segments clearly past the overlap zone — always keep
-        if seg.start >= overlap_start + DEDUP_TOLERANCE_SEC:
-            kept.append(seg)
+def splice(heard: list[Segment], again: list[Segment], middle: float) -> list[Segment]:
+    """One side's phrases out of two pieces of its sound that share some. A word at the end of the
+    first may be cut, and so may one at the beginning of the second, so the second takes over at
+    its first word past the middle of what they share, or past the last one the first has heard.
+    A phrase that came without its words stays when it goes on past what was heard."""
+    last = max((phrase.end for phrase in heard), default=-math.inf)
+    line = min(middle, last + SAME_WORD_SECONDS)
+    turn = min(
+        (word.start for phrase in again for word in phrase.words or () if word.start >= line),
+        default=math.inf,
+    )
+    said = [left for one in heard for left in _where(one, lambda w: (w.start + w.end) / 2 < turn)]
+    for phrase in again:
+        if not phrase.words and phrase.end <= last:
             continue
-        # Check if this segment duplicates an existing one
-        is_dup = any(abs(seg.start - es) < DEDUP_TOLERANCE_SEC for es in existing_starts)
-        if not is_dup:
-            kept.append(seg)
-    return kept
+        for rest in _where(phrase, lambda w: w.start >= turn):
+            if said and rest is not phrase and said[-1].end > phrase.start:  # one, in two goes
+                said[-1] = said[-1].cut_to([*(said[-1].words or ()), *(rest.words or ())])
+            else:
+                said.append(rest)
+    return said
+
+
+def _where(phrase: Segment, stays: Callable[[Word], bool]) -> Iterator[Segment]:
+    """The phrase with the words that stay, if any do; one without words is left as it is."""
+    words = [word for word in phrase.words or () if stays(word)]
+    if len(words) == len(phrase.words or ()):
+        yield phrase
+    elif words:
+        yield phrase.cut_to(words)
 
 
 def _unheard(_line: str) -> None:
@@ -268,51 +272,39 @@ class LiveTranscriber:
             for reader in readers:
                 # A take a restart has replaced is read to its end, however little is left.
                 least = min_bytes if reader is readers[-1] else const.BYTES_PER_SAMPLE
-                chunks.append((channel, reader, *self._read_new_pcm(reader, least, overlap_bytes)))
-        if all(pcm is None for _channel, _reader, pcm, _offset in chunks):
+                chunks.append((channel, reader, self._read_new_pcm(reader, least, overlap_bytes)))
+        if all(pcm is None for _channel, _reader, pcm in chunks):
             return
 
         # The first piece may wait for a download; those after it have nothing new to say.
         report = self._say if self._transcriber is None else _unheard
         transcriber = self._ensure_transcriber()
-        new_segments: list[Segment] = []
-        for channel, reader, pcm, new_offset in chunks:
+        for channel, reader, pcm in chunks:
             if pcm is None:
                 continue
-            new_segments.extend(
-                self._transcribe_chunk(
-                    transcriber, pcm, reader, overlap_bytes, report, is_mic=channel == "mic"
-                )
+            heard, heard_to = self._transcribe_chunk(
+                transcriber, pcm, reader, overlap_bytes, report, is_mic=channel == "mic"
             )
-            reader.byte_offset = new_offset
+            self._take_in(heard, reader, overlap_bytes, is_mic=channel == "mic")
+            reader.byte_offset = max(reader.byte_offset, heard_to)
+            self._write_live_markdown()  # before the other side, which may fail
 
-        if new_segments:
-            self._segments.extend(new_segments)
-            self._segments.sort(key=lambda s: s.start)
-
-        self._write_live_markdown()
-
-    def _read_new_pcm(
-        self, reader: _Reader, min_bytes: int, overlap_bytes: int
-    ) -> tuple[bytes | None, int]:
-        """Read new raw PCM bytes from a growing WAV file.
-
-        Returns (pcm_bytes_including_overlap, new_byte_offset) or (None, byte_offset)
-        if not enough new data.
-        """
+    def _read_new_pcm(self, reader: _Reader, min_bytes: int, overlap_bytes: int) -> bytes | None:
+        """Read new raw PCM bytes from a growing WAV file, and the overlap before them; None when
+        there is not enough new data."""
         if not reader.path.exists():
-            return None, reader.byte_offset
+            return None
 
         if reader.data_offset is None:
             data_offset = find_data_offset(reader.path)
             # A take just spawned may have no header yet: its offset is not known.
             if reader.path.stat().st_size <= data_offset:
-                return None, reader.byte_offset
+                return None
             reader.data_offset = data_offset
 
         available_pcm = reader.path.stat().st_size - reader.data_offset
         if available_pcm - reader.byte_offset < min_bytes:
-            return None, reader.byte_offset
+            return None
 
         # Include overlap from previous chunk
         read_start = max(0, reader.byte_offset - overlap_bytes)
@@ -324,7 +316,7 @@ class LiveTranscriber:
         if len(pcm_bytes) % const.BYTES_PER_SAMPLE != 0:
             pcm_bytes = pcm_bytes[: len(pcm_bytes) - (len(pcm_bytes) % const.BYTES_PER_SAMPLE)]
 
-        return pcm_bytes, available_pcm
+        return pcm_bytes
 
     def _transcribe_chunk(
         self,
@@ -335,42 +327,44 @@ class LiveTranscriber:
         report: Callable[[str], None],
         *,
         is_mic: bool,
-    ) -> list[Segment]:
-        """Resample, write temp WAV, transcribe, adjust timestamps, deduplicate."""
+    ) -> tuple[list[Segment], int]:
+        """What was said in the piece, on the recording's time, and to which byte of the take it
+        was heard."""
         samples_16k = resample_48k_to_16k(pcm_bytes)
+        read_start = max(0, reader.byte_offset - overlap_bytes)
+        heard_to = read_start + len(pcm_bytes)
         if len(samples_16k) == 0:
-            return []
+            return [], heard_to
 
         # Write temp WAV for faster-whisper
         suffix = "mic" if is_mic else "monitor"
         chunk_path = reader.path.parent / f"chunk_{suffix}.wav"
         self._write_chunk_wav(samples_16k, chunk_path)
 
-        segments, _info = transcriber.transcribe(chunk_path, on_status=report)
+        segments, info = transcriber.transcribe(chunk_path, on_status=report)
 
         # Clean up temp file
         chunk_path.unlink(missing_ok=True)
 
-        read_start = max(0, reader.byte_offset - overlap_bytes)
-        segments = adjust_timestamps(segments, self._heard_at(reader, read_start))
+        if info.get("partial"):  # the engine died after these, and the rest is for the next piece
+            samples = int(segments[-1].end * self._settings.sample_rate) if segments else 0
+            heard_to = read_start + samples * const.BYTES_PER_SAMPLE
+        return adjust_timestamps(segments, self._heard_at(reader, read_start)), heard_to
 
-        # Assign speaker
+    def _take_in(
+        self, heard: list[Segment], reader: _Reader, overlap_bytes: int, *, is_mic: bool
+    ) -> None:
+        """Add the piece to what its side has said by now."""
         speaker = self._settings.your_name if is_mic else whole_side(self._settings)
-        segments = [
-            Segment(
-                start=s.start,
-                end=s.end,
-                text=s.text,
-                words=s.words,
-                speaker=speaker,
-            )
-            for s in segments
-        ]
-
-        if not reader.byte_offset:
-            return segments  # the take's first chunk: no overlap was read
-        overlap_boundary = self._heard_at(reader, reader.byte_offset)
-        return deduplicate_overlap(self._segments, segments, overlap_boundary)
+        heard = [replace(segment, speaker=speaker) for segment in heard]
+        said = [s for s in self._segments if s.speaker == speaker]
+        others = [s for s in self._segments if s.speaker != speaker]
+        if reader.byte_offset:
+            shared = min(reader.byte_offset, overlap_bytes)
+            said = splice(said, heard, self._heard_at(reader, reader.byte_offset - shared // 2))
+        else:  # the take's first piece, which shares nothing
+            said += heard
+        self._segments = sorted(others + said, key=lambda s: s.start)
 
     def _heard_at(self, reader: _Reader, byte: int) -> float:
         bytes_per_second = self._settings.sample_rate * const.BYTES_PER_SAMPLE
