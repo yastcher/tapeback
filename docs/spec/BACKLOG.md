@@ -486,3 +486,15 @@ the recording. A check made before a stage cannot see a clamp that latches durin
   the device the recorder was given) and decide whether that channel stops or warns.
 - So a recorder dies when it is killed or the sound server restarts, not when a device
   goes away: a fix for a dead recorder does not cover this case.
+
+## 21. Found 2027-01-01, reviewing the fixes for 0.12.0
+
+- **A full disk can leave a recorder running.** When `session.json` cannot be written and the
+  audio goes to another disk (`TAPEBACK_SESSIONS_DIR`), `tapeback stop` fails at its claim and
+  both recorders go on, the microphone's included; a recorder restarted then runs outside the
+  session, one more at each attempt (`Recorder.stop`, `Recorder.restart`). Owed: end the
+  recorders whatever becomes of the claim, and one whose take could not be noted.
+- **A model named only where the recording starts is not the one a stop in the same place
+  uses.** With `TAPEBACK_LLM_PROVIDER=local` on both sides and `TAPEBACK_LLM_LOCAL_MODEL` on the
+  start's alone, the stop downloads the default model; 0.12.0 did the same. Owed: what the stop
+  has not set is the start's, when both name one provider (`_told.at_the_stop`).
