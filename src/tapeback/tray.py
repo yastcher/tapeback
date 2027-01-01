@@ -11,11 +11,12 @@ from dbus_next.aio import MessageBus
 
 from tapeback import _session, const
 from tapeback._dbusmenu import MENU_OBJECT_PATH, DBusMenu, MenuItem
+from tapeback._errors import TapebackError
 from tapeback._recorder_watch import RecorderWatch
 from tapeback._sni import SNI_OBJECT_PATH, StatusNotifierItem, register_with_watcher
 from tapeback._tray_env import TrayEnv, detect_tray_env
 from tapeback.pipeline import stop_and_process
-from tapeback.recorder import Recorder, RecordingTooShort, detect_devices
+from tapeback.recorder import Recorder, detect_devices
 from tapeback.settings import Settings, get_settings
 
 logger = logging.getLogger(__name__)
@@ -216,8 +217,8 @@ class TrayApp:
             detect_devices(self._settings)
             session = self._recorder.start(self._settings)
             logger.info("Recording started: %s", session["session_name"])
-        except Exception:
-            logger.exception("Failed to start recording")
+        except Exception as exc:
+            _log_failure("Failed to start recording", exc)
             self._update_state_threadsafe(TrayState.IDLE)
 
     def _on_stop(self) -> None:
@@ -235,8 +236,8 @@ class TrayApp:
                 on_status=lambda msg: logger.info(msg),
             )
             logger.info("Saved: %s", md_path)
-        except RecordingTooShort as short:
-            logger.warning("%s", short)
+        except TapebackError as failed:  # the line `tapeback stop` ends with
+            logger.error("%s", failed)
         except Exception:
             logger.exception("Processing failed")
         finally:
@@ -264,10 +265,16 @@ class TrayApp:
                         "Recording stopped on quit, files preserved in %s/",
                         _session.directory(session),
                     )
-                except Exception:
-                    logger.exception("Error stopping recording on quit")
+                except Exception as exc:
+                    _log_failure("Error stopping recording on quit", exc)
         if self._stopped is not None and self._loop is not None:
             self._loop.call_soon_threadsafe(self._stopped.set)
+
+
+def _log_failure(what: str, error: Exception) -> None:
+    """In a line when the error is tapeback's own, with the traceback of any other."""
+    defect = None if isinstance(error, TapebackError) else error
+    logger.error("%s: %s", what, error, exc_info=defect)
 
 
 def _warn_if_tray_host_missing(env: TrayEnv) -> None:

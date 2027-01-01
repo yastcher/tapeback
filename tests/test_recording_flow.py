@@ -182,7 +182,7 @@ def test_failed_processing_keeps_the_recording_for_recovery(
     assert result.exit_code == 1
     assert isinstance(result.exception, SystemExit)
     assert result.output.splitlines()[-1] == (
-        f"Processing failed: decoder exploded. Its audio stays in {session}."
+        f"Error: Processing failed: decoder exploded. Its audio stays in {session}."
     )
     assert sorted(p.name for p in session.iterdir() if p.name.endswith(".wav")) == [
         "mic.wav",
@@ -216,9 +216,9 @@ def test_start_records_only_into_a_directory_no_one_else_can_reach(
         assert (vault_env / "meetings" / f"{SESSION}.md").exists()
     else:
         assert result.exit_code == 1
-        assert str(result.exception) == (
-            f"Refusing to use {chosen}: reachable by other users (mode 0755, expected 0700). "
-            f"If it is yours, run: chmod 700 {chosen}"
+        assert result.output == (
+            f"Error: Refusing to use {chosen}: reachable by other users (mode 0755, expected "
+            f"0700). If it is yours, run: chmod 700 {chosen}\n"
         )
         assert fake_parecord() == []
         assert list(chosen.iterdir()) == []

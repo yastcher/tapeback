@@ -9,6 +9,7 @@ from pathlib import Path
 import click
 
 from tapeback import _session, _stt_caps, const
+from tapeback._errors import TapebackError
 from tapeback._lazy import engine_lacks
 from tapeback._llama_server import find_binary, model_name
 from tapeback._llm import ENDPOINT, LOCAL, endpoint_address, has_api_key
@@ -22,12 +23,10 @@ from tapeback.cli_summarize import summarize
 from tapeback.cli_voices import voices
 from tapeback.recorder import (
     NoActiveRecording,
-    ProcessingFailed,
     Recorder,
-    RecordingTooShort,
     detect_devices,
 )
-from tapeback.settings import Settings, SettingsRefused, get_settings
+from tapeback.settings import Settings, get_settings
 
 
 def _echo_status(msg: str) -> None:
@@ -109,13 +108,18 @@ def _settings_with(other_name: str | None, model: str | None = None) -> Settings
 
 
 class _Cli(click.Group):
-    """A setting tapeback refuses ends in a line about it, not in a traceback."""
+    """What tapeback cannot do, and a file the system refuses it, end in a line about it. The
+    traceback of anything else is for whoever mends it."""
 
     def invoke(self, ctx: click.Context) -> object:
         try:
             return super().invoke(ctx)
-        except SettingsRefused as exc:
+        except TapebackError as exc:
             raise click.ClickException(str(exc)) from exc
+        except OSError as exc:
+            if exc.filename is None:
+                raise
+            raise click.ClickException(f"{exc.strerror}: {exc.filename}") from exc
 
 
 @click.group(cls=_Cli)
@@ -237,9 +241,6 @@ def start(
     except NoActiveRecording:
         # Peer `tapeback stop` won the race between is_recording() and stop().
         return
-    except (RecordingTooShort, ProcessingFailed) as failed:
-        click.echo(str(failed), err=True)
-        sys.exit(1)
     except KeyboardInterrupt:
         _echo_aborted(recorder, session_path)
 
@@ -270,9 +271,6 @@ def stop() -> None:
         from tapeback.pipeline import stop_and_process
 
         stop_and_process(recorder, settings, on_status=_echo_status)
-    except (RecordingTooShort, ProcessingFailed) as failed:
-        click.echo(str(failed), err=True)
-        sys.exit(1)
     except KeyboardInterrupt:
         if session:
             _echo_aborted(recorder, _session.directory(session))
@@ -280,7 +278,7 @@ def stop() -> None:
 
 
 @cli.command(cls=_OneOnOne)
-@click.argument("audio_file", type=click.Path(exists=True))
+@click.argument("audio_file", type=click.Path(exists=True, dir_okay=False))
 @click.option("--name", default=None, help="Session name for output file")
 @click.option(
     "--model",
@@ -326,17 +324,14 @@ def process(  # noqa: PLR0913 -- click passes every option as an argument
             f"{given} needs a stereo WAV: your microphone in the left channel, "
             "the other side in the right."
         )
-    try:
-        process_file(
-            Path(audio_file),
-            settings,
-            name=name,
-            diarize=not no_diarize,
-            do_summarize=not no_summarize,
-            on_status=_echo_status,
-        )
-    except _stt_caps.OpenAITranscriptionError as exc:
-        raise click.ClickException(str(exc)) from None
+    process_file(
+        Path(audio_file),
+        settings,
+        name=name,
+        diarize=not no_diarize,
+        do_summarize=not no_summarize,
+        on_status=_echo_status,
+    )
 
 
 def _speakers(settings: Settings) -> str:

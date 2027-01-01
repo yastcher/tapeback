@@ -19,6 +19,7 @@ from pathlib import Path
 
 import pytest
 
+from tapeback._errors import TapebackError
 from tapeback.recorder import Recorder, session_dir, session_root
 from tapeback.settings import Settings
 
@@ -98,7 +99,7 @@ def test_refuses_a_directory_other_users_can_reach(mode, tmp_path):
     existing.mkdir()
     existing.chmod(mode)
 
-    with pytest.raises(RuntimeError, match=rf"other users.*chmod 700 {existing}"):
+    with pytest.raises(TapebackError, match=rf"other users.*chmod 700 {existing}"):
         session_root(_settings(tmp_path, sessions_dir=existing))
 
 
@@ -110,7 +111,7 @@ def test_refuses_a_symlink(tmp_path):
     link = tmp_path / "sessions"
     link.symlink_to(elsewhere)
 
-    with pytest.raises(RuntimeError, match="symlink"):
+    with pytest.raises(TapebackError, match="symlink"):
         session_root(_settings(tmp_path, sessions_dir=link))
 
 
@@ -121,5 +122,5 @@ def test_session_dir_hangs_off_the_root(tmp_path):
 
 
 def test_session_dir_rejects_a_traversing_name(tmp_path):
-    with pytest.raises(ValueError, match="Invalid session name"):
+    with pytest.raises(TapebackError, match="Invalid session name"):
         session_dir(_settings(tmp_path, sessions_dir=tmp_path / "sessions"), "../escape")

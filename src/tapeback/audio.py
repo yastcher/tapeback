@@ -1,4 +1,5 @@
 import os
+import re
 import shutil
 import subprocess
 import wave
@@ -9,6 +10,7 @@ from pathlib import Path
 import numpy as np
 
 from tapeback import const
+from tapeback._errors import TapebackError
 from tapeback._stt_caps import Given
 from tapeback.channel import (
     _rms_for_range,
@@ -21,13 +23,31 @@ from tapeback.channel import (
 )
 from tapeback.models import Segment
 
-_MAX_MERGE_ERROR_CHARS = 500
+_MAX_ERROR_CHARS = 500
+# Whose complaint it is, and an address in memory: `[in#0 @ 0x55dfaf4abd80] `.
+_FFMPEG_PART = re.compile(r"^\[[^\]]* @ 0x[0-9a-f]+\] ")
 
 
-def _check_ffmpeg() -> None:
-    """Raise RuntimeError if ffmpeg is not found."""
+def _ffmpeg(doing: str, args: list[str], files: dict[Path, str]) -> None:
+    """Run it. A failure is told by its first line, with its command left out and the files called
+    what `files` calls them: the run log keeps the error and may be shared."""
     if not shutil.which("ffmpeg"):
-        raise RuntimeError("ffmpeg not found. Install: sudo apt install ffmpeg")
+        raise TapebackError("ffmpeg not found. Install: sudo apt install ffmpeg")
+    command = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", *args]
+    try:
+        subprocess.run(command, capture_output=True, check=True)
+    except subprocess.CalledProcessError as exc:
+        stderr = exc.stderr or b""
+        for path, called in files.items():
+            stderr = stderr.replace(os.fsencode(path.absolute()), called.encode())
+            stderr = stderr.replace(os.fsencode(path), called.encode())
+        first = next((line for line in stderr.splitlines() if line.strip()), b"")
+        printable = "".join(
+            ch if ch.isprintable() else " " for ch in first.decode(errors="replace")
+        )
+        why = _FFMPEG_PART.sub("", " ".join(printable.split()))[:_MAX_ERROR_CHARS].rstrip()
+        message = f"ffmpeg failed to {doing} (exit {exc.returncode})"
+        raise TapebackError(f"{message}: {why}" if why else message) from None
 
 
 def merge_channels(monitor_wav: Path, mic_wav: Path, output_dir: Path, frames: int) -> Path:
@@ -40,45 +60,28 @@ def merge_channels(monitor_wav: Path, mic_wav: Path, output_dir: Path, frames: i
 
     Returns the stereo WAV path.
     """
-    _check_ffmpeg()
     output_dir.mkdir(parents=True, exist_ok=True)
     stereo_path = output_dir / const.FILE_STEREO
-    merge_cmd = [
-        "ffmpeg",
-        "-hide_banner",
-        "-loglevel",
-        "error",
-        "-y",
-        "-i",
-        str(mic_wav),
-        "-i",
-        str(monitor_wav),
-        "-filter_complex",
-        f"[0:a]apad=whole_len={frames}[mic];[1:a]apad=whole_len={frames}[monitor];"
-        "[mic][monitor]amerge=inputs=2[stereo]",
-        "-map",
-        "[stereo]",
-        str(stereo_path),
-    ]
-    try:
-        subprocess.run(merge_cmd, capture_output=True, check=True)
-    except subprocess.CalledProcessError as exc:
-        # The run log is shareable. Keep one error line, not ffmpeg's command or metadata.
-        stderr = exc.stderr or b""
-        for path, label in (
-            (mic_wav, b"microphone input"),
-            (monitor_wav, b"system audio input"),
-            (stereo_path, b"stereo output"),
-        ):
-            stderr = stderr.replace(os.fsencode(path.absolute()), label)
-            stderr = stderr.replace(os.fsencode(path), label)
-        first = next((line for line in stderr.splitlines() if line.strip()), b"")
-        printable = "".join(
-            ch if ch.isprintable() else " " for ch in first.decode(errors="replace")
-        )
-        detail = " ".join(printable.split())[:_MAX_MERGE_ERROR_CHARS].rstrip()
-        message = f"ffmpeg failed to merge audio (exit {exc.returncode})"
-        raise RuntimeError(f"{message}: {detail}" if detail else message) from None
+    _ffmpeg(
+        "merge audio",
+        [
+            "-i",
+            str(mic_wav),
+            "-i",
+            str(monitor_wav),
+            "-filter_complex",
+            f"[0:a]apad=whole_len={frames}[mic];[1:a]apad=whole_len={frames}[monitor];"
+            "[mic][monitor]amerge=inputs=2[stereo]",
+            "-map",
+            "[stereo]",
+            str(stereo_path),
+        ],
+        {
+            mic_wav: "microphone input",
+            monitor_wav: "system audio input",
+            stereo_path: "stereo output",
+        },
+    )
     return stereo_path
 
 
@@ -97,16 +100,12 @@ def split_channels_16k(stereo_wav: Path, output_dir: Path) -> tuple[Path, Path]:
 
     Returns (mic_16k_path, monitor_16k_path).
     """
-    _check_ffmpeg()
-
     output_dir.mkdir(parents=True, exist_ok=True)
     mic_16k_path = output_dir / const.FILE_MIC_16K
     monitor_16k_path = output_dir / const.FILE_MONITOR_16K
-
-    subprocess.run(
+    _ffmpeg(
+        "split the channels",
         [
-            "ffmpeg",
-            "-y",
             "-i",
             str(stereo_wav),
             "-filter_complex",
@@ -120,8 +119,11 @@ def split_channels_16k(stereo_wav: Path, output_dir: Path) -> tuple[Path, Path]:
             "[mon]",
             str(monitor_16k_path),
         ],
-        capture_output=True,
-        check=True,
+        {
+            stereo_wav: "stereo input",
+            mic_16k_path: "microphone output",
+            monitor_16k_path: "system audio output",
+        },
     )
 
     return mic_16k_path, monitor_16k_path
@@ -138,30 +140,14 @@ def convert_to_mono16k(input_file: Path, output_dir: Path) -> Path:
 
     Used by `tapeback process` for pre-recorded files.
     """
-    _check_ffmpeg()
-
-    if not input_file.exists():
-        raise RuntimeError(f"File not found: {input_file}")
     if input_file.stat().st_size == 0:
-        raise RuntimeError("No audio recorded. Check your audio devices.")
-
+        raise TapebackError(f"{input_file.name} is empty.")
     output_dir.mkdir(parents=True, exist_ok=True)
     output_path = output_dir / const.FILE_MONO_16K
-
-    subprocess.run(
-        [
-            "ffmpeg",
-            "-y",
-            "-i",
-            str(input_file),
-            "-ac",
-            "1",
-            "-ar",
-            str(const.SAMPLE_RATE_16K),
-            str(output_path),
-        ],
-        capture_output=True,
-        check=True,
+    _ffmpeg(
+        f"convert {input_file.name}",
+        ["-i", str(input_file), "-ac", "1", "-ar", str(const.SAMPLE_RATE_16K), str(output_path)],
+        {input_file: input_file.name, output_path: "mono output"},
     )
 
     return output_path

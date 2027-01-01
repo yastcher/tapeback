@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 from tapeback import const
+from tapeback._errors import TapebackError
 from tapeback._stt_models import ENGINE_MODELS
 
 # OpenAI Audio model ids (TAPEBACK_STT_BACKEND=openai).
@@ -33,7 +34,7 @@ _OPENAI_SUPPORTED_MODELS = (
 type Given = Literal["sound", "speech", "uploads"]
 
 
-class OpenAITranscriptionError(RuntimeError):
+class OpenAITranscriptionError(TapebackError):
     """A safe public message, without the SDK response or its exception chain."""
 
     def __init__(self, message: str, *, retryable: bool = False) -> None:

@@ -24,6 +24,7 @@ from dataclasses import dataclass
 from typing import IO, Any
 
 from tapeback._device import resolve_device
+from tapeback._errors import TapebackError
 from tapeback._isolated import stop_process, worker_command
 from tapeback.settings import Settings
 
@@ -42,7 +43,7 @@ class Engine:
     vram_floor_mib: int
 
 
-class EngineFailed(RuntimeError):
+class EngineFailed(TapebackError):
     """The engine's process ended without an answer."""
 
 

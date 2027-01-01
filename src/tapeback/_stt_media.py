@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from tapeback import const
+from tapeback._errors import TapebackError
 
 _MAX_UPLOAD = const.STT_REMOTE_MAX_UPLOAD_BYTES
 _BITRATE_K = const.STT_REMOTE_MP3_BITRATE_K
@@ -49,7 +50,7 @@ def _wav_duration(path: Path) -> float:
 
 def _check_ffmpeg() -> None:
     if not shutil.which("ffmpeg"):
-        raise RuntimeError("ffmpeg not found. Install: sudo apt install ffmpeg")
+        raise TapebackError("ffmpeg not found. Install: sudo apt install ffmpeg")
 
 
 def _run_ffmpeg(args: list[str], *, timeout: float, what: str) -> None:
@@ -63,12 +64,12 @@ def _run_ffmpeg(args: list[str], *, timeout: float, what: str) -> None:
             timeout=timeout,
         )
     except subprocess.TimeoutExpired as exc:
-        raise RuntimeError(
+        raise TapebackError(
             f"ffmpeg timed out after {timeout:.0f}s while {what} for remote STT upload"
         ) from exc
     if result.returncode != 0:
         err = result.stderr.decode(errors="replace")[-_FFMPEG_ERROR_TAIL:]
-        raise RuntimeError(f"ffmpeg failed while {what} for remote STT upload:\n{err}")
+        raise TapebackError(f"ffmpeg failed while {what} for remote STT upload:\n{err}")
 
 
 def _encode_mp3(wav_path: Path, mp3_path: Path, *, timeout: float) -> None:

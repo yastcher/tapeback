@@ -58,10 +58,14 @@ def fetch(model: str, report: Callable[[str], None]) -> None:
         download_model(model)
     except Exception as exc:
         # The network, the Hub, its CDN and the disk each fail with a class of their own.
-        raise ModelUnavailable(
-            f"the speech model {model} could not be downloaded from huggingface.co "
-            f"({type(exc).__name__})"
-        ) from exc
+        raise _not_downloaded(model, exc) from exc
+
+
+def _not_downloaded(model: str, error: Exception) -> ModelUnavailable:
+    return ModelUnavailable(
+        f"the speech model {model} could not be downloaded from huggingface.co "
+        f"({type(error).__name__})"
+    )
 
 
 # Parameters tapeback configures that BatchedInferencePipeline silently drops.
@@ -144,7 +148,12 @@ class Whisper:
         if not cached:
             _to_stderr(DOWNLOADING.format(name))
             expect_no_account()
-        return WhisperModel(name, device=device, compute_type=compute_type, local_files_only=cached)
+        try:
+            return WhisperModel(
+                name, device=device, compute_type=compute_type, local_files_only=cached
+            )
+        except LocalEntryNotFoundError as exc:
+            raise _not_downloaded(name, exc) from exc
 
     def _release_gpu_model(self) -> None:
         """Drop every reference to the GPU model, then ask for the memory back.

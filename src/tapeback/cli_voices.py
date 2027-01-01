@@ -35,12 +35,9 @@ def voices() -> None:
 @voices.command("list")
 def list_people() -> None:
     """Each person tapeback knows by voice, and the calls their voice was heard in."""
-    from tapeback.voice_profiles import ProfileError, load_profiles
+    from tapeback.voice_profiles import load_profiles
 
-    try:
-        profiles = load_profiles()
-    except ProfileError as exc:
-        raise click.ClickException(str(exc)) from exc
+    profiles = load_profiles()
     if not profiles:
         click.echo("No voice profiles yet: see `tapeback voices learn --help`.")
     for profile in profiles:
@@ -52,17 +49,10 @@ def list_people() -> None:
 @click.argument("name")
 def forget(name: str) -> None:
     """Forget a person's voice: their profile is deleted from this machine."""
-    from tapeback.voice_profiles import (
-        ProfileError,
-        load_profiles,
-        save_profiles,
-    )
     from tapeback.voice_profiles import forget as split_off
+    from tapeback.voice_profiles import load_profiles, save_profiles
 
-    try:
-        kept, gone = split_off(load_profiles(), name)
-    except ProfileError as exc:
-        raise click.ClickException(str(exc)) from exc
+    kept, gone = split_off(load_profiles(), name)
     if not gone:
         raise click.ClickException(f"No voice profile is named {name!r}.")
     save_profiles(kept)
@@ -82,9 +72,8 @@ def learn(note: Path, renames: tuple[str, ...]) -> None:
     from tapeback.diarizer import SpeakersUnknown
     from tapeback.models import VoiceSample
     from tapeback.pipeline import voices_of_recording
-    from tapeback.vault import replace_note
+    from tapeback.vault import read_note, replace_note
     from tapeback.voice_profiles import (
-        ProfileError,
         add_samples,
         is_unlike,
         load_profiles,
@@ -98,7 +87,7 @@ def learn(note: Path, renames: tuple[str, ...]) -> None:
 
     settings = get_settings()
     own = [const.SPEAKER_YOU, settings.your_name]
-    markdown = note.read_text(encoding="utf-8")
+    markdown = read_note(note)
     renamed = rename_speakers(markdown, _renames(renames, markdown, own))
     names = _names(note_speakers(renamed, math.inf), own)
     recording = note_recording(markdown)
@@ -106,10 +95,7 @@ def learn(note: Path, renames: tuple[str, ...]) -> None:
         raise click.ClickException(f"{note} names no recording in {settings.vault_path}.")
     if lack := engine_lacks(settings):
         raise click.ClickException(f"Learning a voice diarizes the recording: {lack}.")
-    try:
-        profiles = load_profiles()
-    except ProfileError as exc:
-        raise click.ClickException(str(exc)) from exc
+    profiles = load_profiles()
 
     try:
         there, echoes = voices_of_recording(settings.vault_path / recording, settings, _status)

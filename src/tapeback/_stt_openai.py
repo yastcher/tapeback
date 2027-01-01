@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from tapeback import _resume, const
+from tapeback._errors import TapebackError
 from tapeback._stt_caps import (
     OPENAI_LEGACY_STT_MODELS,
     LegacyOpenAIModelUnavailable,
@@ -64,7 +65,7 @@ def _public_info(info: dict[str, Any]) -> dict[str, str | float | bool]:
 def _resolve_api_key(settings: Settings) -> str:
     if key := settings.speech_key():
         return key
-    raise RuntimeError(
+    raise TapebackError(
         "OpenAI transcription requires TAPEBACK_STT_API_KEY "
         "(or OPENAI_API_KEY, or TAPEBACK_LLM_API_KEY with TAPEBACK_LLM_PROVIDER=openai)."
     )
@@ -232,7 +233,7 @@ class OpenAITranscriber:
             import httpx
             import openai
         except ImportError:
-            raise RuntimeError(
+            raise TapebackError(
                 'openai package not installed. Install with: uv pip install "tapeback[stt]"'
             ) from None
         timeout = float(self._settings.stt_timeout)
@@ -306,7 +307,7 @@ class OpenAITranscriber:
         _encode_mp3(job.wav_path, job.mp3_path, timeout=ffmpeg_timeout)
         size = job.mp3_path.stat().st_size
         if size > _MAX_UPLOAD:
-            raise RuntimeError(
+            raise TapebackError(
                 f"Encoded upload is {size} bytes, over the OpenAI limit of {_MAX_UPLOAD}. "
                 "Lower TAPEBACK settings that lengthen audio, or split the recording."
             )

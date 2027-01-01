@@ -380,7 +380,7 @@ def _serve_unparsable_replies(monkeypatch, fake_llama_server):
 
 
 @pytest.mark.parametrize("custom", [False, True])
-def test_an_unparsable_reply_is_not_echoed_or_chained(
+def test_an_unparsable_reply_is_not_echoed(
     custom, runner, tmp_path, monkeypatch, fake_llama_server
 ):
     _serve_unparsable_replies(monkeypatch, fake_llama_server)
@@ -396,10 +396,10 @@ def test_an_unparsable_reply_is_not_echoed_or_chained(
 
     assert result.exit_code == 1
     assert len(fake_llama_server.requests()) == 2
-    assert result.exception is not None
-    assert str(result.exception) == "Failed to parse LLM response after retry (44 characters)."
-    assert result.exception.__cause__ is None
-    assert result.exception.__context__ is None
+    assert isinstance(result.exception, SystemExit)
+    assert result.stderr.splitlines()[-1] == (
+        "Error: Summarization failed: Failed to parse LLM response after retry (44 characters)."
+    )
     assert "release@example.test" not in result.output
     assert note.read_text() == _NOTE
 

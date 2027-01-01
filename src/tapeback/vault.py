@@ -4,6 +4,7 @@ import os
 import shutil
 from pathlib import Path
 
+from tapeback._errors import TapebackError
 from tapeback.recorder import validate_session_name
 from tapeback.settings import Settings
 
@@ -28,7 +29,7 @@ def _unique_path(path: Path) -> Path:
 def _ensure_within_vault(path: Path, vault_path: Path) -> None:
     """Defence-in-depth: reject paths that resolve outside the vault root."""
     if not path.resolve().is_relative_to(vault_path.resolve()):
-        raise ValueError(f"Refusing to write outside vault: {path}")
+        raise TapebackError(f"Refusing to write outside vault: {path}")
 
 
 def _atomic_write(path: Path, content: str) -> None:
@@ -36,6 +37,13 @@ def _atomic_write(path: Path, content: str) -> None:
     tmp_path = path.with_suffix(path.suffix + ".tmp")
     tmp_path.write_text(content, encoding="utf-8")
     os.replace(tmp_path, path)
+
+
+def read_note(path: Path) -> str:
+    try:
+        return path.read_text(encoding="utf-8")
+    except UnicodeDecodeError:
+        raise TapebackError(f"{path} is not a note: it is not UTF-8 text.") from None
 
 
 def save_audio_to_vault(

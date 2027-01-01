@@ -21,6 +21,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from tapeback._errors import TapebackError
 from tapeback._stt_models import WHISPER_SETTINGS
 from tapeback.models import Segment
 
@@ -109,7 +110,8 @@ def main() -> int:
     except KeyboardInterrupt:  # the parent has every segment, and says so
         return 130
     except BaseException as exc:  # the process boundary: report, never traceback
-        emit(sys.stdout, EVENT_ERROR, message=f"{type(exc).__name__}: {exc}")
+        own = isinstance(exc, TapebackError)
+        emit(sys.stdout, EVENT_ERROR, message=str(exc) if own else f"{type(exc).__name__}: {exc}")
         return 1
 
 

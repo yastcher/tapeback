@@ -18,6 +18,8 @@ from huggingface_hub.errors import (
     RepositoryNotFoundError,
 )
 
+from tapeback._errors import TapebackError
+
 # How long the Hub may take to answer before a download is given up.
 REACH_SECONDS = 10.0
 
@@ -65,7 +67,7 @@ class PinnedModel:
     size: int
 
 
-class ModelUnavailable(RuntimeError):
+class ModelUnavailable(TapebackError):
     """A pinned file is not in the cache and cannot be downloaded now, or is another file."""
 
 

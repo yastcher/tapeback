@@ -12,16 +12,17 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from tapeback import _session, const
+from tapeback._errors import TapebackError
 from tapeback._session import SessionData
 from tapeback._told import at_the_start
 from tapeback.settings import Settings
 
 
-class NoActiveRecording(RuntimeError):
+class NoActiveRecording(TapebackError):
     """Raised when stop() is called with no session in progress."""
 
 
-class ProcessingFailed(RuntimeError):
+class ProcessingFailed(TapebackError):
     """A stopped recording whose processing failed; its audio stays for another try."""
 
     def __init__(self, directory: Path, error: Exception) -> None:
@@ -29,7 +30,7 @@ class ProcessingFailed(RuntimeError):
         super().__init__(f"Processing failed: {reason}. Its audio stays in {directory}.")
 
 
-class RecordingTooShort(RuntimeError):
+class RecordingTooShort(TapebackError):
     """Neither channel holds a second of audio: a stop came that soon, or no sound did."""
 
     def __init__(self, directory: Path) -> None:
@@ -68,11 +69,11 @@ def ensure_private_dir(path: Path) -> None:
     path.mkdir(parents=True, exist_ok=True, mode=0o700)
     info = path.lstat()
     if stat.S_ISLNK(info.st_mode):
-        raise RuntimeError(f"Refusing to use {path}: it is a symlink, not a directory")
+        raise TapebackError(f"Refusing to use {path}: it is a symlink, not a directory")
     if info.st_uid != os.geteuid():
-        raise RuntimeError(f"Refusing to use {path}: owned by uid {info.st_uid}, not this user")
+        raise TapebackError(f"Refusing to use {path}: owned by uid {info.st_uid}, not this user")
     if info.st_mode & 0o077:
-        raise RuntimeError(
+        raise TapebackError(
             f"Refusing to use {path}: reachable by other users "
             f"(mode {stat.S_IMODE(info.st_mode):04o}, expected 0700). "
             f"If it is yours, run: chmod 700 {path}"
@@ -133,7 +134,7 @@ def validate_session_name(session_name: str) -> None:
     names safe to use as path components in the vault.
     """
     if not _SESSION_NAME_RE.match(session_name):
-        raise ValueError(
+        raise TapebackError(
             f"Invalid session name: {session_name!r}. "
             "Only alphanumerics, dashes, and underscores are allowed."
         )
@@ -151,14 +152,14 @@ def detect_devices(settings: Settings) -> tuple[str, str]:
         Use @DEFAULT_SOURCE@ (follows the current default source).
         Falls back to pactl info -> default_source.
 
-    Raises RuntimeError if pactl is not available or devices not found.
+    Raises TapebackError if pactl is not available or devices not found.
     """
     monitor = settings.monitor_source
     mic = settings.mic_source
 
     if monitor == "auto" or mic == "auto":
         if not shutil.which("pactl"):
-            raise RuntimeError("pactl not found. Install: sudo apt install pulseaudio-utils")
+            raise TapebackError("pactl not found. Install: sudo apt install pulseaudio-utils")
 
         # Try dynamic references first (PipeWire / PulseAudio 14+).
         # They follow the current default device, so recording survives
@@ -215,7 +216,7 @@ def _resolve_monitor_via_pactl() -> str:
     info: dict[str, str] = json.loads(result.stdout)
     default_sink = info.get("default_sink_name") or info.get("default_sink", "")
     if not default_sink:
-        raise RuntimeError(
+        raise TapebackError(
             "No default sink found. Run 'pactl list sources short' to check devices."
         )
     return f"{default_sink}{const.PA_MONITOR_SUFFIX}"
@@ -232,7 +233,7 @@ def _resolve_source_via_pactl() -> str:
     info: dict[str, str] = json.loads(result.stdout)
     default_source = info.get("default_source_name") or info.get("default_source", "")
     if not default_source:
-        raise RuntimeError(
+        raise TapebackError(
             "No default source found. Run 'pactl list sources short' to check devices."
         )
     return default_source
@@ -303,7 +304,7 @@ class Recorder:
         """
         self._refuse_while_recording()
         if not shutil.which("parecord"):
-            raise RuntimeError("parecord not found. Install: sudo apt install pulseaudio-utils")
+            raise TapebackError("parecord not found. Install: sudo apt install pulseaudio-utils")
 
         monitor_source, mic_source = detect_devices(settings)
 
@@ -343,7 +344,7 @@ class Recorder:
 
     def _refuse_while_recording(self) -> None:
         if self.is_recording():
-            raise RuntimeError(
+            raise TapebackError(
                 "Recording already in progress. Run 'tapeback stop' to finish it first."
             )
 

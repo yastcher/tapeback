@@ -20,6 +20,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from tapeback._errors import TapebackError
 from tapeback._session import interrupts_held
 from tapeback._worker import (
     EVENT_DONE,
@@ -42,7 +43,7 @@ def worker_command(module: str) -> list[str]:
     return [sys.executable, "-P", "-m", module]
 
 
-class WorkerFailed(RuntimeError):
+class WorkerFailed(TapebackError):
     """The worker exited without delivering a result."""
 
 

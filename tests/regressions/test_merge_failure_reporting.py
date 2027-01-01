@@ -10,7 +10,8 @@ from unittest.mock import patch
 
 import pytest
 
-from tapeback.audio import merge_channels
+from tapeback._errors import TapebackError
+from tapeback.audio import convert_to_mono16k, merge_channels
 from tapeback.cli import cli
 
 SESSION = "2026-12-21_10-30-00"
@@ -44,7 +45,7 @@ def test_failed_merge_reports_the_reason_and_keeps_both_recordings(
     )
     assert (
         result.stderr.splitlines()[-1]
-        == f"Processing failed: {detail}. Its audio stays in {session}."
+        == f"Error: Processing failed: {detail}. Its audio stays in {session}."
     )
     assert sorted(p.name for p in session.glob("*.wav")) == ["mic.wav", "monitor.wav"]
     assert not (vault_env / "meetings").exists()
@@ -52,7 +53,7 @@ def test_failed_merge_reports_the_reason_and_keeps_both_recordings(
     raw_log = log.read_text()
     record = json.loads(raw_log)
     assert record["outcome"] == "failed"
-    assert record["error"] == f"RuntimeError: {detail}"
+    assert record["error"] == f"TapebackError: {detail}"
     for value in (str(session / "stereo.wav"), "unrelated ffmpeg detail", "-filter_complex"):
         assert value not in result.output + raw_log
 
@@ -78,7 +79,7 @@ def test_merge_error_uses_stderr_without_guessing_from_status(tmp_path, stderr, 
     with (
         patch("tapeback.audio.shutil.which", return_value="ffmpeg"),
         patch("tapeback.audio.subprocess.run", side_effect=failure),
-        pytest.raises(RuntimeError) as raised,
+        pytest.raises(TapebackError) as raised,
     ):
         merge_channels(tmp_path / "monitor.wav", tmp_path / "mic.wav", tmp_path, 48000)
 
@@ -87,12 +88,32 @@ def test_merge_error_uses_stderr_without_guessing_from_status(tmp_path, stderr, 
     assert raised.value.__suppress_context__
 
 
+def test_a_file_is_called_by_its_name_and_not_by_its_place(tmp_path):
+    """As ffmpeg 4 and 5 report it: the first line begins with the path they were given."""
+    meeting = tmp_path / "meeting.mp3"
+    meeting.write_text("not a sound")
+    stderr = f"{meeting}: Invalid data found when processing input\n".encode()
+    failure = subprocess.CalledProcessError(1, ["ffmpeg"], stderr=stderr)
+
+    with (
+        patch("tapeback.audio.shutil.which", return_value="ffmpeg"),
+        patch("tapeback.audio.subprocess.run", side_effect=failure),
+        pytest.raises(TapebackError) as raised,
+    ):
+        convert_to_mono16k(meeting, tmp_path)
+
+    assert str(raised.value) == (
+        "ffmpeg failed to convert meeting.mp3 (exit 1): "
+        "meeting.mp3: Invalid data found when processing input"
+    )
+
+
 @pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg required")
 def test_real_ffmpeg_explains_invalid_input(tmp_path):
     mic = tmp_path / "synthetic-invalid-input.wav"
     mic.write_bytes(b"not a WAV file")
 
-    with pytest.raises(RuntimeError) as raised:
+    with pytest.raises(TapebackError) as raised:
         merge_channels(tmp_path / "unused.wav", mic, tmp_path, 48000)
 
     message = str(raised.value)

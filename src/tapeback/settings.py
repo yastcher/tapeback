@@ -11,6 +11,7 @@ from pydantic_core import ErrorDetails
 from pydantic_settings import BaseSettings, SettingsConfigDict, SettingsError
 
 from tapeback import const
+from tapeback._errors import TapebackError
 from tapeback._speaker_name import other_name_problem, speaker_name_problem
 from tapeback._stt_caps import OPENAI_MODEL_GPT_TRANSCRIBE, openai_capabilities_for
 from tapeback._stt_models import model_for, why_not
@@ -389,7 +390,7 @@ class Settings(BaseSettings):
             return False
 
 
-class SettingsRefused(ValueError):
+class SettingsRefused(TapebackError):
     """What is wrong with the user's settings, a line each, for them to read."""
 
 

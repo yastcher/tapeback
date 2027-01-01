@@ -53,7 +53,7 @@ def test_the_next_call_records_beside_it(runner, vault_env, recording_started, c
 @pytest.mark.parametrize(
     ("trouble", "said"),
     [
-        (OSError("disk full"), "Processing failed: disk full. Its audio stays in {}."),
+        (OSError("disk full"), "Error: Processing failed: disk full. Its audio stays in {}."),
         (KeyboardInterrupt, "Aborted during processing. Audio files kept in {}/"),
     ],
     ids=["fails", "is interrupted"],

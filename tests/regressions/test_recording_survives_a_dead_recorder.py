@@ -294,7 +294,7 @@ def _says_it_is_too_short(result) -> None:
     assert result.exit_code == 1
     assert isinstance(result.exception, SystemExit)
     assert result.output.splitlines()[-1] == (
-        "Less than a second of sound was recorded: nothing to transcribe. "
+        "Error: Less than a second of sound was recorded: nothing to transcribe. "
         f"Its audio stays in {session}."
     )
     assert sorted(p.name for p in session.iterdir() if p.suffix == ".wav") == [
@@ -338,5 +338,6 @@ def test_a_stop_whose_processing_fails_says_where_the_audio_stays(runner, record
     assert result.exit_code == 1
     assert isinstance(result.exception, SystemExit)
     assert result.output.splitlines()[-1] == (
-        f"Processing failed: decoder exploded. Its audio stays in {_sessions_root() / SESSION}."
+        "Error: Processing failed: decoder exploded. "
+        f"Its audio stays in {_sessions_root() / SESSION}."
     )

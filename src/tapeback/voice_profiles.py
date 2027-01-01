@@ -26,6 +26,7 @@ from pathlib import Path
 import numpy as np
 
 from tapeback import const
+from tapeback._errors import TapebackError
 from tapeback._speaker_name import speaker_name_problem
 from tapeback.formatter import SPEAKER_LINE
 from tapeback.models import DiarizationSegment, VoiceProfile, VoiceSample
@@ -58,7 +59,7 @@ _SAME_VOICES = (const.VOICE_MODEL, const.PYANNOTE_MODEL)
 _AUDIO_FIELD = re.compile(r'^audio: "\[\[(.+)\]\]"$', re.MULTILINE)
 
 
-class ProfileError(Exception):
+class ProfileError(TapebackError):
     """The profiles cannot be used: unreadable, malformed, or another model's voices."""
 
 

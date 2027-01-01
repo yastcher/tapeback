@@ -14,10 +14,11 @@ from tapeback.summarizer import (
     note_has_room_speakers,
     summarize_note,
 )
+from tapeback.vault import read_note
 
 
 @click.command()
-@click.argument("file", type=click.Path(exists=True))
+@click.argument("file", type=click.Path(exists=True, dir_okay=False))
 @click.option(
     "--provider",
     type=click.Choice(get_args(LLMProvider.__value__)),
@@ -83,7 +84,7 @@ def summarize(
         settings = settings.model_copy(update=overrides)
 
     path = Path(file)
-    md_content = path.read_text()
+    md_content = read_note(path)
 
     transcript = extract_transcript_from_markdown(md_content)
     if not transcript.strip():
@@ -104,7 +105,12 @@ def summarize(
         return
 
     click.echo("Summarizing...", err=True)
-    summary = summarize_note(md_content, transcript, settings)
+    try:
+        summary = summarize_note(md_content, transcript, settings)
+    except click.ClickException:
+        raise
+    except Exception as exc:  # each provider's SDK has errors of its own
+        raise click.ClickException(f"Summarization failed: {exc}") from exc
     summary_md = format_summary_markdown(summary)
     new_content = inject_summary_into_markdown(md_content, summary_md)
     path.write_text(new_content)

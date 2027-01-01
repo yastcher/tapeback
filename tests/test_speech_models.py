@@ -9,6 +9,7 @@ import shlex
 import shutil
 
 import pytest
+from httpx import ReadTimeout
 
 from tapeback import cli_setup
 from tapeback.cli import cli
@@ -18,7 +19,9 @@ from tests import calls
 from tests.calls import AGAIN, CALL, LOUD, MINE, SESSION, TWO_PEOPLE, lines, note, two_people
 from tests.fake_engine import they_say
 from tests.fake_engine.tones import record
+from tests.fake_hub import hub
 from tests.fake_openai import reply, stt_endpoint
+from tests.fixtures import REPO_ROOT
 
 pytestmark = [
     pytest.mark.usefixtures("cpu_only", "nemotron"),
@@ -317,6 +320,36 @@ def test_with_the_cloud_the_option_names_its_model(runner, vault_env, tmp_path, 
 
     assert [fields["model"] for _, fields in uploads] == [[b"gpt-transcribe"]] * 2
     assert "\nstt_model: gpt-transcribe\n" in note(vault_env)
+
+
+@pytest.mark.parametrize(
+    ("failure", "why"),
+    [
+        ("offline", "the speech model could not be downloaded from huggingface.co (ReadTimeout)"),
+        ("fails", "the engine ended with code 1: "),
+        ("whisper offline", "the speech model tiny could not be downloaded from huggingface.co ("),
+    ],
+)
+def test_a_model_that_cannot_run_is_told_in_a_line_and_not_in_a_traceback(
+    runner, vault_env, tmp_path, monkeypatch, failure, why
+):
+    monkeypatch.setenv("TAPEBACK_STT_MODEL", "gigaam-v4")
+    if failure == "offline":
+        hub(monkeypatch, tmp_path, cached=False, down=ReadTimeout("no answer"))
+    elif failure == "fails":
+        monkeypatch.setenv("FAKE_ENGINE", failure)
+    else:  # in a process of its own, which reads the environment
+        monkeypatch.setenv("PYTHONPATH", str(REPO_ROOT / "src"))  # without the fakes
+        monkeypatch.setenv("TAPEBACK_STT_MODEL", "tiny")
+        monkeypatch.setenv("TAPEBACK_ISOLATE_TRANSCRIPTION", "true")
+        monkeypatch.setenv("HF_HUB_OFFLINE", "1")
+        monkeypatch.setenv("HF_HUB_CACHE", str(tmp_path / "no-models"))
+
+    result = runner.invoke(cli, ["process", str(two_people(tmp_path))])
+
+    assert result.exit_code == 1
+    assert isinstance(result.exception, SystemExit), repr(result.exception)
+    assert result.output.splitlines()[-1].startswith(f"Error: {why}")
 
 
 @pytest.mark.parametrize(

@@ -10,6 +10,7 @@ from pathlib import Path
 import numpy as np
 
 from tapeback import const
+from tapeback._errors import TapebackError
 from tapeback.channel import classify_segment_by_channel, load_stereo_channels
 from tapeback.models import Diarization, DiarizationSegment, Segment, Word
 from tapeback.settings import Settings
@@ -36,7 +37,7 @@ __all__ = [
 ]
 
 
-class SpeakersUnknown(RuntimeError):
+class SpeakersUnknown(TapebackError):
     """The engine could not run at all; the note goes on without speakers and says why."""
 
 
