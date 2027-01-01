@@ -54,6 +54,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A recording and a file can have any name: `tapeback start "weekly standup"` makes `weekly-standup`, and `tapeback process "My meeting.mp3"` works. A space or a dot used to be an error.
 - With `TAPEBACK_LIVE=true` the terminal says that the speech model is being downloaded, and says in one line, once, why a live note gets no words: it was a page of Python's traceback every minute. A minute when one side is silent is not a warning any more, and the live note no longer pushes finished transcripts out of the cache a stopped run is picked up from.
 - **The live note loses less.** A sentence said across the end of a minute is whole: it used to break off in the middle. When the speech model fails half-way through a minute, the rest of it is read again. One side's words stay when the other side fails, and so does a reply that two people begin at once.
+- A Whisper of your own that cannot work, OpenAI's original format for one, is reported when the recording starts, and by `tapeback process` at once. It used to come out after the call, as "Unable to open file 'model.bin'".
 
 ## [0.12.0] — 2026-12-23
 

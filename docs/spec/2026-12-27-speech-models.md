@@ -160,7 +160,10 @@ Each is the agent's default unless a name stands by it.
    Dec 19): it was to get away from WHISPER in the name, which is done, and the same setting
    names OpenAI's model, so a second one would split it in two. A name that is none of these and
    no path or repository is refused when the settings load, with the list: `gigaam` or `parakeet`
-   must not turn into a failed download after the call.
+   must not turn into a failed download after the call. So is a folder that is not there, however it
+   is written: only `owner/name` is a repository. One without `model.bin`, OpenAI's own for
+   instance, holds a Whisper faster-whisper cannot run; `tapeback process` refuses it, and
+   `tapeback start` records the call and says so at its beginning.
 3. **The language picks the default, nothing else does.** With no model set, `TAPEBACK_LANGUAGE`
    decides by the table above: `de` means Parakeet, `ja` Whisper, and `auto` GigaAM. A language
    somebody pinned is their word on what is spoken; refusing it would break their setup at an

@@ -16,7 +16,13 @@ from tapeback._llm import ENDPOINT, LOCAL, endpoint_address, has_api_key
 from tapeback._monitor_watch import MonitorWatch
 from tapeback._recorder_watch import RecorderWatch
 from tapeback._speaker_name import other_name_problem
-from tapeback._stt_models import ENGINE_MODELS, WHISPER_LANGUAGES, WHISPER_SIZES, in_words
+from tapeback._stt_models import (
+    ENGINE_MODELS,
+    WHISPER_LANGUAGES,
+    WHISPER_SIZES,
+    in_words,
+    not_on_the_hub,
+)
 from tapeback._told import at_the_stop, what_was_held
 from tapeback.cli_setup import setup
 from tapeback.cli_summarize import summarize
@@ -204,6 +210,8 @@ def start(
 
     click.echo("Run 'tapeback stop' to finish and transcribe.", err=True)
     click.echo("Or press Ctrl+C to stop and transcribe now.", err=True)
+    if problem := not_on_the_hub(settings.stt_model):
+        click.echo(f"Warning: this call will get no transcript: {problem}", err=True)
 
     recorders = RecorderWatch(recorder, settings)
     watch = MonitorWatch(session_path / const.FILE_MONITOR, settings)

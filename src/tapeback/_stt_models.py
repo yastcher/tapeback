@@ -5,6 +5,9 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
+from huggingface_hub.errors import HFValidationError
+from huggingface_hub.utils import validate_repo_id
+
 from tapeback._models import PinnedModel, lacks
 
 
@@ -169,9 +172,11 @@ def _why_not_whisper(own: str) -> str | None:
         found = (folder / WHISPER_WEIGHTS).is_file()
         lacking = f"a folder with no Whisper in it, no {WHISPER_WEIGHTS}: {own}"
         return None if found else f"TAPEBACK_STT_MODEL names {lacking}"
-    if folder.is_absolute():
-        return f"TAPEBACK_STT_MODEL names a folder that is not there: {own}"
     if "/" in own:
+        try:
+            validate_repo_id(own)
+        except HFValidationError:
+            return f"TAPEBACK_STT_MODEL names a folder that is not there: {own}"
         return None
     return (
         f"{own} is no speech model tapeback knows; TAPEBACK_STT_MODEL takes "
