@@ -5,16 +5,20 @@ from __future__ import annotations
 import struct
 import sys
 import threading
+import traceback
 import wave
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
 
 from tapeback import _session, const
+from tapeback._errors import TapebackError
 from tapeback._gpu import free_gpu_memory
 from tapeback._lazy import TranscriberLike, load_transcriber
 from tapeback._other_side import whole_side
+from tapeback._timing import is_stage_progress
 from tapeback.formatter import format_live_markdown
 from tapeback.models import Segment, Word
 from tapeback.settings import Settings
@@ -22,6 +26,10 @@ from tapeback.vault import save_live_markdown
 
 # Tolerance for deduplication: segments within this many seconds are considered duplicates
 DEDUP_TOLERANCE_SEC = 0.5
+
+# The terminal's Ctrl+C ends the model's process too, this long before stop() at most: `start` has
+# the pipeline to import in between.
+CTRL_C_SECONDS = 5.0
 
 
 def find_data_offset(path: Path) -> int:
@@ -123,6 +131,10 @@ def deduplicate_overlap(
     return kept
 
 
+def _unheard(_line: str) -> None:
+    pass
+
+
 @dataclass
 class _Reader:
     """One channel's take as the live transcript reads it."""
@@ -177,6 +189,7 @@ class LiveTranscriber:
         # Backend is created lazily on the first chunk to avoid blocking
         # the main thread with a model / SDK load.
         self._transcriber: TranscriberLike | None = None
+        self._said = {const.NO_SPEECH}
 
     @property
     def live_md_path(self) -> Path:
@@ -205,8 +218,17 @@ class LiveTranscriber:
     def _ensure_transcriber(self) -> TranscriberLike:
         """Lazily create the configured transcription backend."""
         if self._transcriber is None:
-            self._transcriber = load_transcriber(self._settings)
+            # Nobody asks for a piece again, and a long call has more of them than the cache holds.
+            uncached = self._settings.model_copy(update={"resume_cache": False})
+            self._transcriber = load_transcriber(uncached)
         return self._transcriber
+
+    def _say(self, line: str) -> None:
+        """To the terminal, once: with every piece it would be the same. How far a piece has got is
+        nobody's business while the call goes on."""
+        if line not in self._said and not is_stage_progress(line):
+            self._said.add(line)
+            print(line, file=sys.stderr)
 
     def _transcription_loop(self) -> None:
         """Main loop: wait for interval, then process a chunk."""
@@ -214,26 +236,19 @@ class LiveTranscriber:
         self._write_live_markdown()
 
         while not self._stop_event.wait(timeout=self._settings.live_interval):
-            try:
-                self._process_chunk()
-            except Exception:
-                import traceback  # noqa: PLC0415 — only on error
+            self._try_chunk()
+        self._try_chunk()  # what was said since the last one
 
-                print(
-                    f"Warning: Live transcription error:\n{traceback.format_exc()}",
-                    file=sys.stderr,
-                )
-
-        # Process final chunk on stop
+    def _try_chunk(self) -> None:
+        """One that fails is read again with the next, and the recording goes on. A failure at the
+        stop is no news: the finished note comes next, and says what is wrong if it cannot."""
         try:
             self._process_chunk()
+        except TapebackError as exc:
+            if not self._stop_event.wait(CTRL_C_SECONDS):
+                self._say(f"Warning: the live note gets no words: {exc}")
         except Exception:
-            import traceback  # noqa: PLC0415 — only on error
-
-            print(
-                f"Warning: Live transcription final chunk error:\n{traceback.format_exc()}",
-                file=sys.stderr,
-            )
+            self._say(f"Warning: Live transcription error:\n{traceback.format_exc()}")
 
     def _process_chunk(self) -> None:
         """Read new audio from both channels, transcribe, update markdown."""
@@ -257,6 +272,8 @@ class LiveTranscriber:
         if all(pcm is None for _channel, _reader, pcm, _offset in chunks):
             return
 
+        # The first piece may wait for a download; those after it have nothing new to say.
+        report = self._say if self._transcriber is None else _unheard
         transcriber = self._ensure_transcriber()
         new_segments: list[Segment] = []
         for channel, reader, pcm, new_offset in chunks:
@@ -264,7 +281,7 @@ class LiveTranscriber:
                 continue
             new_segments.extend(
                 self._transcribe_chunk(
-                    transcriber, pcm, reader, overlap_bytes, is_mic=channel == "mic"
+                    transcriber, pcm, reader, overlap_bytes, report, is_mic=channel == "mic"
                 )
             )
             reader.byte_offset = new_offset
@@ -315,6 +332,7 @@ class LiveTranscriber:
         pcm_bytes: bytes,
         reader: _Reader,
         overlap_bytes: int,
+        report: Callable[[str], None],
         *,
         is_mic: bool,
     ) -> list[Segment]:
@@ -328,8 +346,7 @@ class LiveTranscriber:
         chunk_path = reader.path.parent / f"chunk_{suffix}.wav"
         self._write_chunk_wav(samples_16k, chunk_path)
 
-        # Transcribe
-        segments, _info = transcriber.transcribe(chunk_path)
+        segments, _info = transcriber.transcribe(chunk_path, on_status=report)
 
         # Clean up temp file
         chunk_path.unlink(missing_ok=True)

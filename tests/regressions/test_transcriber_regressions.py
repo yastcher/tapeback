@@ -166,7 +166,7 @@ def test_cuda_inference_fallback_preserves_auto_language(tmp_vault):
     assert info["language"] == "ru"
 
 
-def test_empty_transcription(settings, capsys):
+def test_empty_transcription(settings):
     """Empty transcription result should return empty list with warning.
 
     Bug: No speech in audio caused silent empty output without any feedback.
@@ -180,9 +180,9 @@ def test_empty_transcription(settings, capsys):
         instance = mock_model_cls.return_value
         instance.transcribe.return_value = (iter([]), mock_info)
 
+        said: list[str] = []
         transcriber = Transcriber(settings)
-        segments, _info = transcriber.transcribe(Path("/fake/audio.wav"))
+        segments, _info = transcriber.transcribe(Path("/fake/audio.wav"), on_status=said.append)
 
     assert segments == []
-    captured = capsys.readouterr()
-    assert "No speech detected" in captured.err
+    assert said == ["Warning: No speech detected in audio"]

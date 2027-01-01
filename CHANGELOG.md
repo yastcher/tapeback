@@ -50,6 +50,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The filter of the subtitles Whisper makes up over silence took real words along: the first one after a "Thanks for watching.", and in Russian a whole question about subtitles.
 - **What a command cannot do, it says in one line:** a file with no sound in it, a model that could not be downloaded, a second `tapeback start`, a summary without an LLM key. It was a page of Python's traceback, in the tray's log too.
 - A recording and a file can have any name: `tapeback start "weekly standup"` makes `weekly-standup`, and `tapeback process "My meeting.mp3"` works. A space or a dot used to be an error.
+- With `TAPEBACK_LIVE=true` the terminal says that the speech model is being downloaded, and says in one line, once, why a live note gets no words: it was a page of Python's traceback every minute. A minute when one side is silent is not a warning any more, and the live note no longer pushes finished transcripts out of the cache a stopped run is picked up from.
 
 ## [0.12.0] — 2026-12-23
 

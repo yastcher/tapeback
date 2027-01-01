@@ -236,6 +236,10 @@ Scenario: The first run has no network
   When I stop a recording and the model cannot be downloaded
   Then the output says where the recording stays, and the command it ends with makes the note later
 
+Scenario: The live note is on
+  When the call is being recorded, and its first piece waits for the model
+  Then the output says that the model is being downloaded, or in one line why it cannot be, once
+
 Scenario: The model is picked in setup
   When I run `tapeback setup` and pick Parakeet
   Then it is downloaded at once, and the next call is transcribed by it

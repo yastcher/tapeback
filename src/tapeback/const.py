@@ -114,6 +114,9 @@ HALLUCINATION_MARKERS = (
     "подписывайтесь на канал",
 )
 
+# A status line of every speech model; the live note, which has a silent minute often, drops it.
+NO_SPEECH = "Warning: No speech detected in audio"
+
 # Live transcription
 FILE_LIVE_SUFFIX = "_live"
 WAV_HEADER_FALLBACK = 44

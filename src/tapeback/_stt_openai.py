@@ -8,7 +8,6 @@ audio to OpenAI — see README privacy notes. Requires `tapeback[stt]` (or
 
 from __future__ import annotations
 
-import sys
 import tempfile
 from collections.abc import Callable
 from pathlib import Path
@@ -129,7 +128,7 @@ class OpenAITranscriber:
             return [], info
 
         if not segments:
-            print("Warning: No speech detected in audio", file=sys.stderr)
+            on_status(const.NO_SPEECH)
 
         info = _public_info(info)
         self._store_resume(key, segments, info)

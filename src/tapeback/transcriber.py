@@ -1,7 +1,6 @@
 """A recording through the local speech model: what it heard before, one channel after the
 other, and what is kept when the user stops it half-way."""
 
-import sys
 import time
 import wave
 from collections.abc import Callable
@@ -84,7 +83,7 @@ class Transcriber:
             with wave.open(str(audio_path), "rb") as wav:
                 info |= {"language": "unknown", "duration": wav.getnframes() / wav.getframerate()}
         if not segments and not info.get("partial"):
-            print("Warning: No speech detected in audio", file=sys.stderr)
+            on_status(const.NO_SPEECH)
         self._store_resume(key, segments, info)
         return segments, info
 

@@ -9,6 +9,7 @@ in the tray app.
 
 from __future__ import annotations
 
+import re
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -44,6 +45,10 @@ def format_stage_progress(stage: str, position: float, total: float) -> str:
     """One-line progress record: how far into the audio a stage has got."""
     percent = min(PERCENT, position / total * PERCENT) if total > 0 else 0.0
     return f"  {stage}: {percent:.0f}% ({_format_clock(position)} / {_format_clock(total)})"
+
+
+def is_stage_progress(line: str) -> bool:
+    return re.match(r"  .+: \d+% \(", line) is not None
 
 
 class ProgressReporter:
