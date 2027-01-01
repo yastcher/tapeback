@@ -140,6 +140,11 @@ def validate_session_name(session_name: str) -> None:
         )
 
 
+def as_session_name(text: str) -> str:
+    """What somebody calls a recording, or a file its owner has named, fit to be a path."""
+    return re.sub(r"[^\w-]+", "-", text).strip("-")
+
+
 def detect_devices(settings: Settings) -> tuple[str, str]:
     """Return (monitor_source, mic_source).
 

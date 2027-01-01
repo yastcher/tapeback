@@ -560,6 +560,7 @@ tapeback voices forget <NAME>      Delete a person's voice profile
 ```
 
 ```bash
+tapeback start "weekly standup"    # the note is weekly-standup.md
 tapeback start --no-live           # one-shot override: skip live transcription even if TAPEBACK_LIVE=true
 tapeback start --no-diarize        # skip local speaker identification
 tapeback start --diarize-mic       # tell room speakers apart after recording

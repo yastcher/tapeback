@@ -24,6 +24,7 @@ from tapeback.cli_voices import voices
 from tapeback.recorder import (
     NoActiveRecording,
     Recorder,
+    as_session_name,
     detect_devices,
 )
 from tapeback.settings import Settings, get_settings
@@ -182,7 +183,7 @@ def start(
     recorder = Recorder()
 
     monitor, mic = detect_devices(settings)
-    session = recorder.start(settings, session_name=name)
+    session = recorder.start(settings, session_name=name and as_session_name(name))
     session_path = _session.directory(session)
 
     click.echo(f"Recording started: {session['session_name']}", err=True)
@@ -327,7 +328,7 @@ def process(  # noqa: PLR0913 -- click passes every option as an argument
     process_file(
         Path(audio_file),
         settings,
-        name=name,
+        name=as_session_name(name or Path(audio_file).stem),
         diarize=not no_diarize,
         do_summarize=not no_summarize,
         on_status=_echo_status,

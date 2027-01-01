@@ -13,12 +13,13 @@ import pytest
 from tapeback.cli import cli
 from tapeback.settings import get_settings
 from tapeback.tray import TrayApp
-from tests.fixtures import create_silent_wav
+from tests.fixtures import create_silent_wav, mock_whisper_by_channel, mock_whisper_transcribe
 
 pytestmark = [
     pytest.mark.usefixtures("cpu_only"),
     pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg required"),
 ]
+SAID = "We ship it on Friday."
 PLAIN = ["--no-diarize", "--no-summarize"]
 
 
@@ -142,6 +143,41 @@ def test_the_tray_says_why_it_does_not_record(defect, vault_env, tmp_path, monke
             "Failed to start recording: pactl not found. Install: sudo apt install pulseaudio-utils"
         )
         assert record.exc_info is None
+
+
+@pytest.mark.parametrize("given", [[], ["--name", "../client: call"]], ids=["its own", "given"])
+def test_any_name_will_do_for_a_file(given, runner, vault_env, tmp_path):
+    """A file is named by whoever made it, and `My meeting.mp3` is as good a name as any."""
+    audio = tmp_path / "My meeting (1).wav"
+    create_silent_wav(audio, duration=2.0)
+    model = mock_whisper_transcribe([(0.0, 2.0, SAID)])
+
+    with patch("tapeback._whisper.WhisperModel", return_value=model):
+        result = runner.invoke(cli, ["process", str(audio), *given, *PLAIN])
+
+    assert result.exit_code == 0, result.output + repr(result.exception)
+    [note] = (vault_env / "meetings").iterdir()
+    assert note.name == ("client-call.md" if given else "My-meeting-1.md")
+    assert SAID in note.read_text()
+
+
+@pytest.mark.usefixtures("ctrl_c_while_recording")
+def test_a_call_is_recorded_whatever_its_name(runner, vault_env, fake_parecord):
+    """A refusal here is the beginning of the call, lost."""
+    model = mock_whisper_by_channel([(0.0, 2.0, SAID)], [(2.0, 4.0, "Good.")])
+
+    with patch("tapeback._whisper.WhisperModel", return_value=model):
+        result = runner.invoke(cli, ["start", "weekly standup", *PLAIN])
+
+    assert result.exit_code == 0, result.output + repr(result.exception)
+    assert "Recording started: weekly-standup" in result.stderr.splitlines()
+    assert (vault_env / "meetings" / "weekly-standup.md").exists()
+
+
+def test_a_name_with_nothing_to_keep_is_refused(told, vault_env):
+    assert told("start", "...") == (
+        "Error: Invalid session name: ''. Only alphanumerics, dashes, and underscores are allowed."
+    )
 
 
 def test_a_defect_keeps_its_traceback(runner, vault_env, tmp_path):

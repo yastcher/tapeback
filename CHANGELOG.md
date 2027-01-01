@@ -48,6 +48,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Stopping a recording moments after its start could leave a recorder running, your microphone's included, for as long as the computer was on.
 - The filter of the subtitles Whisper makes up over silence took real words along: the first one after a "Thanks for watching.", and in Russian a whole question about subtitles.
 - **What a command cannot do, it says in one line:** a file with no sound in it, a model that could not be downloaded, a second `tapeback start`, a summary without an LLM key. It was a page of Python's traceback, in the tray's log too.
+- A recording and a file can have any name: `tapeback start "weekly standup"` makes `weekly-standup`, and `tapeback process "My meeting.mp3"` works. A space or a dot used to be an error.
 
 ## [0.12.0] — 2026-12-23
 
