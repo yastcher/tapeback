@@ -194,7 +194,15 @@ only_mutate = [
     "src/tapeback/voice_profiles.py",
 ]
 # What the tests read besides tests/: the gate and release scripts, packaging, README.
-also_copy = ["scripts", "packaging", ".github", "README.md", "CHANGELOG.md", "AGENTS.md"]
+also_copy = [
+    ".claude/hooks",
+    ".github",
+    "AGENTS.md",
+    "CHANGELOG.md",
+    "README.md",
+    "packaging",
+    "scripts",
+]
 # No coverage: its fail_under fails every partial run, and a failed run reads as a
 # killed mutant. The architecture tests read the sources, which mutmut rewrites. The
 # pyannote tests import pyannote.audio, 300 MB more in every worker that runs one;
