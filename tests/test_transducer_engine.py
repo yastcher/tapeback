@@ -154,6 +154,30 @@ def test_a_card_that_fails_half_way_leaves_every_word_once(
     ]
 
 
+def test_ctrl_c_on_the_cpu_leaves_what_the_card_heard(
+    tmp_vault, two_replies, fake_nvidia_smi, monkeypatch
+):
+    """The card may have failed forty minutes in, and the CPU begins from the start."""
+    fake_nvidia_smi(4096, IDLE)
+    monkeypatch.setenv("FAKE_ENGINE", "the card crashes later")
+    read, ctrl_c = json.loads, iter([KeyboardInterrupt()])
+
+    def loads(line, **options):
+        event = read(line, **options)
+        if event.get("device") == "cpu":
+            for pressed in ctrl_c:
+                raise pressed
+        return event
+
+    monkeypatch.setattr("tapeback._engine.json.loads", loads)
+
+    segments, info = hear(two_replies, Settings(vault_path=tmp_vault, device="cuda"))
+
+    assert next(ctrl_c, None) is None
+    assert texts(segments) == ["The first one."]
+    assert (info["partial"], info["interrupted"]) == (True, True)
+
+
 @pytest.mark.parametrize(("asked", "landed"), [("cuda", "cuda"), ("cpu", "cpu")])
 def test_the_transcriber_knows_whether_the_card_has_to_cool(
     tmp_vault, two_replies, fake_nvidia_smi, asked, landed

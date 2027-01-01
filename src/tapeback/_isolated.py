@@ -16,7 +16,7 @@ import json
 import subprocess
 import sys
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -128,25 +128,31 @@ def _listen(stdout: Iterable[str], lines: list[str], on_status: Callable[[str], 
 class _Heard:
     """What the worker has said of the channel."""
 
-    segments: list[Segment] = field(default_factory=list)
     info: dict[str, Any] = field(default_factory=dict)
+    segments: list[Segment] = field(default_factory=list)
     done: bool = False
     error: str | None = None
 
 
 def _heard(lines: Iterable[str]) -> _Heard:
-    heard = _Heard()
+    """The whole channel, or the most of it: the CPU begins from the start where the card failed,
+    and may break off sooner than the card did."""
+    runs = [_Heard()]
     for event in map(_event, lines):
         kind = event.get("type")
         if kind == EVENT_INFO:
-            heard.segments, heard.info = [], event["data"]
+            runs.append(_Heard(event["data"]))
         elif kind == EVENT_SEGMENT:
-            heard.segments.append(_to_segment(event["data"]))
+            runs[-1].segments.append(_to_segment(event["data"]))
         elif kind == EVENT_DONE:
-            heard.done = True
+            runs[-1].done = True
         elif kind == EVENT_ERROR:
-            heard.error = event["message"]
-    return heard
+            runs[-1].error = event["message"]
+    last = runs[-1]
+    if last.done:
+        return last
+    furthest = max(reversed(runs), key=lambda run: run.segments[-1].end if run.segments else 0.0)
+    return replace(furthest, error=last.error)
 
 
 def transcribe_isolated(

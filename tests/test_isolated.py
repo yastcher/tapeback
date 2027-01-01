@@ -219,6 +219,18 @@ def test_a_card_that_fails_half_way_leaves_every_segment_once(settings, spawn, m
     assert [s.text for s in segments] == ["The first.", "The second."]
 
 
+def test_the_cpu_that_breaks_off_sooner_leaves_what_the_card_heard(settings, spawn):
+    """Forty minutes on the card, and one on the CPU by the time it is stopped."""
+    info = _line(EVENT_INFO, data={"language": "en", "duration": 60.0})
+    card = [_segment_line(at, at + 1.0, f"Phrase {at:.0f}.") for at in (0.0, 1.0, 2.0)]
+    spawn([info, *card, info, card[0]], returncode=-9)
+
+    segments, heard = transcribe_isolated(Path("/fake/audio.wav"), settings, on_status=print)
+
+    assert [s.text for s in segments] == ["Phrase 0.", "Phrase 1.", "Phrase 2."]
+    assert heard == {"language": "en", "duration": 60.0, "partial": True}
+
+
 def test_emit_writes_one_flushed_line():
     stream = io.StringIO()
     emit(stream, EVENT_STATUS, message="hello")

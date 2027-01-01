@@ -65,8 +65,11 @@ class Transducer:
         with wave.open(str(audio_path), "rb") as wav:
             duration = wav.getnframes() / wav.getframerate()
 
+        furthest: list[Word] = []  # of the runs that broke off
+
         def run_on(device: str) -> tuple[list[Word], dict[str, float | bool]]:
             """The words, and how the run ended."""
+            nonlocal furthest
             words: list[Word] = []
             progress = ProgressReporter(stage, duration, on_status)
 
@@ -79,9 +82,11 @@ class Transducer:
                     self._engine, [str(file), str(audio_path)], device, heard, on_status
                 )
             except KeyboardInterrupt:
+                words = _further(words, furthest)
                 on_status(f"Interrupted during '{stage}': keeping the {len(words)} words heard.")
                 return words, {"partial": True, "interrupted": True}
             except _engine.EngineFailed as exc:
+                words = furthest = _further(words, furthest)
                 if device == "gpu" or not words:
                     raise
                 on_status(
@@ -107,6 +112,12 @@ class Transducer:
             return "unknown"
         # English terms stand in Latin letters in a Russian sentence.
         return "ru" if cyrillic >= latin else "en"
+
+
+def _further(words: list[Word], others: list[Word]) -> list[Word]:
+    """Whichever gets further into the recording: the CPU begins from the start where the card
+    failed."""
+    return max(words, others, key=lambda heard: heard[-1].end if heard else 0.0)
 
 
 def words_of(tokens: Iterable[Token]) -> list[Word]:
