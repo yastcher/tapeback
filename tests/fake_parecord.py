@@ -21,7 +21,7 @@ from pathlib import Path
 # The n-th recorder of a device (from 0) writes `<device>.<n>.wav` if the test made one,
 # and dies once it is logged if `<device>.<n>` is in FAKE_PARECORD_DIE. SIGINT ends it
 # as the terminal's Ctrl+C ends the real one.
-SCRIPT = """#!/usr/bin/env bash
+_PARECORD = """#!/usr/bin/env bash
 trap 'exit 0' TERM
 trap 'exit 130' INT
 device="" out=""
@@ -44,6 +44,14 @@ case " ${FAKE_PARECORD_DIE:-} " in
 esac
 while :; do sleep 0.05; done
 """
+
+# `pactl` beside it: no test asks the developer's own sound server. It answers `info` with
+# FAKE_PACTL_INFO, and fails at everything else, as without a server.
+_PACTL = """#!/usr/bin/env bash
+[ "$*" = "-f json info" ] && [ -n "${FAKE_PACTL_INFO:-}" ] || exit 1
+printf '%s' "$FAKE_PACTL_INFO"
+"""
+SCRIPTS = {"parecord": _PARECORD, "pactl": _PACTL}
 
 # How long the simulated meeting may take to get its recorders writing, a restarted one
 # included. Bounds a wait for a state reached in milliseconds, or after the first restart
