@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Literal, NotRequired, TypedDict
 
 from tapeback import const
+from tapeback._told import Told
 
 # Held while a session is written or claimed, so a stop never races another writer.
 LOCK_FILE = "session.lock"
@@ -51,7 +52,7 @@ class Take(TypedDict):
     until: NotRequired[float]
 
 
-class SessionData(TypedDict):
+class SessionData(Told):
     session_name: str
     started_at: str
     # Epoch seconds when the first recorders were spawned.
@@ -65,12 +66,6 @@ class SessionData(TypedDict):
     rate: int
     devices: dict[Channel, str]
     takes: dict[Channel, list[Take]]
-    diarize: NotRequired[bool]  # old sessions use the settings at stop
-    diarize_mic: NotRequired[bool]  # remember the opt-in across processes
-    # Who is on each side, nobody named included: a stop from another terminal has names of
-    # its own. An old session holds none.
-    your_name: NotRequired[str]
-    other_name: NotRequired[str]
     # The pid of the stop that claimed the session; a dead one's claim is void.
     stopping: NotRequired[int]
     # When the recording ended, in seconds after `ticks`: with that stop, or before it with the

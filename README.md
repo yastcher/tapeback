@@ -444,6 +444,14 @@ speakers, yours, the one given with `--with` and the
 names the note holds: if the one given with `--with` is not in it, run it with
 `TAPEBACK_OTHER_NAME=Anna`.
 
+**A stop elsewhere keeps to what the start was told.** The tray and another terminal have
+settings of their own, so these hold from where the recording started: `--no-summarize`,
+masking, a summary or a transcription on your machine, and the address of an OpenAI-compatible
+API. What either of the two masks is masked, and a stop set to something nearer, a model on your
+machine or no summary, keeps the meeting nearer. The terminal and `tapeback status` say what was
+held. Keys are not kept with a recording: which company writes the summary is up to the stop, and
+if your own API needs a key, run `tapeback summarize` where it is set.
+
 **Add the names yourself.** Whisper writes what people say, and what people say
 aloud in meetings is names, not email addresses — so on a typical transcript the
 two built-in rules match nothing at all. The part that carries is your own list:
@@ -762,8 +770,9 @@ A recording that failed to process stays in `~/.local/state/tapeback/sessions/<n
 until you delete it, next to `monitor.log` and `mic.log`: what each `parecord` said while it
 recorded, a missing or busy device for one. A restarted recorder logs to `mic.1.log`,
 `mic.2.log`… The next recording of the same name leaves it alone and records into `<name>_1/`.
-To make its note after all, give the file named after `Audio saved:` to `tapeback process`, and
-`--with` again: the file does not keep the name.
+To make its note after all, give the file named after `Audio saved:` to `tapeback process`, with
+the options the recording was started with: the file keeps neither the name given with `--with`
+nor `--no-summarize`.
 If FFmpeg fails to merge the channels, the terminal and run record include its first
 error line when available, rather than just the exit code.
 

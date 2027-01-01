@@ -13,6 +13,7 @@ from zoneinfo import ZoneInfo
 
 from tapeback import _session, const
 from tapeback._session import SessionData
+from tapeback._told import at_the_start
 from tapeback.settings import Settings
 
 
@@ -334,11 +335,8 @@ class Recorder:
                 "rate": settings.sample_rate,
                 "devices": devices,
                 "takes": takes,
-                "your_name": settings.your_name,
-                "other_name": settings.other_name,
+                **at_the_start(settings),
             }
-            if not settings.diarize or settings.diarize_mic:
-                session.update(diarize=settings.diarize, diarize_mic=settings.diarize_mic)
             _session.write_session(self._session_file, session)
 
         return session

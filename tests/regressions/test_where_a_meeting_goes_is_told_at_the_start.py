@@ -1,0 +1,167 @@
+"""Regression: a stop from the tray or another terminal sent a meeting where its start would not.
+
+Masking, the LLM and the speech backend can be set in one terminal's environment. A recording begun
+there and stopped elsewhere went by the other one's: words to be masked went out as they were, and
+what was meant for a model on this machine went to a company.
+"""
+
+import json
+import os
+import shutil
+from pathlib import Path
+from unittest.mock import patch
+
+import pytest
+
+from tapeback.cli import cli
+from tests.fake_openai import reply, stt_endpoint
+from tests.fixtures import mock_whisper_by_channel
+
+pytestmark = [
+    pytest.mark.usefixtures("cpu_only"),
+    pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg required"),
+]
+SESSION = "2026-10-06_10-30-00"
+SAID = "Write to ann@example.com about it, Zoltan."
+
+
+@pytest.fixture
+def an_endpoint_here(monkeypatch, llm_endpoint):
+    """What the terminal of the stop is set to: a server of its own, and nothing masked."""
+    monkeypatch.setenv("TAPEBACK_LLM_PROVIDER", "openai_compatible")
+    monkeypatch.setenv("TAPEBACK_LLM_BASE_URL", llm_endpoint.url)
+    monkeypatch.setenv("TAPEBACK_LLM_MODEL", "qwen3.5-4b")
+    return llm_endpoint
+
+
+@pytest.fixture
+def stop(runner, vault_env, monkeypatch):
+    """`tapeback stop` in another terminal; returns what it said."""
+    monkeypatch.setenv("TAPEBACK_DIARIZE", "false")
+    heard = mock_whisper_by_channel([(0.0, 2.0, SAID)], [(2.0, 4.0, "The offer is ready.")])
+
+    def run() -> str:
+        with patch("tapeback.transcriber.WhisperModel", return_value=heard):
+            result = runner.invoke(cli, ["stop"])
+        assert result.exit_code == 0, result.output + repr(result.exception)
+        assert SAID in (vault_env / "meetings" / f"{SESSION}.md").read_text()
+        return result.stderr
+
+    return run
+
+
+def test_what_was_to_be_masked_is_masked(recording_started, an_endpoint_here, stop):
+    recording_started(SESSION, mask_pii=True, mask_terms="offer")
+
+    stop()
+
+    (request,) = an_endpoint_here.requests
+    assert b"about it" in request.body
+    assert b"ann@example.com" not in request.raw
+    assert b"offer" not in request.raw
+
+
+def test_the_name_the_stop_would_have_masked_is_masked(
+    recording_started, an_endpoint_here, stop, monkeypatch
+):
+    """The note goes by the names of the start, and the stop's own was left in the clear."""
+    monkeypatch.setenv("TAPEBACK_MASK_PII", "true")
+    monkeypatch.setenv("TAPEBACK_YOUR_NAME", "Zoltan")
+    recording_started(SESSION)
+
+    stop()
+
+    (request,) = an_endpoint_here.requests
+    assert b"about it" in request.body
+    assert b"Zoltan" not in request.raw
+
+
+def test_a_meeting_for_the_model_on_this_machine_stays_on_it(
+    recording_started, an_endpoint_here, fake_llama_server, stop
+):
+    """Its server and model are named where the recording starts, and nowhere else."""
+    own = {"llm_local_server": str(fake_llama_server.binary)}
+    own["llm_local_model"] = str(fake_llama_server.model)
+    recording_started(SESSION, llm_provider="local", **own)
+
+    said = stop()
+
+    assert an_endpoint_here.requests == []
+    assert "about it" in str(fake_llama_server.requests())
+    told = "As told where the recording started: a summary made on this machine."
+    assert told in said.splitlines()
+    (run,) = (Path(os.environ["XDG_DATA_HOME"]) / "tapeback" / "runs").iterdir()
+    assert told in json.loads(run.read_text())["events"]
+
+
+def test_a_stop_set_to_a_server_on_this_machine_keeps_the_meeting_on_it(
+    recording_started, an_endpoint_here, stop
+):
+    far = {"llm_provider": "openai_compatible", "llm_base_url": "https://mine.example/v1"}
+    recording_started(SESSION, llm_model="bigger", **far)
+
+    stop()
+
+    (request,) = an_endpoint_here.requests
+    assert b"about it" in request.body
+
+
+def test_a_meeting_for_your_own_server_goes_to_it_without_a_company_s_key(
+    recording_started, llm_endpoint, stop, monkeypatch
+):
+    """The key set where the recording is stopped is for the company that terminal would use."""
+    monkeypatch.setenv("TAPEBACK_LLM_API_KEY", "a-company-s-key")
+    own = {"llm_provider": "openai_compatible", "llm_base_url": llm_endpoint.url}
+    recording_started(SESSION, llm_model="qwen3.5-4b", **own)
+
+    with patch("anthropic.Anthropic") as company:
+        stop()
+
+    company.assert_not_called()
+    (request,) = llm_endpoint.requests
+    assert b"about it" in request.body
+    assert b"a-company-s-key" not in request.raw
+
+
+def test_the_sound_of_a_meeting_transcribed_here_is_not_uploaded(
+    recording_started, stop, monkeypatch
+):
+    with stt_endpoint(monkeypatch, []) as uploads:
+        recording_started(SESSION, stt_backend="local", stt_model="tiny", summarize=False)
+
+        said = stop()
+
+    assert uploads == []
+    assert "Remote STT enabled" not in said
+
+
+def test_speech_for_openai_still_finds_the_key_the_stop_gives_as_the_llm_s(
+    recording_started, runner, vault_env, monkeypatch
+):
+    """TAPEBACK_LLM_API_KEY serves for both. Here the summary was to be made on this machine."""
+    monkeypatch.setenv("TAPEBACK_DIARIZE", "false")
+    with stt_endpoint(monkeypatch, [reply("The offer."), reply("About it.")]) as uploads:
+        monkeypatch.delenv("TAPEBACK_STT_API_KEY")
+        here = {"llm_provider": "local", "llm_local_server": "/nowhere/llama-server"}
+        recording_started(SESSION, stt_backend="openai", **here)
+        monkeypatch.setenv("TAPEBACK_LLM_PROVIDER", "openai")
+        monkeypatch.setenv("TAPEBACK_LLM_API_KEY", "sk-of-the-stop")
+        result = runner.invoke(cli, ["stop"])
+
+    assert result.exit_code == 0, result.output + repr(result.exception)
+    assert len(uploads) == 2
+
+
+def test_status_shows_what_a_stop_in_this_terminal_goes_by(
+    recording_started, an_endpoint_here, runner, monkeypatch
+):
+    another = {"llm_provider": "openai_compatible", "llm_model": "bigger"}
+    recording_started(SESSION, llm_base_url="http://127.0.0.2:9/v1", **another)
+    monkeypatch.setenv("TAPEBACK_STT_BACKEND", "openai")
+
+    lines = runner.invoke(cli, ["status"]).output.splitlines()
+
+    told = "transcription on this machine, a summary by your own API, without its key"
+    assert f"As told where the recording started: {told}." in lines
+    assert "STT backend: local" in lines
+    assert "LLM: openai_compatible at 127.0.0.2:9, model bigger" in lines

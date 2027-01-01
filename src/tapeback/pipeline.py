@@ -22,6 +22,7 @@ from tapeback._speaker_name import is_room_label
 from tapeback._stt_caps import OPENAI_MODEL_GPT_TRANSCRIBE, allows_local_diarize
 from tapeback._takes import merge_takes
 from tapeback._timing import stage_timer
+from tapeback._told import at_the_stop, what_was_held
 from tapeback.audio import (
     convert_to_mono16k,
     filter_mic_channel,
@@ -91,12 +92,7 @@ def stop_and_process(
 
     on_status("Stopping recording...")
     session = recorder.stop()
-    diarize = diarize and session.get("diarize", True)
-    if "diarize_mic" in session:
-        settings = settings.model_copy(update={"diarize_mic": session["diarize_mic"]})
-    if "your_name" in session and "other_name" in session:
-        names = {"your_name": session["your_name"], "other_name": session["other_name"]}
-        settings = settings.model_copy(update=names)
+    own, settings = settings, at_the_stop(settings, session)
     output_dir = _session.directory(session)
     session_name = session["session_name"]
 
@@ -104,6 +100,8 @@ def stop_and_process(
         _says_where_the_audio_stays(output_dir),
         run_log(session_name, settings, on_status) as report,
     ):
+        if said := what_was_held(own, settings):
+            report(said)
         report("Merging audio channels...")
         with stage_timer("merge", report):
             stereo_path, gaps = merge_takes(session, output_dir, settings.sample_rate)
@@ -487,6 +485,8 @@ def _diarize(settings: Settings, audio_path: Path, on_status: StatusCallback) ->
 
 def _maybe_summarize(md_path: Path, settings: Settings, on_status: StatusCallback) -> None:
     """Run summarization if available."""
+    if not settings.summarize:
+        return
     on_status("Summarizing...")
     with stage_timer("summarize", on_status):
         maybe_summarize(md_path, settings)

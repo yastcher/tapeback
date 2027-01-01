@@ -298,6 +298,7 @@ def test_recording_error_hides_vendor_detail_in_command_tray_and_log(
         directory / "session.json", wav_dir=directory, rate=48000
     )
     recorder.start.return_value = recorder.stop.return_value
+    recorder.get_session_info.return_value = recorder.stop.return_value
     recorder.is_recording.side_effect = [KeyboardInterrupt(), True]
     log_dir = directory.parent / "run-log"
     monkeypatch.setenv("TAPEBACK_RUN_LOG_DIR", str(log_dir))

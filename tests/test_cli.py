@@ -614,18 +614,18 @@ def test_start_local_backend_has_no_remote_stt_notice(runner, vault_env):
     assert "Remote STT enabled" not in result.stderr
 
 
-def test_stop_prints_remote_stt_notice(runner, vault_env):
-    settings = Settings(vault_path=vault_env, stt_backend="openai")
+@pytest.mark.parametrize(("started_with", "uploaded"), [("openai", True), ("local", False)])
+def test_stop_prints_the_remote_stt_notice_of_the_start(
+    runner, recording_started, monkeypatch, started_with, uploaded
+):
+    recording_started("call", stt_backend=started_with)
+    monkeypatch.setenv("TAPEBACK_STT_BACKEND", "openai")
 
-    with (
-        patch("tapeback.cli.get_settings", return_value=settings),
-        patch("tapeback.cli.Recorder"),
-        patch("tapeback.pipeline.stop_and_process"),
-    ):
+    with patch("tapeback.pipeline.stop_and_process"):
         result = runner.invoke(cli, ["stop"])
 
     assert result.exit_code == 0, result.output + str(result.exception or "")
-    assert "Remote STT enabled: meeting audio will be uploaded to openai." in result.stderr
+    assert ("Remote STT enabled: meeting audio will be uploaded" in result.stderr) is uploaded
 
 
 def test_process_prints_remote_stt_notice(runner, tmp_path, vault_env):

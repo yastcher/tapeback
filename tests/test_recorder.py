@@ -81,6 +81,9 @@ def test_start_creates_session_file(tmp_path, settings):
 
     assert json.loads(recorder.session_file.read_text()) == session
     directory = session_dir(tokyo, "test_session")
+    speech, summary = session.pop("speech"), session.pop("summary")
+    assert (speech["stt_backend"], speech["stt_model"]) == ("local", "large-v3-turbo")
+    assert (summary["llm_provider"], summary["llm_base_url"]) == ("anthropic", "")
     assert session == {
         "session_name": "test_session",
         "started_at": "2026-12-14T15:16:23+09:00",
@@ -95,6 +98,9 @@ def test_start_creates_session_file(tmp_path, settings):
         },
         "your_name": "You",
         "other_name": "",
+        "summarize": True,
+        "mask_pii": False,
+        "mask_terms": "",
     }
 
 

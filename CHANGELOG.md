@@ -11,6 +11,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 <!-- Subsections in order: Security / Added / Changed / Fixed / Removed / Docs. -->
 
 ### Security
+- **A stop from another terminal or the tray could send a meeting where its start would not.** `--no-summarize`, masking, a summary or a transcription on your machine and the address of your own API counted only in the terminal they were set in. A stop elsewhere could send a transcript you had refused to send, or the names you mask, or give a company what was meant for a model on your machine. The recording now keeps them. Restart a tray that was running before the upgrade: it does not know of this.
 - A setting tapeback refuses is named without the others: the error could print an API key or a token whole.
 
 ### Added

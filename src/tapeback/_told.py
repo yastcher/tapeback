@@ -1,0 +1,129 @@
+"""What a recording was told where it began, and what of it holds for whoever stops it (ADR-010).
+
+The tray and another terminal have settings of their own. What the start refused stays refused,
+what either would mask is masked, and the meeting goes no farther than the start was to send
+it: not off this machine, and not to a company instead of an address the person named. A stop may
+keep it nearer.
+"""
+
+from typing import Any, TypedDict
+
+from pydantic import SecretStr
+
+from tapeback import const
+from tapeback._speaker_name import speaker_name_problem
+from tapeback.settings import Settings
+
+# How far a meeting goes, and to which address. Companies are not told apart: a key is never
+# kept with a recording, so which of them gets it is up to the stop, and its keys.
+type _Place = tuple[int, str]
+_HERE: _Place = (0, "")
+_A_COMPANY: _Place = (3, "")
+
+
+class Told(TypedDict, total=False):
+    """Kept in the session. An older tapeback's holds a part of it, or nothing."""
+
+    # Only what a start without options would not say: a stop may ask for more.
+    diarize: bool
+    diarize_mic: bool
+    # Who is on each side, nobody named included.
+    your_name: str
+    other_name: str
+    summarize: bool
+    mask_pii: bool
+    mask_terms: str
+    # Everything set about who hears the speech and who writes the summary, but a key.
+    speech: dict[str, Any]
+    summary: dict[str, Any]
+
+
+def at_the_start(settings: Settings) -> Told:
+    told: Told = {
+        "your_name": settings.your_name,
+        "other_name": settings.other_name,
+        "summarize": settings.summarize,
+        "mask_pii": settings.mask_pii,
+        "mask_terms": settings.mask_terms,
+        "speech": _set_about("stt_", settings),
+        "summary": _set_about("llm_", settings),
+    }
+    if not settings.diarize or settings.diarize_mic:
+        told |= {"diarize": settings.diarize, "diarize_mic": settings.diarize_mic}
+    return told
+
+
+def at_the_stop(settings: Settings, told: Told) -> Settings:
+    """The settings to make the note with: the stop's own, held to what the start was told."""
+    held: dict[str, Any] = {
+        "diarize": settings.diarize and told.get("diarize", True),
+        "diarize_mic": told.get("diarize_mic", settings.diarize_mic),
+        "your_name": told.get("your_name", settings.your_name),
+        "other_name": told.get("other_name", settings.other_name),
+        "summarize": settings.summarize and told.get("summarize", True),
+        "mask_pii": settings.mask_pii or told.get("mask_pii", False),
+        "mask_terms": _masked_by_either(settings, told),
+        # Found before the LLM it may have come with gives way to the start's.
+        "stt_api_key": SecretStr(settings.speech_key()),
+    }
+    speech, summary = told.get("speech", {}), told.get("summary", {})
+    if _holds(_where_speech_goes(settings.model_copy(update=speech)), _where_speech_goes(settings)):
+        held |= speech
+    if _holds(
+        _where_the_transcript_goes(settings.model_copy(update=summary)),
+        _where_the_transcript_goes(settings),
+    ):
+        # The stop's key is for the place the stop would have used, and for no other.
+        held |= summary | {"llm_api_key": SecretStr("")}
+    return settings.model_copy(update=held)
+
+
+def what_was_held(own: Settings, held: Settings) -> str:
+    """What the start's word changed for the stop, as the person reads it; "" when nothing."""
+    summary = held.summarize and _where_the_transcript_goes(own) != _where_the_transcript_goes(held)
+    local = held.llm_provider == "local"
+    changed = {
+        "no diarization": own.diarize and not held.diarize,
+        "transcription on this machine": own.stt_backend != held.stt_backend,
+        "no summary": own.summarize and not held.summarize,
+        "masking on": held.summarize and held.mask_pii and not own.mask_pii,
+        "a summary made on this machine": summary and local,
+        "a summary by your own API, without its key": summary and not local,
+    }
+    words = ", ".join(word for word, is_so in changed.items() if is_so)
+    return f"As told where the recording started: {words}." if words else ""
+
+
+def _set_about(prefix: str, settings: Settings) -> dict[str, Any]:
+    return {
+        name: value
+        for name, value in settings
+        if name.startswith(prefix) and not isinstance(value, SecretStr)
+    }
+
+
+def _where_speech_goes(settings: Settings) -> _Place:
+    return _HERE if settings.stt_backend == "local" else _A_COMPANY
+
+
+def _where_the_transcript_goes(settings: Settings) -> _Place:
+    if settings.llm_provider == "local":
+        return _HERE
+    if settings.llm_provider != "openai_compatible":
+        return _A_COMPANY
+    # What listens at an address of this machine may still pass it on.
+    return 1 if settings.llm_endpoint_is_here else 2, settings.llm_base_url.strip().rstrip("/")
+
+
+def _holds(start: _Place, stop: _Place) -> bool:
+    """Whether the meeting goes where the start was to send it, and not where the stop would."""
+    return start != stop and start[0] <= stop[0]
+
+
+def _masked_by_either(settings: Settings, told: Told) -> str:
+    """The terms of both, and the names of the stop that the note does not go by."""
+    goes_by = {told.get(whose, getattr(settings, whose)) for whose in ("your_name", "other_name")}
+    names = sorted({settings.your_name, settings.other_name} - goes_by)
+    names = [n for n in names if speaker_name_problem(n, reserved=[const.SPEAKER_YOU]) is None]
+    terms = [told.get("mask_terms", ""), settings.mask_terms, *names]
+    return ",".join(dict.fromkeys(filter(None, terms)))

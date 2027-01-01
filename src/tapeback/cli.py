@@ -15,6 +15,7 @@ from tapeback._llm import ENDPOINT, LOCAL, endpoint_address, has_api_key
 from tapeback._monitor_watch import MonitorWatch
 from tapeback._recorder_watch import RecorderWatch
 from tapeback._speaker_name import other_name_problem
+from tapeback._told import at_the_stop, what_was_held
 from tapeback.cli_setup import setup
 from tapeback.cli_voices import voices
 from tapeback.recorder import (
@@ -159,6 +160,7 @@ def start(
     settings = _settings_with(other_name)
     settings.diarize = settings.diarize and not no_diarize
     settings.diarize_mic = settings.diarize_mic or diarize_mic
+    settings.summarize = settings.summarize and not no_summarize
 
     recorder = Recorder()
 
@@ -175,9 +177,8 @@ def start(
     if live_active:
         from tapeback.live import LiveTranscriber
 
-        mic_path = session_path / const.FILE_MIC
-        monitor_path = session_path / const.FILE_MONITOR
-        live_transcriber = LiveTranscriber(settings, session_path.name, mic_path, monitor_path)
+        channels = (session_path / const.FILE_MIC, session_path / const.FILE_MONITOR)
+        live_transcriber = LiveTranscriber(settings, session_path.name, *channels)
         live_transcriber.start()
         click.echo(f"Live transcript: {live_transcriber.live_md_path}", err=True)
 
@@ -251,7 +252,7 @@ def stop() -> None:
     session = recorder.get_session_info()
 
     try:
-        _echo_remote_stt_notice(settings)
+        _echo_remote_stt_notice(at_the_stop(settings, session) if session else settings)
 
         from tapeback.pipeline import stop_and_process
 
@@ -436,6 +437,9 @@ def status() -> None:
     if session:
         click.echo(f"Recording in progress: {session['session_name']}")
         click.echo(f"Started at: {session['started_at']}")
+        own, settings = settings, at_the_stop(settings, session)  # what a stop here goes by
+        if said := what_was_held(own, settings):
+            click.echo(said)
     else:
         click.echo("Not recording.")
 
@@ -452,9 +456,7 @@ def status() -> None:
         model = settings.llm_model or "not set"
         click.echo(f"LLM: {ENDPOINT} at {endpoint_address(settings)}, model {model}")
     elif settings.llm_provider == LOCAL:
-        server = find_binary(settings.llm_local_server) or (
-            f"{settings.llm_local_server} not found"
-        )
+        server = find_binary(settings.llm_local_server) or f"{settings.llm_local_server} not found"
         click.echo(f"LLM: {LOCAL}, model {model_name(settings)}, server {server}")
     else:
         llm_key = "set" if has_api_key(settings) else "not set"
@@ -463,12 +465,8 @@ def status() -> None:
 
     if shutil.which("pactl"):
         click.echo("\nAudio sources:")
-        result = subprocess.run(
-            ["pactl", "list", "sources", "short"],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
+        command = ["pactl", "list", "sources", "short"]
+        result = subprocess.run(command, capture_output=True, text=True, check=False)
         if result.returncode == 0:
             click.echo(result.stdout)
 
