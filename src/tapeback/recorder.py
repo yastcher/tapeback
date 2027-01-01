@@ -1,4 +1,5 @@
 import contextlib
+import copy
 import datetime
 import json
 import os
@@ -9,6 +10,7 @@ import subprocess
 import time
 from collections.abc import Callable
 from pathlib import Path
+from typing import Self
 from zoneinfo import ZoneInfo
 
 from tapeback import _session, const
@@ -281,6 +283,14 @@ class Recorder:
         # The current instant: names a session; a test sets it, and its ticks with it.
         self._clock = clock or _utc_now
         self._ticks = self.now if clock else _ticks
+        self._only: str | None = None
+
+    def of(self, session: SessionData) -> Self:
+        """This recorder for one recording and no other. Whoever started one goes on asking after
+        it was stopped elsewhere, and by then the next may be in progress (ADR-022)."""
+        one = copy.copy(self)
+        one._only = session["started_at"]
+        return one
 
     @property
     def session_file(self) -> Path:
@@ -354,15 +364,9 @@ class Recorder:
         Returns the session it stopped. Raises NoActiveRecording when there is no
         session or another stop has claimed it.
         """
-        # Checked before the lock too: the lock file needs the state directory.
-        if not self._session_file.exists():
-            raise NoActiveRecording("No recording in progress.")
+        self.session_to_stop()  # before the lock too: its file needs the state directory
         with _session.locked(self._lock_file):
-            session = _session.read_session(self._session_file)
-            if session is None:
-                raise NoActiveRecording("No recording in progress.")
-            if _session.claimed(session):
-                raise NoActiveRecording("The recording is already being stopped.")
+            session = self.session_to_stop()
             session["stopping"] = os.getpid()
             _session.write_session(self._session_file, session)
 
@@ -390,12 +394,22 @@ class Recorder:
             session["stopped"] = max((last["until"] for last in lasts), default=second)
         return session
 
+    def session_to_stop(self) -> SessionData:
+        """The session a stop would claim now. Raises NoActiveRecording when there is none or
+        another stop has claimed it."""
+        session = self._read()
+        if session is None:
+            raise NoActiveRecording("No recording in progress.")
+        if _session.claimed(session):
+            raise NoActiveRecording("The recording is already being stopped.")
+        return session
+
     def restart(self, channel: _session.Channel) -> _session.Take | None:
         """Start a new recorder for `channel`, recording into its next take; None once a
         stop has claimed the session (ADR-022). Raises OSError when it cannot start."""
         with _session.interrupts_held(), _session.locked(self._lock_file):
-            session = _session.read_session(self._session_file)
-            if session is None or _session.claimed(session):
+            session = self.get_session_info()
+            if session is None:
                 return None
             takes = session["takes"][channel]
             directory = Path(takes[0]["path"]).parent
@@ -420,8 +434,8 @@ class Recorder:
         """Note when the sound of the channel's last take was heard, or when its recorder
         died (ADR-022). A full disk keeps the note poorer, never the recording."""
         with contextlib.suppress(OSError), _session.locked(self._lock_file):
-            session = _session.read_session(self._session_file)
-            if session is None or _session.claimed(session):
+            session = self.get_session_info()
+            if session is None:
                 return
             take = session["takes"][channel][-1]
             if heard is not None:
@@ -437,7 +451,17 @@ class Recorder:
 
     def get_session_info(self) -> SessionData | None:
         """The session in progress, or None."""
-        session = _session.read_session(self._session_file)
+        session = self._read()
         if session is None or _session.claimed(session):
             return None
         return session
+
+    def is_unfinished(self) -> bool:
+        """Whether its session is still there, claimed or not, for a stop to make the note of."""
+        return self._read() is not None
+
+    def _read(self) -> SessionData | None:
+        session = _session.read_session(self._session_file)
+        if session is None or self._only in (None, session["started_at"]):
+            return session
+        return None

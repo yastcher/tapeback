@@ -54,6 +54,8 @@ class Take(TypedDict):
 
 class SessionData(Told):
     session_name: str
+    # To the microsecond: tells this recording from the next one, which may have its name and its
+    # directory.
     started_at: str
     # Epoch seconds when the first recorders were spawned.
     clock: float

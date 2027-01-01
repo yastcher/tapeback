@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import os
 import struct
 import sys
 import threading
 import wave
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -148,9 +150,12 @@ class LiveTranscriber:
         session_name: str,
         mic_path: Path,
         monitor_path: Path,
+        is_recording: Callable[[], bool] = lambda: True,
     ) -> None:
         self._settings = settings
         self._session_name = session_name
+        # What is at the paths of a recording stopped elsewhere may be the next one's (ADR-022).
+        self._is_recording = is_recording
         # Each channel's takes in order; all but the last have stopped growing (ADR-022).
         self._readers: dict[_session.Channel, list[_Reader]] = {
             "mic": [_Reader(mic_path)],
@@ -237,6 +242,9 @@ class LiveTranscriber:
 
     def _process_chunk(self) -> None:
         """Read new audio from both channels, transcribe, update markdown."""
+        if not self._is_recording():
+            self._stop_event.set()
+            return
         bytes_per_second = self._settings.sample_rate * const.BYTES_PER_SAMPLE
         min_bytes = int(self._settings.live_min_chunk * bytes_per_second)
         overlap_bytes = int(self._settings.live_overlap * bytes_per_second)
@@ -260,7 +268,7 @@ class LiveTranscriber:
         transcriber = self._ensure_transcriber()
         new_segments: list[Segment] = []
         for channel, reader, pcm, new_offset in chunks:
-            if pcm is None:
+            if pcm is None or not self._is_recording():
                 continue
             new_segments.extend(
                 self._transcribe_chunk(
@@ -323,9 +331,9 @@ class LiveTranscriber:
         if len(samples_16k) == 0:
             return []
 
-        # Write temp WAV for faster-whisper
+        # Write temp WAV for faster-whisper, under a name no other process writes
         suffix = "mic" if is_mic else "monitor"
-        chunk_path = reader.path.parent / f"chunk_{suffix}.wav"
+        chunk_path = reader.path.parent / f"chunk_{suffix}.{os.getpid()}.wav"
         self._write_chunk_wav(samples_16k, chunk_path)
 
         # Transcribe
@@ -370,6 +378,8 @@ class LiveTranscriber:
 
     def _write_live_markdown(self) -> None:
         """Write (or overwrite) the live markdown file in the vault."""
+        if not self._is_recording():
+            return
         markdown = format_live_markdown(
             self._segments,
             self._session_name,

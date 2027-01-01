@@ -379,11 +379,11 @@ def test_a_stop_that_claims_the_session_first_finds_it_as_it_was(deaf_mic, monke
     it.watch.poll()
     session = json.loads(it.recorder.session_file.read_text())
 
-    def claimed_a_moment_later():
+    def too_late(lock_file, takes_the_lock=_session.locked):
         it.recorder.session_file.write_text(json.dumps({**session, "stopping": os.getpid()}))
-        return session
+        return takes_the_lock(lock_file)
 
-    monkeypatch.setattr(it.recorder, "get_session_info", claimed_a_moment_later)
+    monkeypatch.setattr(_session, "locked", too_late)
 
     assert _polls_on(it, 1, "mic") == []
     assert "heard" not in _takes(it, "mic")[-1]

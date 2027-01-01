@@ -162,10 +162,9 @@ def start(
     settings.diarize_mic = settings.diarize_mic or diarize_mic
     settings.summarize = settings.summarize and not no_summarize
 
-    recorder = Recorder()
-
     monitor, mic = detect_devices(settings)
-    session = recorder.start(settings, session_name=name)
+    session = Recorder().start(settings, session_name=name)
+    recorder = Recorder().of(session)
     session_path = _session.directory(session)
 
     click.echo(f"Recording started: {session['session_name']}", err=True)
@@ -173,16 +172,17 @@ def start(
     click.echo(f"Mic: {mic}", err=True)
 
     live_transcriber = None
-    live_active = settings.live and not no_live
-    if live_active:
+    if settings.live and not no_live:
         from tapeback.live import LiveTranscriber
 
         channels = (session_path / const.FILE_MIC, session_path / const.FILE_MONITOR)
-        live_transcriber = LiveTranscriber(settings, session_path.name, *channels)
+        live_transcriber = LiveTranscriber(
+            settings, session_path.name, *channels, is_recording=recorder.is_recording
+        )
         live_transcriber.start()
         click.echo(f"Live transcript: {live_transcriber.live_md_path}", err=True)
 
-    _echo_remote_stt_notice(settings, live=live_active)
+    _echo_remote_stt_notice(settings, live=live_transcriber is not None)
 
     click.echo("Run 'tapeback stop' to finish and transcribe.", err=True)
     click.echo("Or press Ctrl+C to stop and transcribe now.", err=True)
@@ -197,8 +197,7 @@ def start(
                 if live_transcriber is not None:
                     live_transcriber.follow(takes)
                 watch.follow(Path(takes["monitor"][-1]["path"]))
-            warning = watch.poll()
-            if warning:
+            if warning := watch.poll():
                 click.echo(warning, err=True)
             time.sleep(const.RECORDER_POLL_SECONDS)
     except KeyboardInterrupt:
@@ -232,8 +231,7 @@ def start(
 
 
 def _echo_aborted(recorder: Recorder, directory: Path) -> None:
-    left = _session.read_session(recorder.session_file)
-    if left is not None and _session.directory(left) == directory:
+    if recorder.is_unfinished():
         said = "Aborted. The recording is not finished: run 'tapeback stop' to make its note."
     else:
         said = f"Aborted during processing. Audio files kept in {directory}/"
@@ -248,11 +246,11 @@ def stop() -> None:
     then transcribes and saves the recording to vault.
     """
     settings = get_settings()
-    recorder = Recorder()
-    session = recorder.get_session_info()
+    session = Recorder().session_to_stop()
+    recorder = Recorder().of(session)
 
     try:
-        _echo_remote_stt_notice(at_the_stop(settings, session) if session else settings)
+        _echo_remote_stt_notice(at_the_stop(settings, session))
 
         from tapeback.pipeline import stop_and_process
 
@@ -261,8 +259,7 @@ def stop() -> None:
         click.echo(str(failed), err=True)
         sys.exit(1)
     except KeyboardInterrupt:
-        if session:
-            _echo_aborted(recorder, _session.directory(session))
+        _echo_aborted(recorder, _session.directory(session))
         sys.exit(1)
 
 

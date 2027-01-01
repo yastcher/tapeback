@@ -205,6 +205,35 @@ def test_live_transcriber_start_stop_lifecycle(tmp_path, tmp_vault):
     assert live_md.exists()
 
 
+def test_a_recording_stopped_elsewhere_leaves_its_files_to_the_next_one(tmp_path, tmp_vault):
+    """One of the same name may have begun there while a piece was being transcribed."""
+    settings = Settings(vault_path=tmp_vault, live_min_chunk=0.01)
+    wavs = tmp_path / "mic.wav", tmp_path / "monitor.wav"
+    for wav in wavs:
+        create_mono_wav(wav, duration=0.5, sample_rate=48000)
+    next_draft = tmp_vault / "meetings" / "daily_live.md"
+    next_draft.parent.mkdir()
+    next_files = [next_draft, tmp_path / "chunk_mic.wav", tmp_path / "chunk_monitor.wav"]
+    model = mock_whisper_transcribe([(0.0, 0.5, "Test speech.")])
+    hears = model.transcribe.side_effect
+
+    def while_the_next_one_begins(*args, **kwargs):
+        for file in next_files:
+            file.write_text("the next one's")
+        return hears(*args, **kwargs)
+
+    model.transcribe.side_effect = while_the_next_one_begins
+    with patch("tapeback.transcriber.WhisperModel", return_value=model):
+        live = LiveTranscriber(
+            settings, "daily", *wavs, is_recording=lambda: not next_draft.exists()
+        )
+        live._process_chunk()
+        live._process_chunk()
+
+    assert model.transcribe.call_count == 1
+    assert [file.read_text() for file in next_files if file.exists()] == ["the next one's"] * 3
+
+
 def test_live_transcriber_no_crash_on_empty_audio(tmp_path, tmp_vault):
     """LiveTranscriber should not crash when WAV files don't exist yet."""
     settings = Settings(vault_path=tmp_vault, live_interval=1, live_min_chunk=0.01)
