@@ -18,12 +18,21 @@ import sys
 import time
 from pathlib import Path
 
-from tapeback._session import process_running, spawn_recorder, terminate_process, wait_and_kill
+import pytest
+
+from tapeback._session import (
+    process_running,
+    records_into,
+    spawn_recorder,
+    terminate_process,
+    wait_and_kill,
+)
 from tapeback.recorder import Recorder
 from tests.fixtures import create_session_file, process_state
 
-# Bounds a wait for a state the kernel reaches within milliseconds; never asserted on.
-_STATE_WAIT_SECONDS = 2.0
+# Bounds a wait for a state the kernel reaches within milliseconds, on a busy machine within
+# seconds; never asserted on.
+_STATE_WAIT_SECONDS = 30.0
 
 
 def _start_like_recorder(log: Path) -> int:
@@ -69,6 +78,38 @@ def test_stop_reaps_the_recorders_it_started(tmp_path):
 
     # Reaped, not left behind as zombies: their /proc entries are gone.
     assert [process_state(pid) for pid in pids] == [None, None]
+
+
+def test_a_recorder_whose_program_is_still_loading_is_stopped(tmp_path, monkeypatch):
+    """A new process has no command line until its program is loaded, which takes a busy disk a
+    while: the recorder read as a stranger, and went on recording when the meeting was over."""
+    wavs = [tmp_path / "monitor.wav", tmp_path / "mic.wav"]
+    pids = [_start_recording_into(wav) for wav in wavs]
+    recorder = Recorder(state_dir=tmp_path)
+    _session(recorder, tmp_path, *pids)
+    read, loading = Path.read_bytes, [b"", b""]
+    monkeypatch.setattr(
+        Path, "read_bytes", lambda p: loading.pop() if p.name == "cmdline" and loading else read(p)
+    )
+    try:
+        recorder.stop()
+
+        assert loading == []
+        assert [process_state(pid) for pid in pids] == [None, None]
+    finally:
+        for pid in pids:
+            wait_and_kill([pid], timeout=0.0)
+
+
+def test_a_dead_recorder_is_not_waited_for(tmp_path, monkeypatch):
+    """A zombie has no command line either, and never will."""
+    pid = _start_recording_into(tmp_path / "mic.wav")
+    os.kill(pid, signal.SIGKILL)
+    _wait_for_state(pid, "Z")
+    monkeypatch.setattr(time, "sleep", lambda _seconds: pytest.fail("waited for the dead"))
+
+    assert records_into(pid, str(tmp_path / "mic.wav")) is False
+    os.waitpid(pid, 0)
 
 
 def test_stop_leaves_alone_a_process_that_took_a_dead_recorders_pid(tmp_path):

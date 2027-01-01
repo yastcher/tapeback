@@ -54,9 +54,9 @@ printf '%s' "$FAKE_PACTL_INFO"
 SCRIPTS = {"parecord": _PARECORD, "pactl": _PACTL}
 
 # How long the simulated meeting may take to get its recorders writing, a restarted one
-# included. Bounds a wait for a state reached in milliseconds, or after the first restart
-# delay; never asserted on.
-WAIT_SECONDS = 5.0
+# included. Only says when to give up, and is never asserted on: a state reached in
+# milliseconds takes a busy machine many seconds, the start of `tapeback` in a process of its own.
+WAIT_SECONDS = 30.0
 
 
 @dataclass(frozen=True)
