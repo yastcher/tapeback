@@ -11,7 +11,7 @@ import pytest
 
 from tapeback import _session
 from tapeback._session import read_session
-from tapeback.recorder import Recorder, detect_devices, session_dir
+from tapeback.recorder import NoActiveRecording, Recorder, detect_devices, session_dir
 from tapeback.settings import Settings
 from tests.fake_parecord import gone, wait_until
 
@@ -76,6 +76,7 @@ def test_start_creates_session_file(tmp_path, settings):
         patch("tapeback.recorder.detect_devices", return_value=("monitor_dev", "mic_dev")),
         patch("tapeback.recorder.shutil.which", return_value="/usr/bin/parecord"),
         patch("tapeback.recorder.os.posix_spawnp", side_effect=[12345, 12346]),
+        patch("tapeback._session.born", side_effect={12345: "8001", 12346: "8002"}.get),
     ):
         session = recorder.start(tokyo, session_name="test_session")
 
@@ -93,8 +94,17 @@ def test_start_creates_session_file(tmp_path, settings):
         "rate": 48000,
         "devices": {"monitor": "monitor_dev", "mic": "mic_dev"},
         "takes": {
-            "monitor": [{"path": str(directory / "monitor.wav"), "pid": 12345, "start": 0.0}],
-            "mic": [{"path": str(directory / "mic.wav"), "pid": 12346, "start": 0.0}],
+            "monitor": [
+                {
+                    "path": str(directory / "monitor.wav"),
+                    "pid": 12345,
+                    "born": "8001",
+                    "start": 0.0,
+                }
+            ],
+            "mic": [
+                {"path": str(directory / "mic.wav"), "pid": 12346, "born": "8002", "start": 0.0}
+            ],
         },
         "your_name": "You",
         "other_name": "",
@@ -211,6 +221,11 @@ def test_no_recorder_is_started_under_a_stop_that_has_claimed_the_session(
 
     assert recorder.restart("mic") is None
     assert len(fake_parecord()) == 2
+
+
+def test_a_stop_where_nothing_was_ever_recorded_says_so(tmp_path):
+    with pytest.raises(NoActiveRecording, match=r"^No recording in progress\.$"):
+        Recorder(state_dir=tmp_path / "no state yet").stop()
 
 
 def test_a_stop_says_nothing_of_when_to_a_session_an_older_tapeback_wrote(recording_started):

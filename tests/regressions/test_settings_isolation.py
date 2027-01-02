@@ -1,6 +1,8 @@
 """Regression tests for test-suite isolation from the developer's configuration."""
 
 import os
+import shutil
+import subprocess
 import tempfile
 from pathlib import Path
 
@@ -105,3 +107,13 @@ def test_a_model_nobody_faked_is_not_loaded(tmp_path_factory, cache_only):
     assert Path(constants.HF_HUB_CACHE).is_relative_to(tmp_path_factory.getbasetemp())
     with pytest.raises(LocalEntryNotFoundError):
         hf_hub_download("org/model", "model.gguf", revision="0" * 40, local_files_only=cache_only)
+
+
+@pytest.mark.parametrize("program", ["parecord", "pactl"])
+def test_no_test_reaches_the_developers_sound_server(program):
+    """A failed test of the tray left its worker looking for the devices. By then the test's own
+    `parecord` was off PATH, and the real one went on listening for half an hour."""
+    found = shutil.which(program)
+
+    assert found == str(Path(__file__).parents[1] / "no_sound_server" / program)
+    assert subprocess.run([found], capture_output=True, check=False).returncode == 1

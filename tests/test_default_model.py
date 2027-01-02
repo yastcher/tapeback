@@ -92,7 +92,10 @@ def test_a_call_stopped_from_the_tray_gets_its_note(vault_env, recording_started
 
     recording_started(SESSION, summarize=False)
 
-    TrayApp(get_settings())._do_stop_and_process()
+    app = TrayApp(get_settings())
+    app._find_recording()
+    assert app._shown is not None
+    app._do_stop_and_process(app._shown)
 
     _is_the_whole_note(vault_env)
 

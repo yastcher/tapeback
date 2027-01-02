@@ -20,8 +20,6 @@ from tapeback._told import Told
 
 # Held while a session is written or claimed, so a stop never races another writer.
 LOCK_FILE = "session.lock"
-# How long a busy disk may take to load parecord.
-PROGRAM_LOADS_SECONDS = 5.0
 # parecord's buffer: a killed recorder then loses about 0.1 s instead of up to 2 s (the
 # spec of 2026-12-09, "Alignment measured").
 _LATENCY_MSEC = 100
@@ -44,6 +42,8 @@ class Take(TypedDict):
 
     path: str
     pid: int
+    # `born(pid)` as it was spawned. An older tapeback wrote none.
+    born: NotRequired[str | None]
     # When the recorder was spawned.
     start: float
     # Noted by the watch as sound comes.
@@ -56,6 +56,8 @@ class Take(TypedDict):
 
 class SessionData(Told):
     session_name: str
+    # To the microsecond: tells this recording from the next one, which may have its name and its
+    # directory.
     started_at: str
     # Epoch seconds when the first recorders were spawned.
     clock: float
@@ -180,7 +182,7 @@ def process_running(pid: int) -> bool:
     """
     try:
         os.kill(pid, 0)
-    except ProcessLookupError:
+    except (ProcessLookupError, PermissionError):  # gone, or its pid is another user's by now
         return False
     if not is_zombie(pid):
         return True
@@ -198,14 +200,26 @@ def reap(pid: int, flags: int) -> None:
 
 
 def is_zombie(pid: int) -> bool:
-    """An exited process another parent has not reaped yet. Reads /proc: Linux only,
-    as tapeback is."""
+    """An exited process another parent has not reaped yet."""
+    return _stat(pid)[:1] == ["Z"]
+
+
+def born(pid: int) -> str | None:
+    """When a process was started, by the kernel; None once it has exited. With its pid it names
+    that process and no other, whatever program it runs."""
+    fields = _stat(pid)
+    return fields[22 - 3] if fields and fields[0] != "Z" else None
+
+
+def _stat(pid: int) -> list[str]:
+    """What proc_pid_stat(5) says of a process, from field 3 on: its state. Nothing when there is
+    no such process. Linux only, as tapeback is."""
     try:
-        stat_line = Path(f"/proc/{pid}/stat").read_text()
+        stat_line = Path(f"/proc/{pid}/stat").read_bytes()
     except OSError:
-        return False
-    # The state follows the command name, which is parenthesised and may hold spaces.
-    return stat_line.rsplit(")", 1)[1].split()[0] == "Z"
+        return []
+    # Its name comes before, in brackets: it may hold spaces, and be cut short inside a letter.
+    return stat_line.rsplit(b")", 1)[1].decode().split()
 
 
 def spawn_recorder(command: list[str], log: Path) -> int:
@@ -253,21 +267,18 @@ def write_session(session_file: Path, session: SessionData) -> None:
     os.replace(partial, session_file)
 
 
-def records_into(pid: int, wav: str) -> bool:
-    """Whether `pid` is still the recorder writing `wav`: a session can outlive its
-    recorders by days (ADR-022), and the pid they left may be another program's by then.
-
-    A process has no command line until its program is loaded, so one that has none is
-    asked again: a recorder taken for a stranger would record on after the stop."""
-    deadline = time.monotonic() + PROGRAM_LOADS_SECONDS
-    while True:
-        try:
-            cmdline = Path(f"/proc/{pid}/cmdline").read_bytes()
-        except OSError:
-            return False
-        if cmdline or is_zombie(pid) or time.monotonic() >= deadline:
-            return os.fsencode(wav) in cmdline.split(b"\0")
-        time.sleep(0.01)
+def recorder_runs(take: Take) -> bool:
+    """Whether the recorder of a take still runs: a session can outlive it by days (ADR-022), and
+    its pid may be another program's by then. Its command line does not tell: for a moment it is
+    that of whoever spawned it, and then none until parecord is loaded."""
+    if "born" in take:
+        now = born(take["pid"])
+        return now is not None and now == take["born"]
+    try:
+        argv = Path(f"/proc/{take['pid']}/cmdline").read_bytes().split(b"\0")
+    except OSError:
+        return False
+    return os.fsencode(take["path"]) in argv
 
 
 def claimed(session: SessionData) -> bool:

@@ -6,7 +6,6 @@ of this: a tray that adopted a session only shows it.
 """
 
 import datetime
-import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -118,8 +117,6 @@ class RecorderWatch:
             self._lost.clear()
             return []
         self._takes = session["takes"]
-        if session["owner"] != os.getpid():
-            return []
         ticks = self._recorder.ticks()
         # A poll that came late counts for one: a machine that froze gave the recorders no
         # time either.

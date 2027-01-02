@@ -492,16 +492,40 @@ Nemotron loads the card for half a minute an hour and does the hour in three on 
 ## 21. Found 2027-01-01, reviewing the fixes for 0.12.0
 
 - **A full disk can leave a recorder running.** When `session.json` cannot be written and the
-  audio goes to another disk (`TAPEBACK_SESSIONS_DIR`), `tapeback stop` fails at its claim and
-  both recorders go on, the microphone's included; a recorder restarted then runs outside the
-  session, one more at each attempt (`Recorder.stop`, `Recorder.restart`). Owed: end the
-  recorders whatever becomes of the claim, and one whose take could not be noted.
+  audio goes to another disk (`TAPEBACK_SESSIONS_DIR`), a stop fails at its claim, in the tray
+  too, and both recorders go on, the microphone's included; a recorder restarted then runs outside
+  the session, one more at each attempt (`Recorder.stop`, `Recorder.restart`). A start that fails
+  there leaves both running with no session to stop them by, and one that cannot spawn the
+  second recorder leaves the first, as in 0.12.0 (`Recorder.start`). Owed: end the recorders
+  whatever becomes of the claim, and those no session could be told of.
 - **A model named only where the recording starts is not the one a stop in the same place
   uses.** With `TAPEBACK_LLM_PROVIDER=local` on both sides and `TAPEBACK_LLM_LOCAL_MODEL` on the
   start's alone, the stop downloads the default model; 0.12.0 did the same. So with the speech:
   a German call begun under `TAPEBACK_LANGUAGE=de` and stopped from a tray that has no such setting
   goes to GigaAM. Owed: what the stop has not set is the start's, when both name one provider
   (`_told.at_the_stop`).
+- **The tray does not show a recording begun elsewhere while it runs.** It looks for one when it
+  is run (`TrayApp._find_recording`), and not again: idle, it offers Start, which is refused.
+  0.12.0 did the same. Owed: a decision whether it shows whatever this machine records.
+- **Who records, and which stop has claimed a recording, are told by pid alone.** After a power
+  cut another program may have that pid. A tray that got the pid of the one before it takes its
+  recording for its own and restarts the recorders, with no click; and a claim held by a stranger's
+  pid refuses every stop ("already being stopped"). 0.12.0 did the same. A Stop in the tray that
+  fails after its claim holds it too: the tray shows the recording until it is quit, where 0.12.0
+  went idle and could begin the next. Owed: the birth beside `owner` and `stopping`
+  (`_session.born`), and a claim given back by a stop that fails.
+- **A summary loses what was written into the note while it was being made.** The note is read
+  before the LLM is asked and written whole when it answers, minutes later
+  (`summarizer.maybe_summarize`, `cli_summarize.summarize`): an edit made by then is gone, and a note
+  renamed by then is back under its old name. 0.12.0 did the same. Owed: read the note again
+  before the write, and make none anew.
+- **A Ctrl+C in the first microseconds of a recording is only "Aborted!".** Nothing catches it
+  between the return of `Recorder.start` and the `try` of `cli.start`: the recording goes on with
+  nobody at it, and `tapeback status` tells of it. In 0.12.0 that lasted up to the first look.
+  Owed: a handler of SIGINT the loop asks, in place of an exception between any two lines.
+- **The tray quits in silence while a note is being made.** There is no note then, and nothing
+  says where the audio stays, as `tapeback start` does (`TrayApp._end_recording`,
+  `cli._echo_aborted`). 0.12.0 did the same. Owed: the same line in the tray's log.
 
 ## 22. Found 2026-12-26, choosing Nemotron for diarization (ADR-023)
 

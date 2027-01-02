@@ -12,7 +12,7 @@ import pytest
 
 from tapeback.cli import cli
 from tapeback.settings import get_settings
-from tapeback.tray import TrayApp
+from tapeback.tray import TrayApp, _Shown
 from tests.fixtures import create_silent_wav, mock_whisper_by_channel, mock_whisper_transcribe
 
 pytestmark = [
@@ -106,12 +106,15 @@ def test_the_tray_logs_a_call_it_could_not_process_in_a_line(recording_started, 
     session = "2026-10-06_10-30-00"
     recording_started(session)
     broken = RuntimeError("decoder exploded")
+    app = TrayApp(get_settings())
+    app._find_recording()
+    assert app._shown is not None
 
     with (
         patch("tapeback._whisper.WhisperModel", side_effect=broken),
         caplog.at_level("ERROR", logger="tapeback.tray"),
     ):
-        TrayApp(get_settings())._do_stop_and_process()
+        app._do_stop_and_process(app._shown)
 
     [record] = caplog.records
     assert record.getMessage().startswith("Processing failed: decoder exploded. Its audio stays in")
@@ -132,7 +135,7 @@ def test_the_tray_says_why_it_does_not_record(defect, vault_env, tmp_path, monke
             monkeypatch.setenv("TAPEBACK_MIC_SOURCE", "a.mic")
             monkeypatch.setenv("TAPEBACK_MONITOR_SOURCE", "a.monitor")
             app._settings = get_settings()
-        app._do_start()
+        app._do_start(_Shown())
 
     [record] = caplog.records
     if defect:

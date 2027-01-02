@@ -6,6 +6,7 @@ it: not off this machine, and not to a company instead of an address the person 
 keep it nearer.
 """
 
+import re
 from typing import Any, TypedDict
 
 from pydantic import SecretStr
@@ -19,6 +20,11 @@ from tapeback.settings import Settings
 type _Place = tuple[int, str]
 _HERE: _Place = (0, "")
 _A_COMPANY: _Place = (3, "")
+
+# Stands in a kept address for what may be a key.
+_STRUCK_OUT = "***"
+# What looks like a host and not like the beginning of a login: with a dot, or an IP address.
+_HOST = re.compile(r"[.:]|^localhost$")
 
 
 class Told(TypedDict, total=False):
@@ -47,7 +53,7 @@ def at_the_start(settings: Settings) -> Told:
         "mask_terms": settings.mask_terms,
         # A model on this machine is chosen by the language, and may know no other.
         "speech": _set_about("stt_", settings) | {"language": settings.language},
-        "summary": _set_about("llm_", settings),
+        "summary": _set_about("llm_", settings) | {"llm_base_url": _own_api(settings)},
     }
     if not settings.diarize or settings.diarize_mic:
         told |= {"diarize": settings.diarize, "diarize_mic": settings.diarize_mic}
@@ -113,7 +119,24 @@ def _where_the_transcript_goes(settings: Settings) -> _Place:
     if settings.llm_provider != const.LLM_ENDPOINT:
         return _A_COMPANY
     # What listens at an address of this machine may still pass it on.
-    return 1 if settings.llm_endpoint_is_here else 2, settings.llm_base_url.strip().rstrip("/")
+    return 1 if settings.llm_endpoint_is_here else 2, _own_api(settings)
+
+
+def _own_api(settings: Settings) -> str:
+    """The address the person named, as it may be kept: a login, a query and a fragment may hold
+    a key, and so may all of what is no address, or has a login with a slash not escaped."""
+    if not settings.llm_base_url.strip():
+        return ""
+    address = settings.llm_address
+    if address is None or ("@" in address.path and not _HOST.search(address.hostname or "")):
+        return _STRUCK_OUT
+    login, _, host = address.netloc.rpartition("@")
+    return address._replace(
+        netloc=f"{_STRUCK_OUT}@{host}" if login else host,
+        path=address.path.rstrip("/"),
+        query=address.query and _STRUCK_OUT,
+        fragment=address.fragment and _STRUCK_OUT,
+    ).geturl()
 
 
 def _holds(start: _Place, stop: _Place) -> bool:

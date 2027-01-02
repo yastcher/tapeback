@@ -26,6 +26,7 @@ import click
 
 from tapeback._gpu import get_free_vram_mib, wait_for_clamp_release
 from tapeback._models import PinnedModel, pinned_file
+from tapeback._session import born
 from tapeback.recorder import default_state_dir, ensure_private_dir
 from tapeback.settings import Settings
 
@@ -198,7 +199,7 @@ def _start(
     finally:
         os.close(log_fd)
     # The start time tells this process from a later one that reuses its PID.
-    (home / "pid").write_text(f"{process.pid} {_start_time(process.pid)}\n")
+    (home / "pid").write_text(f"{process.pid} {born(process.pid)}\n")
     try:
         _wait_ready(process, port, log, context)
     except BaseException:
@@ -271,7 +272,7 @@ def _reap_orphan(pid_file: Path) -> None:
         pid = int(pid_text)
     except (FileNotFoundError, ValueError):
         return
-    if _start_time(pid) == started:
+    if born(pid) == started:
         click.echo(f"Stopping a llama-server an earlier run left behind (pid {pid}).", err=True)
         _kill(pid)
     pid_file.unlink(missing_ok=True)
@@ -285,18 +286,6 @@ def _kill(pid: int) -> None:
             os.kill(pid, sig)
         deadline = time.monotonic() + STOP_TIMEOUT
         while time.monotonic() < deadline:
-            if _start_time(pid) is None:
+            if born(pid) is None:
                 return
             time.sleep(POLL_INTERVAL)
-
-
-def _start_time(pid: int) -> str | None:
-    """Field 22 of /proc/<pid>/stat, or None once the process is gone or a zombie."""
-    try:
-        stat = Path(f"/proc/{pid}/stat").read_text()
-    except OSError:
-        return None
-    fields = stat[stat.rindex(")") + 2 :].split()
-    if fields[0] == "Z":
-        return None
-    return fields[19]

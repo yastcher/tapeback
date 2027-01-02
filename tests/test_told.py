@@ -13,6 +13,7 @@ from tapeback.settings import Settings
 HERE = {"llm_provider": "local", "llm_local_server": "/own/server", "llm_local_model": "/own.gguf"}
 MINE = {"llm_provider": "openai_compatible", "llm_base_url": "https://mine/v1", "llm_model": "qwen"}
 ANOTHER = MINE | {"llm_base_url": "https://another/v1"}
+WITH_A_LOGIN = MINE | {"llm_base_url": "https://ann:a-password@mine/v1"}
 ON_A_PORT = MINE | {"llm_base_url": "http://127.0.0.1:11434/v1"}
 ON_ANOTHER_PORT = MINE | {"llm_base_url": "http://localhost:8080/v1"}
 COMPANY = {"llm_provider": "openai", "llm_base_url": "", "llm_model": "gpt"}
@@ -51,6 +52,9 @@ def stopped(set_to):
         (MINE, ON_A_PORT, ON_A_PORT),
         (MINE, ANOTHER, MINE),
         (MINE, COMPANY, MINE),
+        (MINE, WITH_A_LOGIN, MINE),
+        (WITH_A_LOGIN, WITH_A_LOGIN, WITH_A_LOGIN),
+        (WITH_A_LOGIN, COMPANY, MINE | {"llm_base_url": "https://***@mine/v1"}),
         (COMPANY, HERE, HERE),
         (COMPANY, MINE, MINE),
         (COMPANY, ANOTHER_COMPANY, ANOTHER_COMPANY),
@@ -77,7 +81,8 @@ def test_the_same_place_answers_with_the_model_the_stop_names(stopped, place, mo
         (MINE, ANOTHER, ""),
         (HERE, COMPANY, ""),
         (MINE, MINE, "of the stop"),
-        (MINE, MINE | {"llm_base_url": " https://mine/v1/"}, "of the stop"),
+        (MINE, MINE | {"llm_base_url": " https://mine/v1/ "}, "of the stop"),
+        (WITH_A_LOGIN, WITH_A_LOGIN, "of the stop"),
         (MINE, ON_A_PORT, "of the stop"),
         ({}, MINE, "of the stop"),
     ],
@@ -163,13 +168,38 @@ def test_a_recording_an_older_tapeback_began_holds_nothing(set_to):
     assert at_the_stop(settings, {}) == settings
 
 
-def test_no_key_is_kept_with_a_recording(set_to):
+@pytest.mark.parametrize(
+    ("address", "kept"),
+    [
+        ("", ""),
+        ("https://mine/v1", "https://mine/v1"),
+        ("http://[::1]:8080/@team/v1", "http://[::1]:8080/@team/v1"),
+        ("http://localhost/@team/v1", "http://localhost/@team/v1"),
+        ("https://api.example.com/@team/v1", "https://api.example.com/@team/v1"),
+        ("https://ann:a-key@mine/v1/", "https://***@mine/v1"),
+        ("https://a-key@mine:8443/v1", "https://***@mine:8443/v1"),
+        ("https://ann@corp:a-key@mine/v1", "https://***@mine/v1"),
+        ("https://mine/v1?api_key=a-key", "https://mine/v1?***"),
+        ("https://mine/v1#a-key", "https://mine/v1#***"),
+        # A login written without escapes: what stands before its slash only looks like a host.
+        ("https://key/of-a-key==@mine/v1", "***"),
+        ("https://ann:12345/a-key@mine/v1", "***"),
+        # No address at all.
+        ("ann:a-key@mine/v1", "***"),
+        ("https://ann:a-key/1@mine/v1", "***"),
+        ("https://ann:a-key?1@mine/v1", "***"),
+        ("https://[a-key@mine/v1", "***"),
+        ("https:///a-key", "***"),
+    ],
+)
+def test_no_key_is_kept_with_a_recording(set_to, address, kept):
+    """One may be written into the address too."""
     keys = {"llm_api_key": "a-key-1", "stt_api_key": "a-key-2", "hf_token": "a-key-3"}
 
-    told = json.dumps(at_the_start(set_to(MINE | keys)))
+    told = at_the_start(set_to(MINE | keys | {"llm_base_url": address}))
 
-    assert "https://mine/v1" in told
-    assert "a-key" not in told
+    assert told["summary"]["llm_base_url"] == kept
+    assert "a-key" not in json.dumps(told)
 
 
 @pytest.mark.parametrize(

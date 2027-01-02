@@ -196,6 +196,10 @@ tapeback tray
 Icon color shows the current state:
 **gray** = idle, **red** = recording, **orange** = processing.
 
+The tray shows and stops one recording: the one started from it, or one in progress when you
+ran it. It goes back to gray when that one is stopped in a terminal. A recording you start in a
+terminal later is not shown there: end it with `tapeback stop`.
+
 To autostart on login, create `~/.config/autostart/tapeback-tray.desktop`:
 
 ```ini
@@ -463,9 +467,9 @@ may keep what they receive, as with OpenRouter's above.
 
 The key comes from `TAPEBACK_LLM_API_KEY` only. This provider never falls back to the
 ones above, and they never fall back to it. Masking applies as with any provider. An
-address with credentials in it is refused, and plain `http` to another machine works
-but warns. `TAPEBACK_LLM_TIMEOUT` (600 s) bounds one answer. `tapeback status` shows
-the host and port, never the rest of the address.
+address with credentials or a query in it is refused, and plain `http` to another
+machine works but warns. `TAPEBACK_LLM_TIMEOUT` (600 s) bounds one answer.
+`tapeback status` shows the host and port, never the rest of the address.
 
 ### PII masking
 
@@ -879,7 +883,7 @@ silence, and says so above the transcript:
 Only a stop ends a recording: Ctrl+C, `tapeback stop` or the tray. When both recorders
 stop at once, both are restarted. The tray shows `the microphone is not being recorded`
 in its tooltip; a tray that finds a recording another process started leaves its
-recorders to that process.
+recorders to that process, and quitting it does not end a recording whose process runs.
 
 ### Transcription is suddenly very slow, and the GPU is not even hot
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import math
+import os
 import struct
 import sys
 import threading
@@ -165,9 +166,11 @@ class LiveTranscriber:
         session_name: str,
         mic_path: Path,
         monitor_path: Path,
+        is_recording: Callable[[], bool] = lambda: True,
     ) -> None:
         self._settings = settings
         self._session_name = session_name
+        self._is_recording = is_recording
         # Each channel's takes in order; all but the last have stopped growing (ADR-022).
         self._readers: dict[_session.Channel, list[_Reader]] = {
             "mic": [_Reader(mic_path)],
@@ -224,6 +227,11 @@ class LiveTranscriber:
             self._transcriber = None
             free_gpu_memory()
 
+    def _is_wanted(self) -> bool:
+        """Whether anybody reads the draft still: the finished note takes its place, and what is at
+        the paths of a recording stopped elsewhere may be the next one's (ADR-022)."""
+        return not self._over and self._is_recording()
+
     def _ensure_transcriber(self) -> TranscriberLike:
         """Lazily create the configured transcription backend."""
         if self._transcriber is None:
@@ -235,7 +243,7 @@ class LiveTranscriber:
     def _say(self, line: str) -> None:
         """To the terminal, once: with every piece it would be the same. How far a piece has got is
         nobody's business while the call goes on, nor anything of the draft after it."""
-        if line not in self._said and not is_stage_progress(line) and not self._over:
+        if line not in self._said and not is_stage_progress(line) and self._is_wanted():
             self._said.add(line)
             print(line, file=sys.stderr)
 
@@ -261,6 +269,9 @@ class LiveTranscriber:
 
     def _process_chunk(self) -> None:
         """Read new audio from both channels, transcribe, update markdown."""
+        if not self._is_wanted():
+            self._stop_event.set()
+            return
         bytes_per_second = self._settings.sample_rate * const.BYTES_PER_SAMPLE
         min_bytes = int(self._settings.live_min_chunk * bytes_per_second)
         overlap_bytes = int(self._settings.live_overlap * bytes_per_second)
@@ -285,7 +296,7 @@ class LiveTranscriber:
         report = self._say if self._transcriber is None else _unheard
         transcriber = self._ensure_transcriber()
         for channel, reader, pcm in chunks:
-            if pcm is None or self._over:
+            if pcm is None or not self._is_wanted():
                 continue
             heard, heard_to = self._transcribe_chunk(
                 transcriber, pcm, reader, overlap_bytes, report, is_mic=channel == "mic"
@@ -341,9 +352,9 @@ class LiveTranscriber:
         if len(samples_16k) == 0:
             return [], heard_to
 
-        # Write temp WAV for faster-whisper
+        # Under a name no other process writes: the next recording may have the same directory.
         suffix = "mic" if is_mic else "monitor"
-        chunk_path = reader.path.parent / f"chunk_{suffix}.wav"
+        chunk_path = reader.path.parent / f"chunk_{suffix}.{os.getpid()}.wav"
         self._write_chunk_wav(samples_16k, chunk_path)
 
         segments, info = transcriber.transcribe(chunk_path, on_status=report)
@@ -385,9 +396,8 @@ class LiveTranscriber:
             wf.writeframes(samples_16k.tobytes())
 
     def _write_live_markdown(self) -> None:
-        """Write (or overwrite) the live markdown file in the vault, until the finished note takes
-        its place."""
-        if self._over:
+        """Write (or overwrite) the live markdown file in the vault, while it is wanted."""
+        if not self._is_wanted():
             return
         markdown = format_live_markdown(
             self._segments,

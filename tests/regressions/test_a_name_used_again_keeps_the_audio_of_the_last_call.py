@@ -7,11 +7,14 @@ next recording of that name took the same directory, and removed it once its own
 import os
 import shutil
 from pathlib import Path
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
 
+import click
 import pytest
 
 from tapeback import _session
+from tapeback import cli as cli_module
 from tapeback.cli import cli
 from tapeback.recorder import Recorder
 from tapeback.settings import Settings
@@ -89,6 +92,40 @@ def test_an_interrupted_stop_says_how_to_finish(runner, recording_started, inter
         result = runner.invoke(cli, ["stop"])
 
     assert result.exit_code == 1
+    assert result.stderr.splitlines()[-1] == (
+        "Aborted. The recording is not finished: run 'tapeback stop' to make its note."
+    )
+
+
+@pytest.mark.usefixtures("vault_env", "ctrl_c_while_recording")
+def test_a_second_ctrl_c_right_after_the_first_says_how_to_finish(runner, monkeypatch):
+    """Held down, the keys send one after another. It was "Aborted!" and no more."""
+    says = click.echo
+
+    def echo(line: str, **options) -> None:
+        if line == "\nStopping...":
+            raise KeyboardInterrupt
+        says(line, **options)
+
+    monkeypatch.setattr(click, "echo", echo)
+
+    result = runner.invoke(cli, ["start", "daily", "--no-live"])
+
+    assert result.stderr.splitlines()[-1] == (
+        "Aborted. The recording is not finished: run 'tapeback stop' to make its note."
+    )
+
+
+@pytest.mark.usefixtures("vault_env", "fake_parecord")
+def test_a_second_ctrl_c_before_it_says_so_tells_how_to_finish_too(runner, monkeypatch):
+    sleep = MagicMock(side_effect=KeyboardInterrupt)
+    monkeypatch.setattr(cli_module, "time", SimpleNamespace(sleep=sleep))
+    # Two looks of the start, one of the loop, and the one after the first Ctrl+C.
+    looks = MagicMock(side_effect=[False, False, True, KeyboardInterrupt])
+    monkeypatch.setattr(Recorder, "is_recording", looks)
+
+    result = runner.invoke(cli, ["start", "daily", "--no-live"])
+
     assert result.stderr.splitlines()[-1] == (
         "Aborted. The recording is not finished: run 'tapeback stop' to make its note."
     )

@@ -27,6 +27,10 @@ os.environ["HOME"] = str(_HOME)
 # that: a gate begun with `&` failed on the tests that press it.
 signal.signal(signal.SIGINT, signal.default_int_handler)
 
+# No test records the developer's microphone, and nor does a thread that outlives a failed one, once
+# its own fake `parecord` is off PATH again.
+os.environ["PATH"] = f"{Path(__file__).parent / 'no_sound_server'}{os.pathsep}{os.environ['PATH']}"
+
 pytest_plugins = [
     "tests.fixtures",
 ]

@@ -397,8 +397,10 @@ def recorded(runner, vault_env, fake_audio, fake_parecord, cpu_only, monkeypatch
 
 
 @pytest.fixture
-def recording_started(vault_env, fake_parecord):
-    """`recording_started(name)`: as `tapeback start`, unwatched; the dying ones gone."""
+def recording_started(vault_env, fake_parecord, monkeypatch):
+    """`recording_started(name)`: as `tapeback start`, unwatched; the dying ones gone. No time goes
+    by until the stop: what a test takes to load a model would be silence in the call."""
+    monkeypatch.setattr("tapeback.recorder._ticks", lambda: 1000.0)
 
     def begin(session_name: str, clock=None, **options) -> None:
         Recorder(clock=clock).start(Settings(vault_path=vault_env, **options), session_name)
@@ -911,16 +913,6 @@ def fake_llama_server(tmp_path, monkeypatch) -> FakeLlamaServer:
     monkeypatch.setenv("FAKE_LLAMA_LOG", str(log))
     monkeypatch.setenv("FAKE_LLAMA_REPLIES", VALID_LLM_RESPONSE)
     return FakeLlamaServer(binary, model, log)
-
-
-def voice_signal(duration: float, sr: int, fundamental: float) -> np.ndarray:
-    """Generate a synthetic voice signal with harmonics."""
-    t = np.linspace(0, duration, int(duration * sr), dtype=np.float32)
-    return (
-        np.sin(2 * np.pi * fundamental * t)
-        + 0.5 * np.sin(2 * np.pi * fundamental * 2 * t)
-        + 0.25 * np.sin(2 * np.pi * fundamental * 3 * t)
-    ) * 10000
 
 
 # --- Session file helpers ---

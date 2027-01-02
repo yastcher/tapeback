@@ -67,7 +67,7 @@ def stopped_later(runner, vault_env, fake_audio, fake_parecord, recording_starte
         if mic_died:
             session["takes"]["mic"][0]["ended"] = mic_died
         session["clock"] = wrote - (ended if clock is None else clock)
-        session["ticks"] = time.monotonic() - (ended + since if ticks is None else ticks)
+        session["ticks"] = Recorder().ticks() - (ended + since if ticks is None else ticks)
         file.write_text(json.dumps(session))
 
         model = mock_whisper_by_channel([(2, 5, "Hello.")], [(5, 9, "Good evening.")])
