@@ -283,7 +283,8 @@ def teach(
         missed |= refused
     samples = [(k.now, k.sample) for k in left] + [(names[k], v) for k, v in taught.items()]
     taken = Counter((k.was, k.now) for k in kept if not _same(k.was, k.now))
-    return Lesson(_profiles(known, samples), missed, taken)
+    respelled = (names[k] for k in taught if k != names[k] and _same(k, names[k]))
+    return Lesson(_profiles(known, samples, respelled), missed, taken)
 
 
 def _shared_out(
@@ -357,10 +358,15 @@ def _vectors(samples: Iterable[VoiceSample]) -> list[tuple[float, ...]]:
 
 
 def _profiles(
-    known: list[VoiceProfile], samples: list[tuple[str, VoiceSample]]
+    known: list[VoiceProfile], samples: list[tuple[str, VoiceSample]], respelled: Iterable[str]
 ) -> list[VoiceProfile]:
-    """The profiles of whoever has a sample: a name known keeps its letters, and its place."""
-    people = {profile.name.casefold(): replace(profile, samples=()) for profile in known}
+    """The profiles of whoever has a sample: a name known keeps its place, and its letters but for
+    the respelled."""
+    letters = {name.casefold(): name for name in respelled}
+    people = {}
+    for profile in known:
+        key = profile.name.casefold()
+        people[key] = replace(profile, name=letters.get(key, profile.name), samples=())
     for name, sample in samples:
         new = VoiceProfile(id=str(uuid.uuid4()), name=name, samples=())
         person = people.setdefault(name.casefold(), new)

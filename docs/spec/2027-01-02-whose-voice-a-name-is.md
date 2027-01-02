@@ -57,6 +57,7 @@ The voice is compared with the profiles after what this command moves between th
 - `"Anna=Anya"`, not surely the voice known as Anna: Anya is learned, and Anna keeps her samples. Was it
   one person, a later note says Anna, and the same command there moves them.
 - `"Anna=Anya"`, and Anya is known by another voice: not learned, nothing moves.
+- `"anna=Anna"`: one person, and the profile takes the letters typed.
 
 ## Acceptance
 

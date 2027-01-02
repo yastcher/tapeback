@@ -362,8 +362,9 @@ tapeback voices learn <note> "Anna=Anna Smith"          # somebody you know goes
 A voice is not learned under a name when it is nothing like the one known by it, or is known by
 another: `"Speaker 1=Boris"` does not make Anna's voice Boris's, and the output says how to go on.
 Two people of one name need two names: when Anna is in the note already, nobody else there becomes
-Anna. Ann and ann are one name. In a summary the names are replaced too, in the form you typed them:
-after a name has changed for another, `tapeback summarize <note>` writes it anew.
+Anna. Ann and ann are one name, and `"ann=Ann"` says how to write it. In a summary the names are
+replaced too, in the form you typed them: after a name has changed for another,
+`tapeback summarize <note>` writes it anew.
 
 `tapeback voices list` shows who is known, and `tapeback voices forget Anna` deletes a voice.
 

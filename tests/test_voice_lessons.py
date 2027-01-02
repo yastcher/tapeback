@@ -62,6 +62,16 @@ def test_a_known_name_keeps_its_samples_and_gains_one(label):
     assert (ann.id, ann.name, ann.samples) == ("id-Ann", "Ann", (*known.samples, _here(NEAR_A)))
 
 
+def test_a_name_typed_in_other_letters_is_written_so_from_then_on():
+    known = _profile("ann", A)
+
+    lesson = teach([known], {"ann": _here(NEAR_A)}, {"ann": "Ann"}, ["ann"])
+
+    [ann] = lesson.profiles
+    assert (ann.id, ann.name, len(ann.samples)) == ("id-ann", "Ann", 2)
+    assert lesson.taken == {}
+
+
 def test_two_names_make_two_profiles():
     heard = {"Speaker 1": _here(A), "Speaker 2": _here(B, "SPEAKER_01")}
 
