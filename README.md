@@ -324,7 +324,8 @@ when:
 
 Somebody who says less than a twentieth of what is said there goes unnoticed, a voice you know
 too, and without diarization everybody does: their words are Anna's. No voice is learned from the
-option: `tapeback voices learn <note>` does that, with nothing to rename.
+option: `tapeback voices learn <note>` does that, with nothing to rename. When it hears two people in
+Anna's lines, it learns neither voice as hers, and says how to have them told apart.
 
 A remote speaker whose voice tapeback knows goes by name. Voice profiles live in
 `~/.local/share/tapeback/voices/profiles.json`, readable by you alone: each holds a

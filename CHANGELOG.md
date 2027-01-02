@@ -71,6 +71,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **What you write into a note stays, also while tapeback works on it.** A summary can take half an hour with a local model, and `tapeback voices learn` minutes. Both then wrote the note as they had first read it: what you had typed since was gone, and a note you had moved came back under its old name. What stood above the transcript went with every summary, and on a full disk the transcript did.
 - **A name put right in a note is put right for the calls to come.** `tapeback voices learn NOTE "Ana=Anna"` corrects a slip, two names typed for each other can change places, and somebody you know can go by another name: what was kept of the voice goes along. It used to stay under the old name as well, and then later notes named nobody, while two names swapped became one. A recording named after a person no longer loses its link when that person is renamed.
 - Somebody you know by the name you go by yourself (`TAPEBACK_YOUR_NAME`) is no longer you in the note: both sides of the call used to be one person. They are Speaker N, and the output says how to give them another name.
+- `tapeback voices learn` no longer takes a colleague's voice for Anna's. When a note made without diarization had the whole other side under her name, the voice heard longer was kept as hers, and named her in every later note. Now two voices in one person's lines teach nothing, and the output says how to tell them apart.
 
 ## [0.12.0] — 2026-12-23
 

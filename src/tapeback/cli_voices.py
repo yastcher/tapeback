@@ -20,7 +20,7 @@ from tapeback.formatter import SPEAKER_LINE
 from tapeback.settings import get_settings
 
 if TYPE_CHECKING:
-    from tapeback._learning import Heard, Lesson
+    from tapeback._learning import Heard, Lesson, Refusal
 
 
 def _status(msg: str) -> None:
@@ -91,20 +91,21 @@ def learn(note: Path, renames: tuple[str, ...]) -> None:
     labels = dict.fromkeys(line[3] for line in SPEAKER_LINE.findall(markdown))
     typed = _renames(renames, labels, own)
     names = _names(labels, typed, own)
-    recording = note_recording(markdown)
-    if recording is None or not (settings.vault_path / recording).is_file():
+    named = note_recording(markdown)
+    recording = settings.vault_path / (named or "")
+    if not recording.is_file():
         raise click.ClickException(f"{note} names no recording in {settings.vault_path}.")
     if lack := engine_lacks(settings):
         raise click.ClickException(f"Learning a voice diarizes the recording: {lack}.")
     load_profiles()  # a file that cannot be used is refused now, and not after the minutes of work
 
     try:
-        there, echoes = voices_of_recording(settings.vault_path / recording, settings, _status)
+        there, echoes = voices_of_recording(recording, settings, _status)
     except SpeakersUnknown as exc:
         raise click.ClickException(f"The speakers are not told apart: {exc}.") from exc
     heard = hear(markdown, names, typed, there, echoes, own)
     samples = {
-        label: VoiceSample(there.voices[speaker], Path(recording).stem, speaker)
+        label: VoiceSample(there.voices[speaker], recording.stem, speaker)
         for label, speaker in heard.speakers.items()
     }
     with profiles_to_change() as known:
@@ -112,7 +113,7 @@ def learn(note: Path, renames: tuple[str, ...]) -> None:
         if samples.keys() > lesson.missed.keys():
             save_profiles(lesson.profiles)
     there_still = not heard.held or rewrite_note(note, lambda now: rename_speakers(now, heard.held))
-    learned = _tell(note, names, typed, heard, lesson)
+    learned = _tell(note, recording, names, typed, heard, lesson)
     if any(speaker_name_problem(label) is None for label in heard.held) and has_summary(markdown):
         anew = shlex.join(["tapeback", "summarize", str(note)])
         click.echo(f"The summary was written with the old names: `{anew}` writes it anew.")
@@ -123,7 +124,12 @@ def learn(note: Path, renames: tuple[str, ...]) -> None:
 
 
 def _tell(
-    note: Path, names: dict[str, str], typed: dict[str, str], heard: Heard, lesson: Lesson
+    note: Path,
+    recording: Path,
+    names: dict[str, str],
+    typed: dict[str, str],
+    heard: Heard,
+    lesson: Lesson,
 ) -> set[str]:
     """What became of each name. Returns those learned."""
     learned = {names[label] for label in heard.speakers.keys() - lesson.missed.keys()}
@@ -136,7 +142,7 @@ def _tell(
     for label, refusal in sorted((heard.missed | lesson.missed).items()):
         name = names[label]
         if name not in learned:
-            advice = _about(note, name, refusal.known_as) if refusal.known_as else ""
+            advice = _how_to_go_on(refusal, note, recording, name)
             click.echo(f"Not learned, {name}: {refusal.why}.{advice}", err=True)
     for label in sorted(typed.keys() - heard.held.keys()):
         click.echo(
@@ -147,8 +153,15 @@ def _tell(
     return learned
 
 
-def _about(note: Path, name: str, known_as: str) -> str:
-    """How to go on when a voice is known by another name than the one typed."""
+def _how_to_go_on(refusal: Refusal, note: Path, recording: Path, name: str) -> str:
+    known_as = refusal.known_as
+    if refusal.two_there:
+        again = shlex.join(["tapeback", "process", str(recording)])
+        return (
+            f" If the speakers were not told apart in this note, name them in a new one: `{again}`."
+        )
+    if known_as is None:
+        return ""
     learn_note = ["tapeback", "voices", "learn", str(note)]
     forget_it = ["tapeback", "voices", "forget", known_as]
     return (

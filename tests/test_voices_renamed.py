@@ -7,11 +7,13 @@ tests/test_nemotron_voices.py: Boris speaks, then Ann.
 import re
 import shlex
 import shutil
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
 import pytest
 
+from tapeback import _nemotron
 from tapeback.cli import cli
 from tapeback.models import VoiceProfile, VoiceSample
 from tapeback.voice_profiles import load_profiles, save_profiles
@@ -238,6 +240,32 @@ def test_somebody_of_my_own_name_is_not_me(  # noqa: PLR0913 -- the fixtures
     note.unlink()
     call()
     assert who_speaks(vault_env) == [mine, "Speaker 1", "Ann Smith"]
+
+
+@pytest.mark.parametrize("why", ["--no-diarize", "no speaker model"])
+def test_a_side_written_down_as_one_person_teaches_no_voice(  # noqa: PLR0913 -- the fixtures
+    runner, note, vault_env, known, tmp_path, monkeypatch, why
+):
+    """Scenario: two people under one name. Boris says more than Ann does."""
+    theirs = [(2.0, 20.0, "Ann", LOUD), (20.0, 44.0, "Boris", LOUD)]
+    audio = record(tmp_path / "call.wav", 44.5, [(0.0, 2.0, "Me", LOUD)], theirs)
+    speech = [said((2.0, 20.0, "I will start.")), said((20.0, 44.0, "And I go on."))]
+    with monkeypatch.context() as then:
+        if why == "no speaker model":
+            then.setattr(_nemotron, "MODEL", replace(_nemotron.MODEL, size=8))
+        options = ["--no-diarize"] if why == "--no-diarize" else []
+        process(runner, audio, [MINE], speech, "--with", "Ann", *options)
+    assert who_speaks(vault_env) == ["You", "Ann"]
+
+    output = learn(runner, note, learns=False)
+
+    assert known() == {}
+    recording = vault_env / "attachments" / "audio" / f"{SESSION}.wav"
+    assert (
+        "Not learned, Ann: somebody else speaks in their lines too, and has none of their own. If "
+        "the speakers were not told apart in this note, name them in a new one: "
+        f"`tapeback process {recording}`.\n"
+    ) in output
 
 
 def test_a_note_says_how_to_write_its_summary_anew(runner, note, call):

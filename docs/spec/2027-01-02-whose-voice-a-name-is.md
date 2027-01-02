@@ -31,6 +31,11 @@ not, so what it needed was gone:
 - They saw "Speaker 1" and typed Boris, and the voice is the one known as Anna: nothing is learned, and
   tapeback says whom it knows by that voice. A mixed-up number would hand Anna's voice to Boris in
   every later note. The note says Boris all the same: a mistake there is in one place, and can be seen.
+- Two people can stand under one name, in a note made without diarization. The voice heard longer was
+  learned as Anna's, and might be her colleague's. A voice heard in her lines longer than in any other,
+  and loudest in none, is somebody else's, unless it is likely hers (0.6). When such voices have a
+  twentieth of the speech in her lines, the share that keeps `--with` from naming anybody, nothing is
+  learned.
 - What was learned from this very recording goes to the name typed now, whoever had it: a name mistyped
   or two mixed up are put right by the same command. The sample is told by the recording and the voice.
   Two engines number the speakers of one recording differently.
@@ -95,6 +100,11 @@ Scenario: A person is known by my own name
   When I run tapeback voices learn NOTE "Speaker 2=Ann Smith"
   Then her samples are Ann Smith's, and the next note says so
 
+Scenario: Two people under one name
+  Given I processed a call with --with Ann and without diarization, and her colleague said more there
+  When I run tapeback voices learn NOTE
+  Then no voice is learned, and tapeback says how to make a note that tells them apart
+
 Scenario: The call is named after the person
   Given the recording is called Ann, and so is somebody in it
   When I run tapeback voices learn NOTE "Ann=Ann Smith"
@@ -106,6 +116,10 @@ Scenario: There is a summary
   Then the name is put into the summary too
   And tapeback says how to write it anew: it knows the name only in the form it was typed in
 ```
+
+On 18 recorded calls the rule of two people refuses none of the 13 names in their notes. With the whole
+other side put under one name it takes the 14 calls with one person there, and refuses three of the four
+with two; in the fourth the second person says a word.
 
 Tests: `tests/test_voices_renamed.py`; the bounds, `tests/test_voice_lessons.py` and
 `tests/test_voice_learning.py`; what happens to the note and the profiles meanwhile,

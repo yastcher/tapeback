@@ -14,8 +14,9 @@ from dataclasses import dataclass, replace
 from tapeback._speaker_name import is_room_label
 from tapeback.formatter import FRONT_MATTER, SPEAKER_LINE, TRANSCRIPT_TITLE
 from tapeback.models import Diarization, DiarizationSegment, VoiceProfile, VoiceSample
-from tapeback.speaker_merge import voice_pieces
+from tapeback.speaker_merge import MINOR_SPEECH_SHARE, voice_pieces
 from tapeback.voice_profiles import (
+    LIKELY_SIMILARITY,
     PERSON_MARGIN,
     PERSON_SIMILARITY,
     UNLIKE_SIMILARITY,
@@ -28,6 +29,7 @@ LEARN_MAJORITY = 0.5
 # A voice is worth remembering when it is made of this much of its owner's speech: a sample made
 # of scraps once gave a stranger a known person's name.
 LEARN_SECONDS = 15.0
+SOMEBODY_ELSE = "somebody else speaks in their lines too, and has none of their own"
 # The note's recording, as formatter writes it: `audio: "[[attachments/audio/x.wav]]"`.
 _AUDIO_FIELD = re.compile(r'^audio: "\[\[(.+)\]\]"$', re.MULTILINE)
 
@@ -80,13 +82,16 @@ def voices_of_labels(
     names: Mapping[str, str],
     there: Diarization,
     echoes: Container[str] = (),
+    ours: Container[str] = (),
 ) -> tuple[dict[str, str], dict[str, str]]:
     """Whose voice each label with a name is: the one heard most in its lines, by LEARN_MAJORITY of
     the speech there, and no other name's. The voice that the lines of somebody without a name hear
-    most, and for longer, is theirs. Returns (label -> the diarizer's speaker, label -> why not)."""
+    most, and for longer, is theirs. And of two people under one name nobody can tell whose it is.
+    `ours` are the labels of the user's side. Returns (label -> the diarizer's speaker, label -> why
+    not)."""
     turns = [turn for turn in there.segments if turn.speaker not in echoes]
     heard = {label: _heard(lines, turns) for label, lines in spans.items()}
-    loudest = {label: max(h, key=h.__getitem__) for label, h in heard.items() if h}
+    loudest = {k: max(h, key=h.__getitem__) for k, h in heard.items() if h and k not in ours}
     unnamed = [label for label in loudest if label not in names]
     found: dict[str, str] = {}
     missed: dict[str, str] = {}
@@ -100,6 +105,8 @@ def voices_of_labels(
             (o for o in unnamed if loudest[o] == speaker and heard[o][speaker] >= h[speaker]), None
         ):
             missed[label] = f"the voice in their lines is heard longer in {owner}'s"
+        elif _strangers_share(label, heard, loudest, there.voices) >= MINOR_SPEECH_SHARE:
+            missed[label] = SOMEBODY_ELSE
         else:
             found[label] = speaker
     shared = [
@@ -111,6 +118,27 @@ def voices_of_labels(
         missed[label] = "their lines are the same voice as another name's"
         del found[label]
     return found, missed
+
+
+def _strangers_share(
+    label: str,
+    heard: Mapping[str, Mapping[str, float]],
+    loudest: Mapping[str, str],
+    voices: Mapping[str, tuple[float, ...]],
+) -> float:
+    """How much of the speech in a label's lines is of voices that have no lines of their own in
+    the note, and are not likely one person's with the loudest here. Where it was made without
+    telling the speakers apart, a whole side stands under one name."""
+    here, mine = heard[label], voices[loudest[label]]
+    at_home = {speaker for other, speaker in loudest.items() if other != label}
+    strangers = [
+        seconds
+        for speaker, seconds in here.items()
+        if speaker not in {loudest[label], *at_home}
+        and seconds >= max(h.get(speaker, 0.0) for h in heard.values())
+        and not (speaker in voices and closeness(mine, [voices[speaker]]) >= LIKELY_SIMILARITY)
+    ]
+    return sum(strangers) / sum(here.values())
 
 
 def _heard(lines: Lines, turns: list[DiarizationSegment]) -> defaultdict[str, float]:
@@ -169,10 +197,11 @@ def names_that_hold(
 
 @dataclass(frozen=True)
 class Refusal:
-    """Why a voice is not learned under a name, and by whose name it is known, if that is why."""
+    """Why a voice is not learned under a name."""
 
     why: str
-    known_as: str | None = None
+    known_as: str | None = None  # the name it is known by, if that is why
+    two_there: bool = False  # people under the name
 
 
 @dataclass(frozen=True)
@@ -195,13 +224,17 @@ def hear(
     """Whose voice each label with a name is, and which of the names typed the note can take.
     `own` are the labels of the user's side."""
     spans = note_speakers(markdown, max((turn.end for turn in there.segments), default=0.0))
-    theirs = {k: v for k, v in spans.items() if k not in own and not is_room_label(k)}
-    found, missed = voices_of_labels(theirs, names, there, echoes)
+    ours = {label for label in spans if label in own or is_room_label(label)}
+    found, missed = voices_of_labels(spans, names, there, echoes, ours)
     held = names_that_hold(typed, {label: there.voices[who] for label, who in found.items()})
     found = {label: who for label, who in found.items() if label not in typed or label in held}
     # A voice is made of every turn there was, the echo's among them.
     speakers, scraps = worth_learning(found, there.segments)
-    return Heard(speakers, {label: Refusal(why) for label, why in (missed | scraps).items()}, held)
+    refused = {
+        label: Refusal(why, two_there=why == SOMEBODY_ELSE)
+        for label, why in (missed | scraps).items()
+    }
+    return Heard(speakers, refused, held)
 
 
 @dataclass(frozen=True)
