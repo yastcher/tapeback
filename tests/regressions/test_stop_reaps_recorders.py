@@ -148,6 +148,22 @@ def test_stop_leaves_alone_a_process_that_took_a_dead_recorders_pid(
         os.waitpid(stranger, 0)
 
 
+def test_a_recorder_noted_by_an_earlier_version_is_ended(tmp_path):
+    """It noted when a recorder was started and not on which boot. After an upgrade the stop said
+    that the recording was over, and the microphone was recorded on."""
+    pids = [_start_recording_into(tmp_path / f"{side}.wav") for side in ("monitor", "mic")]
+    recorder = Recorder(state_dir=tmp_path)
+    _session(recorder, tmp_path, *pids)
+    session = json.loads(recorder.session_file.read_text())
+    for side, pid in zip(("monitor", "mic"), pids, strict=True):
+        session["takes"][side][0]["born"] = (born(pid) or "").rpartition(":")[2]
+    recorder.session_file.write_text(json.dumps(session))
+
+    recorder.stop()
+
+    assert [process_state(pid) for pid in pids] == [None, None]
+
+
 def test_a_process_whose_name_is_cut_short_in_a_letter_is_one_like_any_other(tmp_path):
     """The kernel keeps 15 bytes of a name, and any program may have a dead recorder's pid: the
     stop failed on it, and there was no note for as long as that program ran."""

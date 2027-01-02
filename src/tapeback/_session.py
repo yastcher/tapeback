@@ -327,6 +327,13 @@ def born(pid: int) -> str | None:
     return f"{_boot_id()}:{fields[22 - 3]}" if fields and fields[0] != "Z" else None
 
 
+def is_still(pid: int, noted: str | None) -> bool:
+    """Whether the process of this pid is the one whose `born` was noted. Earlier versions noted
+    the time alone, without the boot."""
+    now = born(pid)
+    return now is not None and noted in (now, now.rpartition(":")[2])
+
+
 def _boot_id() -> str:
     try:
         return Path("/proc/sys/kernel/random/boot_id").read_text().strip()
@@ -398,8 +405,7 @@ def recorder_runs(take: Take) -> bool:
     its pid may be another program's by then. Its command line does not tell: for a moment it is
     that of whoever spawned it, and then none until parecord is loaded."""
     if "born" in take:
-        now = born(take["pid"])
-        return now is not None and now == take["born"]
+        return is_still(take["pid"], take["born"])
     try:
         argv = Path(f"/proc/{take['pid']}/cmdline").read_bytes().split(b"\0")
     except OSError:

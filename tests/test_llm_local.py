@@ -292,13 +292,17 @@ def test_a_server_deaf_to_sigterm_is_killed(tmp_vault, fake_llama_server, monkey
     assert _gone(start["pid"])
 
 
+@pytest.mark.parametrize("version", ["this one", "0.12.0"])
 def test_a_server_left_by_a_crashed_run_is_stopped_before_the_next_one(
-    tmp_vault, fake_llama_server
+    tmp_vault, fake_llama_server, version
 ):
     crash = [sys.executable, "-c", CRASH_WHILE_SERVING, str(tmp_vault)]
     subprocess.run([*crash, str(fake_llama_server.binary), str(fake_llama_server.model)])
     [orphan] = fake_llama_server.starts()
     assert process_state(orphan["pid"]) in ("R", "S")
+    if version == "0.12.0":  # it noted when the server was started and not on which boot
+        noted = default_state_dir() / "llama-server" / "pid"
+        noted.write_text(f"{orphan['pid']} {noted.read_text().rpartition(':')[2]}")
 
     summarize(TRANSCRIPT, _settings(tmp_vault, fake_llama_server))
 

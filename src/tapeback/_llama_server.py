@@ -26,7 +26,7 @@ import click
 
 from tapeback._gpu import get_free_vram_mib, wait_for_clamp_release
 from tapeback._models import PinnedModel, pinned_file
-from tapeback._session import born
+from tapeback._session import born, is_still
 from tapeback.recorder import default_state_dir, ensure_private_dir
 from tapeback.settings import Settings
 
@@ -273,7 +273,7 @@ def _reap_orphan(pid_file: Path) -> None:
         pid = int(pid_text)
     except (FileNotFoundError, ValueError):
         return
-    if born(pid) == started:
+    if is_still(pid, started):
         click.echo(f"Stopping a llama-server an earlier run left behind (pid {pid}).", err=True)
         _kill(pid)
     pid_file.unlink(missing_ok=True)
