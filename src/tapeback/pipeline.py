@@ -30,6 +30,7 @@ from tapeback.audio import (
     filter_monitor_segments,
     gate_wav_inactive,
     get_channel_count,
+    in_16_bits,
     split_channels_16k,
 )
 from tapeback.channel import identify_user_speaker, load_stereo_channels, times_louder
@@ -93,8 +94,10 @@ def process_file(
         make_folders(settings)
         if is_stereo(audio_path):
             report("Stereo file detected, using dual-channel pipeline...")
+            with interrupts_let_in():
+                both = in_16_bits(audio_path, tmp_dir)
             transcript = process_stereo_file(
-                audio_path, tmp_dir, settings, diarize=diarize, on_status=report
+                both, tmp_dir, settings, diarize=diarize, on_status=report
             )
         else:
             transcript = process_mono_file(
@@ -380,9 +383,10 @@ def voices_of_recording(
     with _working_folder() as tmp_dir:
         _mic_16k, monitor_16k = split_channels_16k(recording, tmp_dir)
         found = _diarize(settings, monitor_16k, on_status)
-    if not is_stereo(recording):
-        return found, set()
-    return found, likely_echoes(found.segments, _louder(*load_stereo_channels(recording)))
+        if not is_stereo(recording):
+            return found, set()
+        both = load_stereo_channels(in_16_bits(recording, tmp_dir))
+    return found, likely_echoes(found.segments, _louder(*both))
 
 
 def _louder(channel: np.ndarray, than: np.ndarray, sample_rate: int) -> Louder:

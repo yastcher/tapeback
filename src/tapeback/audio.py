@@ -1,3 +1,4 @@
+import contextlib
 import os
 import re
 import shutil
@@ -24,6 +25,8 @@ from tapeback.channel import (
 from tapeback.models import Segment
 
 _MAX_ERROR_CHARS = 500
+# A WAV says what it holds at its beginning; some programs put their own notes before that.
+_WAV_HEAD_BYTES = 4096
 # Whose complaint it is, and an address in memory: `[in#0 @ 0x55dfaf4abd80] `.
 _FFMPEG_PART = re.compile(r"^\[[^\]]* @ 0x[0-9a-f]+\] ")
 
@@ -138,9 +141,28 @@ def split_channels_16k(stereo_wav: Path, output_dir: Path) -> tuple[Path, Path]:
 
 
 def get_channel_count(audio_path: Path) -> int:
-    """Return the number of channels in a WAV file."""
-    with wave.open(str(audio_path), "rb") as wf:
-        return wf.getnchannels()
+    """Return the number of channels in a WAV file, one of numbers with a fraction too, which the
+    wave module does not open. Raises ValueError for any other file."""
+    with audio_path.open("rb") as file:
+        head = file.read(_WAV_HEAD_BYTES)
+    about = head.find(b"fmt ")
+    if head[:4] != b"RIFF" or about < 0:
+        raise ValueError(f"{audio_path.name} is not a WAV file")
+    return int.from_bytes(head[about + 10 : about + 12], "little")
+
+
+def in_16_bits(stereo_wav: Path, folder: Path) -> Path:
+    """The file, or a copy of it: recorders and sound editors save 24 bits a sample and 32 too."""
+    with contextlib.suppress(wave.Error), wave.open(str(stereo_wav), "rb") as wf:
+        if wf.getsampwidth() == const.BYTES_PER_SAMPLE:
+            return stereo_wav
+    copy = folder / const.FILE_STEREO
+    _ffmpeg(
+        f"convert {stereo_wav.name}",
+        ["-i", str(stereo_wav), "-c:a", "pcm_s16le", str(copy)],
+        {stereo_wav: stereo_wav.name, copy: "stereo output"},
+    )
+    return copy
 
 
 def convert_to_mono16k(input_file: Path, output_dir: Path) -> Path:
