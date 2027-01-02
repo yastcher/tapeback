@@ -70,20 +70,18 @@ def learn(note: Path, renames: tuple[str, ...]) -> None:
     speakers in the note first and give the note alone. Several at once learn in one go.
     The note's recording is diarized again, about as long as its diarization took.
     """
+    from tapeback._learning import (
+        add_samples,
+        note_recording,
+        note_speakers,
+        rename_speakers,
+        voices_to_learn,
+    )
     from tapeback.diarizer import SpeakersUnknown
     from tapeback.models import VoiceSample
     from tapeback.pipeline import voices_of_recording
     from tapeback.vault import read_note, rewrite_note
-    from tapeback.voice_profiles import (
-        add_samples,
-        load_profiles,
-        note_recording,
-        note_speakers,
-        profiles_to_change,
-        rename_speakers,
-        save_profiles,
-        voices_to_learn,
-    )
+    from tapeback.voice_profiles import load_profiles, profiles_to_change, save_profiles
 
     settings = get_settings()
     own = [const.SPEAKER_YOU, settings.your_name]

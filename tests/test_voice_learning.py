@@ -4,17 +4,17 @@ and keeping it in the profiles. The names and the notes are made up."""
 import numpy as np
 import pytest
 
-from tapeback import voice_profiles
-from tapeback.models import DiarizationSegment, VoiceProfile, VoiceSample
-from tapeback.voice_profiles import (
+from tapeback import _learning
+from tapeback._learning import (
     add_samples,
-    forget,
     note_recording,
     note_speakers,
     rename_speakers,
     voices_for_names,
     worth_learning,
 )
+from tapeback.models import DiarizationSegment, VoiceProfile, VoiceSample
+from tapeback.voice_profiles import forget
 
 A = (1.0, 0.0, 0.0)
 B = (0.0, 1.0, 0.0)
@@ -100,9 +100,7 @@ def test_a_name_takes_the_voice_heard_most_in_their_lines():
 @pytest.mark.parametrize(("nudge", "learned"), [(0, True), (1, False)], ids=["at", "above"])
 def test_a_name_is_learned_from_the_majority_share(monkeypatch, nudge, learned):
     share = 6.0 / 10.0  # SPEAKER_00's share of the speech heard in Ann's lines
-    monkeypatch.setattr(
-        voice_profiles, "LEARN_MAJORITY", np.nextafter(share, 2) if nudge else share
-    )
+    monkeypatch.setattr(_learning, "LEARN_MAJORITY", np.nextafter(share, 2) if nudge else share)
 
     found, _ = voices_for_names(
         {"Ann": [(0.0, 10.0)]},
