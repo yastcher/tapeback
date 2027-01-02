@@ -345,12 +345,25 @@ tapeback voices learn ~/tapeback/meetings/2026-11-26_20-00-00.md "Speaker 2=Anna
 The note says Anna and Boris from then on, and their voices are kept. You can also rename
 remote speakers in the note yourself and give the note alone. Do not use renamed room
 speakers for learning: it uses the system audio. Known voices gain a sample, which helps
-when someone's microphone changes. A voice nothing like the one known by that name is not
-learned: two people of one name need two names, and Ann and ann are one name. The system audio
-is diarized again, and a voice takes 15 seconds of the person's own speech with nobody talking
-over it, replies under two seconds not counted.
-`tapeback voices list` shows who is known, and `tapeback voices forget
-Anna` deletes a voice.
+when someone's microphone changes. The system audio is diarized again, and a voice takes 15
+seconds of the person's own speech with nobody talking over it, replies under two seconds not
+counted.
+
+The same command puts a name right, and what was kept of the voice goes along:
+
+```bash
+tapeback voices learn <note> "Ana=Anna"                 # a slip
+tapeback voices learn <note> "Anna=Boris" "Boris=Anna"  # the two were mixed up
+tapeback voices learn <note> "Anna=Anna Smith"          # somebody you know goes by another name
+```
+
+A voice is not learned under a name when it is nothing like the one known by it, or is known by
+another: `"Speaker 1=Boris"` does not make Anna's voice Boris's, and the output says how to go on.
+Two people of one name need two names: when Anna is in the note already, nobody else there becomes
+Anna. Ann and ann are one name. In a summary the names are replaced too, in the form you typed them:
+after a name has changed for another, `tapeback summarize <note>` writes it anew.
+
+`tapeback voices list` shows who is known, and `tapeback voices forget Anna` deletes a voice.
 
 Only the system-audio pass of the stereo pipeline matches names. Room and mono speakers,
 a remote STT model's own speakers and live notes do not match profiles. A voice profile

@@ -23,6 +23,9 @@ ENGINE_LINE_PAUSE_SECONDS = 2.0
 # its hours, minutes, seconds and speaker, for the code that reads a note back.
 ROOM_SPEAKERS_FIELD = "room_speakers: true"
 SPEAKER_LINE = re.compile(r"^\[(\d{2}):(\d{2}):(\d{2})\] \*\*([^*\n]+):\*\* ", re.MULTILINE)
+# What stands above the transcript: the front matter, then a summary if there is one, and the title.
+FRONT_MATTER = re.compile(r"\A---\n(.*?)^---\n", re.MULTILINE | re.DOTALL)
+TRANSCRIPT_TITLE = re.compile(r"^# Meeting .+", re.MULTILINE)
 # The notice with the command that runs a recording again, as format_markdown writes it.
 RUN_AGAIN = re.compile(
     r"^> \[!warning\] .* To try again, run `.*` in the vault.*\n\n", re.MULTILINE

@@ -1,25 +1,37 @@
-"""Whose voice each name of a note is, and what the voice profiles learn of it (ADR-021)."""
+"""Whose voice each name of a note is, and what the voice profiles learn of it (ADR-021).
+
+The labels of a note tell its speakers apart, and the names typed for them may not: two people can
+be given one name, or each other's. So a voice is found for every label of the note as it stands,
+and only then are the names put in.
+"""
 
 import re
 import uuid
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Container, Iterable, Mapping
-from dataclasses import replace
+from dataclasses import dataclass, replace
 
 from tapeback._speaker_name import is_room_label
-from tapeback.formatter import SPEAKER_LINE
+from tapeback.formatter import FRONT_MATTER, SPEAKER_LINE, TRANSCRIPT_TITLE
 from tapeback.models import Diarization, DiarizationSegment, VoiceProfile, VoiceSample
 from tapeback.speaker_merge import voice_pieces
-from tapeback.voice_profiles import is_unlike
+from tapeback.voice_profiles import (
+    PERSON_MARGIN,
+    PERSON_SIMILARITY,
+    UNLIKE_SIMILARITY,
+    closeness,
+)
 
-# A name is learned from the voice heard most in their lines, when it holds at least
-# this share of the speech heard there; below it, the lines are as much someone else's.
+# A label's voice is the one heard most in its lines, when it holds at least this share of the
+# speech heard there; below it, the lines are as much someone else's.
 LEARN_MAJORITY = 0.5
 # A voice is worth remembering when it is made of this much of its owner's speech: a sample made
 # of scraps once gave a stranger a known person's name.
 LEARN_SECONDS = 15.0
 # The note's recording, as formatter writes it: `audio: "[[attachments/audio/x.wav]]"`.
 _AUDIO_FIELD = re.compile(r'^audio: "\[\[(.+)\]\]"$', re.MULTILINE)
+
+type Lines = list[tuple[float, float]]
 
 
 def note_recording(markdown: str) -> str | None:
@@ -28,14 +40,14 @@ def note_recording(markdown: str) -> str | None:
     return match[1] if match else None
 
 
-def note_speakers(markdown: str, end: float) -> dict[str, list[tuple[float, float]]]:
+def note_speakers(markdown: str, end: float) -> dict[str, Lines]:
     """Each speaker label of a note's transcript and the spans of its lines: from a line's
     timecode to the next line's, the last one to `end`."""
     lines = [
         (float(int(h) * 3600 + int(m) * 60 + int(s)), label)
         for h, m, s, label in SPEAKER_LINE.findall(markdown)
     ]
-    spans: dict[str, list[tuple[float, float]]] = defaultdict(list)
+    spans: dict[str, Lines] = defaultdict(list)
     for i, (start, label) in enumerate(lines):
         stop = lines[i + 1][0] if i + 1 < len(lines) else end
         if stop > start:
@@ -43,89 +55,65 @@ def note_speakers(markdown: str, end: float) -> dict[str, list[tuple[float, floa
     return dict(spans)
 
 
-def rename_speakers(markdown: str, renames: Mapping[str, str]) -> str:
-    """The note with each label of renames replaced by its name, wherever the label stands
-    whole: the transcript's lines, the action items' assignees, the brief."""
-    for label, name in renames.items():
-        whole = re.compile(rf"(?<!\w){re.escape(label)}(?!\w)")
-        # A function, not a template: a name is put in as it is, backslashes and all.
-        markdown = whole.sub(lambda _match, name=name: name, markdown)
-    return markdown
-
-
-def voices_to_learn(
-    markdown: str,
-    there: Diarization,
-    echoes: Container[str],
-    own: list[str],
-    names: Container[str],
-) -> tuple[dict[str, str], dict[str, str]]:
-    """The people a note names whose voices its recording gives to remember: (name -> the
-    diarizer's label, name -> why not theirs). `own` are the names of the user's side, `names` the
-    people among the rest."""
-    end = max((turn.end for turn in there.segments), default=0.0)
-    lines = {
-        label: spans
-        for label, spans in note_speakers(markdown, end).items()
-        if not is_room_label(label) and label not in own
-    }
-    named = {label for label in lines if label in names}
-    heard, missed = voices_for_names(
-        {label: lines[label] for label in named},
-        [turn for turn in there.segments if turn.speaker not in echoes],
-        there.voices,
-        others={label: lines[label] for label in lines.keys() - named},
+def rename_speakers(markdown: str, names: Mapping[str, str]) -> str:
+    """The note with a name in the place of each of these labels, all at once: on the lines of the
+    transcript as who speaks, and above them, in the summary, wherever it stands whole. The front
+    matter, the title and the command that runs the recording again are about the recording."""
+    if not names:
+        return markdown
+    front = FRONT_MATTER.match(markdown)
+    start = front.end() if front else 0
+    title = TRANSCRIPT_TITLE.search(markdown, start)
+    end = title.start() if title else len(markdown)
+    # The longest first: Ann Smith is not Ann.
+    labels = "|".join(re.escape(label) for label in sorted(names, key=lambda n: -len(n)))
+    whole = re.compile(rf"(?<!\w)(?:{labels})(?!\w)")
+    lines = SPEAKER_LINE.sub(
+        lambda line: line[0].replace(f"**{line[4]}:**", f"**{names.get(line[4], line[4])}:**"),
+        markdown[end:],
     )
-    # A voice is made of every turn there was, the echo's among them.
-    found, scraps = worth_learning(heard, there.segments)
-    for name in [n for n, label in found.items() if is_unlike(n, there.voices[label])]:
-        del found[name]
-        missed[name] = (
-            "their voice is nothing like the one known by that name. Give another person another "
-            "name; if the voice known is the wrong one, `tapeback voices forget` it first"
-        )
-    return found, missed | scraps
+    return markdown[:start] + whole.sub(lambda m: names[m[0]], markdown[start:end]) + lines
 
 
-def voices_for_names(
-    spans: Mapping[str, list[tuple[float, float]]],
-    turns: Iterable[DiarizationSegment],
-    voices: Mapping[str, tuple[float, ...]],
-    *,
-    others: Mapping[str, list[tuple[float, float]]] | None = None,
+def voices_of_labels(
+    spans: Mapping[str, Lines],
+    names: Mapping[str, str],
+    there: Diarization,
+    echoes: Container[str] = (),
 ) -> tuple[dict[str, str], dict[str, str]]:
-    """Each name's speaker in a diarization of the note's recording: the one heard most in
-    the name's lines, by LEARN_MAJORITY of the speech there, with a voice, and no other
-    name's. `others` are the lines of the speakers the note has no name for, and the voice one
-    of them hears most, and for longer, is theirs. Returns (name -> the diarizer's label,
-    name -> why it was not found)."""
-    turns = list(turns)
-    theirs = [(speaker, _heard(lines, turns)) for speaker, lines in (others or {}).items()]
+    """Whose voice each label with a name is: the one heard most in its lines, by LEARN_MAJORITY of
+    the speech there, and no other name's. The voice that the lines of somebody without a name hear
+    most, and for longer, is theirs. Returns (label -> the diarizer's speaker, label -> why not)."""
+    turns = [turn for turn in there.segments if turn.speaker not in echoes]
+    heard = {label: _heard(lines, turns) for label, lines in spans.items()}
+    loudest = {label: max(h, key=h.__getitem__) for label, h in heard.items() if h}
+    unnamed = [label for label in loudest if label not in names]
     found: dict[str, str] = {}
     missed: dict[str, str] = {}
-    for name, lines in spans.items():
-        heard = _heard(lines, turns)
-        label = max(heard, key=heard.__getitem__, default=None)
-        if label is None or heard[label] < LEARN_MAJORITY * sum(heard.values()):
-            missed[name] = "no one voice holds most of their lines"
-        elif label not in voices:
-            missed[name] = "they spoke too little by themselves for a voice"
+    for label in names:
+        speaker, h = loudest.get(label), heard.get(label, {})
+        if speaker is None or h[speaker] < LEARN_MAJORITY * sum(h.values()):
+            missed[label] = "no one voice holds most of their lines"
+        elif speaker not in there.voices:
+            missed[label] = "they spoke too little by themselves for a voice"
         elif owner := next(
-            (who for who, h in theirs if heard[label] <= h[label] == max(h.values())), None
+            (o for o in unnamed if loudest[o] == speaker and heard[o][speaker] >= h[speaker]), None
         ):
-            missed[name] = f"the voice in their lines is heard longer in {owner}'s"
+            missed[label] = f"the voice in their lines is heard longer in {owner}'s"
         else:
-            found[name] = label
-    labels = list(found.values())
-    for name in [name for name, label in found.items() if labels.count(label) > 1]:
-        missed[name] = "their lines are the same voice as another name's"
-        del found[name]
+            found[label] = speaker
+    shared = [
+        label
+        for label, speaker in found.items()
+        if any(s == speaker and names[other] != names[label] for other, s in found.items())
+    ]
+    for label in shared:
+        missed[label] = "their lines are the same voice as another name's"
+        del found[label]
     return found, missed
 
 
-def _heard(
-    lines: list[tuple[float, float]], turns: list[DiarizationSegment]
-) -> defaultdict[str, float]:
+def _heard(lines: Lines, turns: list[DiarizationSegment]) -> defaultdict[str, float]:
     """For how long each speaker is heard within the lines."""
     heard: defaultdict[str, float] = defaultdict(float)
     for start, stop in lines:
@@ -139,37 +127,210 @@ def _heard(
 def worth_learning(
     found: Mapping[str, str], turns: Iterable[DiarizationSegment]
 ) -> tuple[dict[str, str], dict[str, str]]:
-    """The names found whose voice is made of enough speech to remember: (name -> the
-    diarizer's label, name -> why it is not)."""
+    """The labels whose voice is made of enough speech to remember: (label -> the diarizer's
+    speaker, label -> why it is not)."""
     turns = list(turns)
     learned: dict[str, str] = {}
     scraps: dict[str, str] = {}
-    for name, label in found.items():
-        seconds = sum(length for _, length in voice_pieces(turns, label))
+    for label, speaker in found.items():
+        seconds = sum(length for _, length in voice_pieces(turns, speaker))
         if seconds < LEARN_SECONDS:
-            scraps[name] = (
+            scraps[label] = (
                 f"their voice is made of {int(seconds)} s of speech with nobody else talking, "
                 f"and a voice to remember takes {LEARN_SECONDS:.0f}"
             )
         else:
-            learned[name] = label
+            learned[label] = speaker
     return learned, scraps
 
 
-def add_samples(
-    profiles: list[VoiceProfile], samples: Mapping[str, VoiceSample]
-) -> list[VoiceProfile]:
-    """The profiles with each name's sample kept: a new name makes a new profile, and a
-    sample of a session and label already kept replaces the old one."""
-    out = list(profiles)
-    for name, sample in samples.items():
-        index = next(
-            (i for i, profile in enumerate(out) if profile.name.casefold() == name.casefold()), None
+def names_that_hold(
+    typed: Mapping[str, str], voices: Mapping[str, tuple[float, ...]]
+) -> dict[str, str]:
+    """The names typed for the labels of a note, but for those that another voice there, nothing
+    like this one, goes by: two people would be one in it. `voices` are the labels', as far as they
+    are known."""
+    held = dict(typed)
+    while clashes := [
+        label
+        for label in held
+        if label in voices
+        and any(
+            held.get(other, other) == held[label]
+            and closeness(voices[label], [voice]) < UNLIKE_SIMILARITY
+            for other, voice in voices.items()
+            if other != label
         )
-        if index is None:
-            out.append(VoiceProfile(id=str(uuid.uuid4()), name=name, samples=(sample,)))
-            continue
-        same = (sample.session, sample.speaker)
-        kept = tuple(s for s in out[index].samples if (s.session, s.speaker) != same)
-        out[index] = replace(out[index], samples=(*kept, sample))
-    return out
+    ]:
+        for label in clashes:
+            del held[label]
+    return held
+
+
+@dataclass(frozen=True)
+class Refusal:
+    """Why a voice is not learned under a name, and by whose name it is known, if that is why."""
+
+    why: str
+    known_as: str | None = None
+
+
+@dataclass(frozen=True)
+class Heard:
+    """What the labels of a note are in its recording."""
+
+    speakers: dict[str, str]  # label -> the diarizer's speaker, whose voice is to be learned
+    missed: dict[str, Refusal]  # by label
+    held: dict[str, str]  # label -> the name typed for it, when the note can take it
+
+
+def hear(
+    markdown: str,
+    names: Mapping[str, str],
+    typed: Mapping[str, str],
+    there: Diarization,
+    echoes: Container[str],
+    own: Container[str],
+) -> Heard:
+    """Whose voice each label with a name is, and which of the names typed the note can take.
+    `own` are the labels of the user's side."""
+    spans = note_speakers(markdown, max((turn.end for turn in there.segments), default=0.0))
+    theirs = {k: v for k, v in spans.items() if k not in own and not is_room_label(k)}
+    found, missed = voices_of_labels(theirs, names, there, echoes)
+    held = names_that_hold(typed, {label: there.voices[who] for label, who in found.items()})
+    found = {label: who for label, who in found.items() if label not in typed or label in held}
+    # A voice is made of every turn there was, the echo's among them.
+    speakers, scraps = worth_learning(found, there.segments)
+    return Heard(speakers, {label: Refusal(why) for label, why in (missed | scraps).items()}, held)
+
+
+@dataclass(frozen=True)
+class Lesson:
+    """The profiles with the voices of a recording learned, and what there is to tell of it."""
+
+    profiles: list[VoiceProfile]
+    missed: dict[str, Refusal]  # by label
+    taken: Counter[tuple[str, str]]  # whose samples went to whom -> how many
+
+
+@dataclass(frozen=True)
+class _Kept:
+    """A sample the profiles hold: whose it was, and whose it is when the lesson is over."""
+
+    sample: VoiceSample
+    was: str
+    now: str
+
+
+def teach(
+    known: list[VoiceProfile],
+    heard: Mapping[str, VoiceSample],
+    names: Mapping[str, str],
+    asked: Container[str],
+    own: Iterable[str] = (),
+) -> Lesson:
+    """Keep the voice of each label under its name, in the place of what that person had from the
+    same recording. The labels `asked` for take along what others had of their voice
+    (`_shared_out`). `own` are the names of the user's side."""
+    mine = {name.casefold() for name in own}
+    missed: dict[str, Refusal] = {}
+    while True:
+        taught = {label: sample for label, sample in heard.items() if label not in missed}
+        kept = _shared_out(known, taught, names, asked, mine)
+        calls = {(names[label].casefold(), sample.session) for label, sample in taught.items()}
+        left = [k for k in kept if (k.now.casefold(), k.sample.session) not in calls]
+        refused = {
+            label: why
+            for label, sample in taught.items()
+            if (why := _why_not(sample, names[label], left))
+        }
+        if not refused:
+            break
+        # What a refused name would have taken stays where it was, and the rest are asked again.
+        missed |= refused
+    samples = [(k.now, k.sample) for k in left] + [(names[k], v) for k, v in taught.items()]
+    taken = Counter((k.was, k.now) for k in kept if not _same(k.was, k.now))
+    return Lesson(_profiles(known, samples), missed, taken)
+
+
+def _shared_out(
+    known: list[VoiceProfile],
+    taught: Mapping[str, VoiceSample],
+    names: Mapping[str, str],
+    asked: Container[str],
+    own: Container[str],
+) -> list[_Kept]:
+    """Every sample the profiles hold, with whose it is now. A label asked for takes what anybody
+    had of its voice from this very recording; and from whom the note means by it, when the voice
+    is theirs, all they had but for what is somebody else's."""
+    kept = []
+    for profile in known:
+        # Nobody else goes by such a name in a note, so the note cannot say whom it means.
+        nameless = is_room_label(profile.name) or profile.name.casefold() in own
+        takers = {label: voice for label, voice in taught.items() if nameless or label in asked}
+        meant = {
+            label
+            for label, voice in takers.items()
+            if (nameless or _same(profile.name, label))
+            and closeness(voice.vector, _vectors(profile.samples)) >= PERSON_SIMILARITY
+        }
+        for sample in profile.samples:
+            alike = {k: closeness(voice.vector, [sample.vector]) for k, voice in takers.items()}
+            takes = [
+                label
+                for label, voice in takers.items()
+                if (alike[label] >= PERSON_SIMILARITY and sample.session == voice.session)
+                or (alike[label] >= UNLIKE_SIMILARITY and label in meant)
+            ]
+            taker = max(takes, key=alike.__getitem__, default=None)
+            now = profile.name if taker is None else names[taker]
+            kept.append(_Kept(sample, profile.name, now))
+    return kept
+
+
+def _same(name: str, other: str) -> bool:
+    """One person: the profiles take a name in other letters for the same one."""
+    return name.casefold() == other.casefold()
+
+
+def _why_not(voice: VoiceSample, name: str, kept: list[_Kept]) -> Refusal | None:
+    """Why a voice is not to be learned under a name while these are the samples kept; None when it
+    is."""
+    theirs: list[_Kept] = []
+    others: defaultdict[str, list[VoiceSample]] = defaultdict(list)
+    for k in kept:
+        if _same(k.now, name):
+            theirs.append(k)
+        else:
+            others[k.now].append(k.sample)
+    own = [k.sample for k in theirs if _same(k.was, name)]
+    if own and closeness(voice.vector, _vectors(own)) < UNLIKE_SIMILARITY:
+        return Refusal(
+            "their voice is nothing like the one known by that name. Give another person another "
+            "name; if the voice known is the wrong one, `tapeback voices forget` it first"
+        )
+    like = {who: closeness(voice.vector, _vectors(samples)) for who, samples in others.items()}
+    nearest = max(like, key=like.__getitem__, default=None)
+    if nearest is None or like[nearest] < PERSON_SIMILARITY:
+        return None
+    known = closeness(voice.vector, [k.sample.vector for k in theirs])
+    if known - like[nearest] >= PERSON_MARGIN:
+        return None
+    return Refusal(f"their voice is the one known as {nearest}", nearest)
+
+
+def _vectors(samples: Iterable[VoiceSample]) -> list[tuple[float, ...]]:
+    return [sample.vector for sample in samples]
+
+
+def _profiles(
+    known: list[VoiceProfile], samples: list[tuple[str, VoiceSample]]
+) -> list[VoiceProfile]:
+    """The profiles of whoever has a sample: a name known keeps its letters, and its place."""
+    people = {profile.name.casefold(): replace(profile, samples=()) for profile in known}
+    for name, sample in samples:
+        new = VoiceProfile(id=str(uuid.uuid4()), name=name, samples=())
+        person = people.setdefault(name.casefold(), new)
+        if sample not in person.samples:
+            people[name.casefold()] = replace(person, samples=(*person.samples, sample))
+    return [person for person in people.values() if person.samples]

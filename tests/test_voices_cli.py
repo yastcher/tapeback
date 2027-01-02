@@ -157,7 +157,9 @@ def test_a_voice_unlike_the_one_known_by_the_name_is_not_learned(
     monkeypatch.setenv("TAPEBACK_HF_TOKEN", "hf_fake")
     _record(runner, FIRST, ANN)
     note = vault_env / "meetings" / f"{FIRST}.md"
-    known = VoiceProfile(id="1", name="Ann", samples=(_sample("past"),))
+    known = VoiceProfile(
+        id="1", name="Ann", samples=(VoiceSample((0.0, 0.0, 1.0), "past", "SPEAKER_00"),)
+    )
     save_profiles([known])
 
     with _pyannote(ANN):

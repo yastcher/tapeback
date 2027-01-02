@@ -220,8 +220,8 @@ def test_room_labels_do_not_collide_with_old_profiles_or_remote_renames(
         assert "it is a room label" in renamed.output
         assert load.call_count == 2
         learned = _run(runner, "voices", "learn", str(_note(vault_env)), "Speaker 1=Ann")
-    assert "Not learned" not in learned.output
-    assert sorted(p.name for p in load_profiles()) == ["Ann", "Room 1"]
+    assert "Nobody is known as Room 1 now." in learned.output
+    assert [(p.name, len(p.samples)) for p in load_profiles()] == [("Ann", 2)]
     assert _transcript(vault_env) == [
         ROOM_1,
         "[00:00:02] **Ann:** Can you hear me?",

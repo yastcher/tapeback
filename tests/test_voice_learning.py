@@ -1,24 +1,24 @@
-"""Learning a voice from a note: reading the note back, finding whose voice each name is,
-and keeping it in the profiles. The names and the notes are made up."""
+"""Learning a voice from a note: reading the note back, finding whose voice each name is, and
+putting the names in. What the profiles make of it: tests/test_voice_lessons.py. The names and the
+notes are made up."""
 
 import numpy as np
 import pytest
 
 from tapeback import _learning
 from tapeback._learning import (
-    add_samples,
     note_recording,
     note_speakers,
     rename_speakers,
-    voices_for_names,
+    voices_of_labels,
     worth_learning,
 )
-from tapeback.models import DiarizationSegment, VoiceProfile, VoiceSample
+from tapeback.formatter import TranscriptMeta, format_markdown
+from tapeback.models import Diarization, DiarizationSegment, Segment, VoiceProfile, VoiceSample
 from tapeback.voice_profiles import forget
 
 A = (1.0, 0.0, 0.0)
 B = (0.0, 1.0, 0.0)
-NEAR_A = (0.95, 0.312, 0.0)  # 0.95 to A: the same person in another call
 
 
 def _profile(name: str, *vectors: tuple[float, ...]) -> VoiceProfile:
@@ -80,18 +80,72 @@ def test_a_speaker_is_renamed_wherever_their_label_stands_whole():
 
 
 def test_a_name_goes_in_as_it_is():
-    assert rename_speakers("**Speaker 1:** hi", {"Speaker 1": r"Ann\1"}) == r"**Ann\1:** hi"
+    line = "# Meeting\n[00:00:00] **Speaker 1:** hi"
+
+    assert rename_speakers(line, {"Speaker 1": r"Ann\1"}) == line.replace("Speaker 1", r"Ann\1")
+    assert rename_speakers("Speaker 1 left", {"Speaker 1": r"Ann\1"}) == r"Ann\1 left"
+
+
+def _call_with(ann: str, boris: str) -> str:
+    """The note of a recording called Ann, which was cut short."""
+    segments = [
+        Segment(0.0, 2.0, "I am Ann, and this is Boris.", speaker=ann),
+        Segment(5.0, 7.0, "Ann Smith, and not Ann.", speaker="Ann Smith"),
+        Segment(9.0, 11.0, "Hello, Ann.", speaker=boris),
+    ]
+    again = "run `tapeback process attachments/audio/Ann.wav --with Ann` in the vault"
+    meta = TranscriptMeta(
+        session_name="Ann",
+        audio_rel_path="attachments/audio/Ann.wav",
+        duration_seconds=11.0,
+        language="en",
+        stt_model="gigaam-v4",
+        run_again=(("Interrupted: this transcript covers only a part of the recording", again),),
+    )
+    return format_markdown(segments, meta)
+
+
+def test_what_is_called_after_a_person_and_what_was_said_stay():
+    """Scenario: the call is named after the person."""
+    assert rename_speakers(_call_with("Ann", "Boris"), {"Ann": "Anya"}) == _call_with(
+        "Anya", "Boris"
+    )
+
+
+def test_two_names_change_places_in_one_go():
+    renamed = rename_speakers(_call_with("Ann", "Boris"), {"Ann": "Boris", "Boris": "Ann"})
+
+    assert renamed == _call_with("Boris", "Ann")
+
+
+def test_a_longer_name_is_not_the_shorter_one_with_something_after_it():
+    summary = "---\n---\n\n## Summary\n\nAnn Smith asked Ann.\n\n---\n\n# Meeting\n"
+
+    renamed = rename_speakers(summary, {"Ann": "Anya", "Ann Smith": "Annie"})
+
+    assert renamed == summary.replace("Ann Smith asked Ann.", "Annie asked Anya.")
 
 
 def _speech(*turns: tuple[str, float, float]) -> list[DiarizationSegment]:
     return [DiarizationSegment(speaker=s, start=a, end=b) for s, a, b in turns]
 
 
+def _voices(spans, *turns, voices=None, unnamed=()):
+    """Whose voices the labels are, all but the unnamed ones people's names."""
+    there = Diarization(
+        _speech(*turns),
+        {"SPEAKER_00": A, "SPEAKER_01": B} if voices is None else voices,
+        "nemotron",
+    )
+    names = {label: label for label in spans if label not in unnamed}
+    return voices_of_labels(spans, names, there)
+
+
 def test_a_name_takes_the_voice_heard_most_in_their_lines():
-    found, missed = voices_for_names(
+    found, missed = _voices(
         {"Ann": [(0.0, 10.0)], "Boris": [(10.0, 20.0)]},
-        _speech(("SPEAKER_00", 0.0, 8.0), ("SPEAKER_01", 8.0, 20.0)),
-        {"SPEAKER_00": A, "SPEAKER_01": B},
+        ("SPEAKER_00", 0.0, 8.0),
+        ("SPEAKER_01", 8.0, 20.0),
     )
 
     assert (found, missed) == ({"Ann": "SPEAKER_00", "Boris": "SPEAKER_01"}, {})
@@ -102,35 +156,29 @@ def test_a_name_is_learned_from_the_majority_share(monkeypatch, nudge, learned):
     share = 6.0 / 10.0  # SPEAKER_00's share of the speech heard in Ann's lines
     monkeypatch.setattr(_learning, "LEARN_MAJORITY", np.nextafter(share, 2) if nudge else share)
 
-    found, _ = voices_for_names(
-        {"Ann": [(0.0, 10.0)]},
-        _speech(("SPEAKER_00", 0.0, 6.0), ("SPEAKER_01", 6.0, 10.0)),
-        {"SPEAKER_00": A, "SPEAKER_01": B},
-    )
+    found, _ = _voices({"Ann": [(0.0, 10.0)]}, ("SPEAKER_00", 0.0, 6.0), ("SPEAKER_01", 6.0, 10.0))
 
     assert found == ({"Ann": "SPEAKER_00"} if learned else {})
 
 
 def test_a_name_whose_lines_hold_no_speech_is_not_learned():
-    found, missed = voices_for_names(
-        {"Ann": [(30.0, 40.0)]}, _speech(("SPEAKER_00", 0.0, 8.0)), {"SPEAKER_00": A}
-    )
+    found, missed = _voices({"Ann": [(30.0, 40.0)]}, ("SPEAKER_00", 0.0, 8.0))
 
     assert (found, missed) == ({}, {"Ann": "no one voice holds most of their lines"})
 
 
 def test_a_speaker_without_a_voice_is_not_learned():
-    found, missed = voices_for_names({"Ann": [(0.0, 10.0)]}, _speech(("SPEAKER_00", 0.0, 10.0)), {})
+    found, missed = _voices({"Ann": [(0.0, 10.0)]}, ("SPEAKER_00", 0.0, 10.0), voices={})
 
     assert (found, missed) == ({}, {"Ann": "they spoke too little by themselves for a voice"})
 
 
 def test_two_names_on_one_voice_learn_neither():
     """The note says two people where the diarization heard one: no telling which."""
-    found, missed = voices_for_names(
+    found, missed = _voices(
         {"Ann": [(0.0, 10.0)], "Boris": [(10.0, 20.0)], "Cleo": [(20.0, 30.0)]},
-        _speech(("SPEAKER_00", 0.0, 20.0), ("SPEAKER_01", 20.0, 30.0)),
-        {"SPEAKER_00": A, "SPEAKER_01": B},
+        ("SPEAKER_00", 0.0, 20.0),
+        ("SPEAKER_01", 20.0, 30.0),
     )
 
     assert found == {"Cleo": "SPEAKER_01"}
@@ -140,16 +188,28 @@ def test_two_names_on_one_voice_learn_neither():
     }
 
 
+def test_one_person_under_two_labels_is_learned_from_both():
+    """The note's diarizer heard Ann as two, and today's as one."""
+    there = Diarization(_speech(("SPEAKER_00", 0.0, 20.0)), {"SPEAKER_00": A}, "nemotron")
+
+    found, missed = voices_of_labels(
+        {"Speaker 1": [(0.0, 10.0)], "Speaker 2": [(10.0, 20.0)]},
+        {"Speaker 1": "Ann", "Speaker 2": "Ann"},
+        there,
+    )
+
+    assert (found, missed) == ({"Speaker 1": "SPEAKER_00", "Speaker 2": "SPEAKER_00"}, {})
+
+
 @pytest.mark.parametrize(("elsewhere", "learned"), [(9.9, True), (10.0, False), (10.1, False)])
 def test_a_voice_belongs_to_the_lines_it_is_heard_longest_in(elsewhere, learned):
     """Speaker 1 has no name yet, and the voice may be theirs."""
     end = 10.0 + elsewhere
 
-    found, missed = voices_for_names(
-        {"Ann": [(0.0, 10.0)]},
-        _speech(("SPEAKER_00", 0.0, end)),
-        {"SPEAKER_00": A},
-        others={"Speaker 1": [(10.0, end)]},
+    found, missed = _voices(
+        {"Ann": [(0.0, 10.0)], "Speaker 1": [(10.0, end)]},
+        ("SPEAKER_00", 0.0, end),
+        unnamed=["Speaker 1"],
     )
 
     assert found == ({"Ann": "SPEAKER_00"} if learned else {})
@@ -160,11 +220,11 @@ def test_a_voice_belongs_to_the_lines_it_is_heard_longest_in(elsewhere, learned)
 
 def test_a_line_that_hears_the_voice_in_passing_does_not_take_it():
     """The note's last line lasts to the end of the call, whoever went on talking after it."""
-    found, _ = voices_for_names(
-        {"Ann": [(0.0, 10.0)]},
-        _speech(("SPEAKER_00", 0.0, 30.0), ("SPEAKER_01", 30.0, 51.0)),
-        {"SPEAKER_00": A, "SPEAKER_01": B},
-        others={"Speaker 2": [(10.0, 51.0)]},
+    found, _ = _voices(
+        {"Ann": [(0.0, 10.0)], "Speaker 2": [(10.0, 51.0)]},
+        ("SPEAKER_00", 0.0, 30.0),
+        ("SPEAKER_01", 30.0, 51.0),
+        unnamed=["Speaker 2"],
     )
 
     assert found == {"Ann": "SPEAKER_00"}
@@ -199,42 +259,6 @@ def test_replies_too_short_for_a_voice_do_not_count():
     assert (learned, scraps) == ({}, {"Ann": _too_little(6)})
 
 
-def test_a_new_name_makes_a_new_profile():
-    sample = VoiceSample(vector=A, session="2026-01-06_10-00-00", speaker="SPEAKER_01")
-
-    [ann] = add_samples([], {"Ann": sample})
-
-    assert (ann.name, ann.samples) == ("Ann", (sample,))
-    assert len(ann.id) == 36  # a fresh uuid, which renaming will not change
-
-
-def test_a_known_name_keeps_its_samples_and_gains_one():
-    known = _profile("Ann", A)
-    sample = VoiceSample(vector=B, session="2026-01-06_10-00-00", speaker="SPEAKER_01")
-
-    [ann] = add_samples([known], {"Ann": sample})
-
-    assert (ann.id, ann.samples) == ("id-Ann", (*known.samples, sample))
-
-
-def test_a_name_in_other_letters_is_the_same_person():
-    known = _profile("Ann", A)
-    sample = VoiceSample(vector=NEAR_A, session="2026-01-06_10-00-00", speaker="SPEAKER_01")
-
-    [ann] = add_samples([known], {"ann": sample})
-
-    assert (ann.name, ann.samples) == ("Ann", (*known.samples, sample))
-
-
-def test_learning_a_note_again_replaces_its_sample():
-    first = VoiceSample(vector=A, session="2026-01-06_10-00-00", speaker="SPEAKER_01")
-    again = VoiceSample(vector=NEAR_A, session="2026-01-06_10-00-00", speaker="SPEAKER_01")
-
-    [ann] = add_samples(add_samples([], {"Ann": first}), {"Ann": again})
-
-    assert ann.samples == (again,)
-
-
 @pytest.mark.parametrize("name", ["Ann", "ann"], ids=["as it is kept", "in other letters"])
 def test_forgetting_a_person_takes_every_profile_of_their_name(name):
     ann, boris = _profile("Ann", A), _profile("Boris", B)
@@ -249,37 +273,24 @@ def test_a_line_past_the_first_hour_starts_where_its_timecode_says():
 
 
 def test_a_line_that_only_touches_a_turn_holds_none_of_its_speech():
-    found, missed = voices_for_names(
-        {"Ann": [(8.0, 10.0)]}, _speech(("SPEAKER_00", 0.0, 8.0)), {"SPEAKER_00": A}
-    )
+    found, missed = _voices({"Ann": [(8.0, 10.0)]}, ("SPEAKER_00", 0.0, 8.0))
 
     assert (found, missed) == ({}, {"Ann": "no one voice holds most of their lines"})
 
 
 def test_half_a_second_of_speech_is_enough_to_tell_whose_it_is():
-    found, _ = voices_for_names(
-        {"Ann": [(0.0, 0.5)]}, _speech(("SPEAKER_00", 0.0, 0.5)), {"SPEAKER_00": A}
-    )
+    found, _ = _voices({"Ann": [(0.0, 0.5)]}, ("SPEAKER_00", 0.0, 0.5))
 
     assert found == {"Ann": "SPEAKER_00"}
 
 
 def test_every_turn_of_a_voice_in_a_names_lines_counts():
     """SPEAKER_00 speaks 4 s and 1 s of Ann's lines, SPEAKER_01 2 s in between."""
-    found, _ = voices_for_names(
+    found, _ = _voices(
         {"Ann": [(0.0, 7.0)]},
-        _speech(("SPEAKER_00", 0.0, 4.0), ("SPEAKER_01", 4.0, 6.0), ("SPEAKER_00", 6.0, 7.0)),
-        {"SPEAKER_00": A, "SPEAKER_01": B},
+        ("SPEAKER_00", 0.0, 4.0),
+        ("SPEAKER_01", 4.0, 6.0),
+        ("SPEAKER_00", 6.0, 7.0),
     )
 
     assert found == {"Ann": "SPEAKER_00"}
-
-
-def test_two_new_names_make_two_profiles():
-    ann = VoiceSample(vector=A, session="2026-01-06_10-00-00", speaker="SPEAKER_00")
-    boris = VoiceSample(vector=B, session="2026-01-06_10-00-00", speaker="SPEAKER_01")
-
-    assert [(p.name, p.samples) for p in add_samples([], {"Ann": ann, "Boris": boris})] == [
-        ("Ann", (ann,)),
-        ("Boris", (boris,)),
-    ]

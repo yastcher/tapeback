@@ -4,16 +4,23 @@ The profile code imports numpy, so each command imports it when it runs: importi
 CLI stays light (`tests/test_architecture.py`).
 """
 
-import math
-from collections.abc import Iterable
+from __future__ import annotations
+
+import shlex
+from collections.abc import Container, Iterable
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import click
 
 from tapeback import const
 from tapeback._lazy import engine_lacks
 from tapeback._speaker_name import is_room_label, speaker_name_problem
+from tapeback.formatter import SPEAKER_LINE
 from tapeback.settings import get_settings
+
+if TYPE_CHECKING:
+    from tapeback._learning import Heard, Lesson
 
 
 def _status(msg: str) -> None:
@@ -70,25 +77,20 @@ def learn(note: Path, renames: tuple[str, ...]) -> None:
     speakers in the note first and give the note alone. Several at once learn in one go.
     The note's recording is diarized again, about as long as its diarization took.
     """
-    from tapeback._learning import (
-        add_samples,
-        note_recording,
-        note_speakers,
-        rename_speakers,
-        voices_to_learn,
-    )
+    from tapeback._learning import hear, note_recording, rename_speakers, teach
     from tapeback.diarizer import SpeakersUnknown
     from tapeback.models import VoiceSample
     from tapeback.pipeline import voices_of_recording
+    from tapeback.summarizer import has_summary
     from tapeback.vault import read_note, rewrite_note
     from tapeback.voice_profiles import load_profiles, profiles_to_change, save_profiles
 
     settings = get_settings()
     own = [const.SPEAKER_YOU, settings.your_name]
     markdown = read_note(note)
-    typed = _renames(renames, markdown, own)
-    renamed = rename_speakers(markdown, typed)
-    names = _names(note_speakers(renamed, math.inf), own)
+    labels = dict.fromkeys(line[3] for line in SPEAKER_LINE.findall(markdown))
+    typed = _renames(renames, labels, own)
+    names = _names(labels, typed, own)
     recording = note_recording(markdown)
     if recording is None or not (settings.vault_path / recording).is_file():
         raise click.ClickException(f"{note} names no recording in {settings.vault_path}.")
@@ -100,42 +102,82 @@ def learn(note: Path, renames: tuple[str, ...]) -> None:
         there, echoes = voices_of_recording(settings.vault_path / recording, settings, _status)
     except SpeakersUnknown as exc:
         raise click.ClickException(f"The speakers are not told apart: {exc}.") from exc
-    found, missed = voices_to_learn(renamed, there, echoes, own, names)
+    heard = hear(markdown, names, typed, there, echoes, own)
     samples = {
-        name: VoiceSample(vector=there.voices[label], session=note.stem, speaker=label)
-        for name, label in found.items()
+        label: VoiceSample(there.voices[speaker], Path(recording).stem, speaker)
+        for label, speaker in heard.speakers.items()
     }
-    if samples:
-        with profiles_to_change() as known:
-            save_profiles(add_samples(known, samples))
-    there_still = not typed or rewrite_note(note, lambda now: rename_speakers(now, typed))
-    for name in sorted(found):
-        click.echo(f"Learned {name}'s voice.")
-    for name, why in sorted(missed.items()):
-        click.echo(f"Not learned, {name}: {why}.", err=True)
+    with profiles_to_change() as known:
+        lesson = teach(known, samples, names, typed or names, own)
+        if samples.keys() > lesson.missed.keys():
+            save_profiles(lesson.profiles)
+    there_still = not heard.held or rewrite_note(note, lambda now: rename_speakers(now, heard.held))
+    learned = _tell(note, names, typed, heard, lesson)
+    if any(speaker_name_problem(label) is None for label in heard.held) and has_summary(markdown):
+        anew = shlex.join(["tapeback", "summarize", str(note)])
+        click.echo(f"The summary was written with the old names: `{anew}` writes it anew.")
     if not there_still:
         raise click.ClickException(f"{note} is not there any more: no name was put into it.")
-    if not found:
+    if not learned:
         raise click.ClickException("No voice learned.")
 
 
-def _names(labels: Iterable[str], own: list[str]) -> set[str]:
-    """The people among a note's speakers, each written one way: the profiles take a name in
-    other letters for the same person."""
+def _tell(
+    note: Path, names: dict[str, str], typed: dict[str, str], heard: Heard, lesson: Lesson
+) -> set[str]:
+    """What became of each name. Returns those learned."""
+    learned = {names[label] for label in heard.speakers.keys() - lesson.missed.keys()}
+    for name in sorted(learned):
+        click.echo(f"Learned {name}'s voice.")
+    still_known = {profile.name for profile in lesson.profiles}
+    for (whose, who), many in sorted(lesson.taken.items()):
+        gone = "" if whose in still_known else f" Nobody is known as {whose} now."
+        click.echo(f"{many} of the samples kept of {whose}'s voice are {who}'s now.{gone}")
+    for label, refusal in sorted((heard.missed | lesson.missed).items()):
+        name = names[label]
+        if name not in learned:
+            advice = _about(note, name, refusal.known_as) if refusal.known_as else ""
+            click.echo(f"Not learned, {name}: {refusal.why}.{advice}", err=True)
+    for label in sorted(typed.keys() - heard.held.keys()):
+        click.echo(
+            f"Not named, {label}: another voice in the note goes by {typed[label]}. "
+            "Give one of the two another name.",
+            err=True,
+        )
+    return learned
+
+
+def _about(note: Path, name: str, known_as: str) -> str:
+    """How to go on when a voice is known by another name than the one typed."""
+    learn_note = ["tapeback", "voices", "learn", str(note)]
+    forget_it = ["tapeback", "voices", "forget", known_as]
+    return (
+        f" If it is {known_as}, run `{shlex.join([*learn_note, f'{name}={known_as}'])}`. "
+        f"If {known_as} goes by {name} now, or that voice is not {known_as}'s, "
+        f"run `{shlex.join(forget_it)}` and then `{shlex.join(learn_note)}`."
+    )
+
+
+def _names(labels: Iterable[str], typed: dict[str, str], own: list[str]) -> dict[str, str]:
+    """The people among a note's speakers, by label, each with the name typed or the one there,
+    written one way: the profiles take a name in other letters for the same person."""
     met: dict[str, str] = {}
+    names: dict[str, str] = {}
     for label in labels:
-        if is_room_label(label) or speaker_name_problem(label, reserved=own):
+        name = typed.get(label, label)
+        if is_room_label(name) or speaker_name_problem(name, reserved=own):
             continue
-        first = met.setdefault(label.casefold(), label)
-        if first != label:
+        first = met.setdefault(name.casefold(), name)
+        if first != name:
             raise click.ClickException(
-                f"{first} and {label} are one name to tapeback. If they are one person, write it "
+                f"{first} and {name} are one name to tapeback. If they are one person, write it "
                 "one way; if two, give one of them another name."
             )
-    return set(met.values())
+        names[label] = name
+    return names
 
 
-def _renames(pairs: tuple[str, ...], markdown: str, own: list[str]) -> dict[str, str]:
+def _renames(pairs: tuple[str, ...], labels: Container[str], own: list[str]) -> dict[str, str]:
     """'LABEL=NAME' pairs, checked: the label speaks in the note, the name can stand as a
     speaker, and neither is the user's own side, which is not diarized."""
     renames: dict[str, str] = {}
@@ -150,7 +192,7 @@ def _renames(pairs: tuple[str, ...], markdown: str, own: list[str]) -> dict[str,
                 f"{label!r} is your side of the call, which is not learned: set "
                 "TAPEBACK_YOUR_NAME instead."
             )
-        if f"**{label}:**" not in markdown:
+        if label not in labels:
             raise click.ClickException(f"{label!r} speaks nowhere in the note.")
         problem = speaker_name_problem(name, reserved=own)
         if is_room_label(name):

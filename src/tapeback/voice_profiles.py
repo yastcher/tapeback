@@ -202,6 +202,11 @@ def _likeness(voice: tuple[float, ...] | None) -> dict[str, float]:
     return closest
 
 
+def closeness(voice: tuple[float, ...], others: Iterable[tuple[float, ...]]) -> float:
+    """The cosine of a voice to the closest of the others; 0 when there are none."""
+    return max((float(unit(voice) @ unit(other)) for other in others), default=0.0)
+
+
 def forget(
     profiles: list[VoiceProfile], name: str
 ) -> tuple[list[VoiceProfile], list[VoiceProfile]]:

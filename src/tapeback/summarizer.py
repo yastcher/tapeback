@@ -12,7 +12,13 @@ from tapeback import _llm, const
 from tapeback._errors import TapebackError
 from tapeback._mask import Masker
 from tapeback._speaker_name import is_room_label, speaker_name_problem
-from tapeback.formatter import ROOM_SPEAKERS_FIELD, RUN_AGAIN, SPEAKER_LINE
+from tapeback.formatter import (
+    FRONT_MATTER,
+    ROOM_SPEAKERS_FIELD,
+    RUN_AGAIN,
+    SPEAKER_LINE,
+    TRANSCRIPT_TITLE,
+)
 from tapeback.models import ActionItem, Summary
 from tapeback.settings import Settings, SummaryTemplate
 from tapeback.vault import read_note, rewrite_note
@@ -66,11 +72,9 @@ _LANGUAGE_RULE = (
     "- The transcript is in {language} (ISO 639-1): write the brief, the actions and the "
     "decisions in that language, whatever the language of these instructions"
 )
-_FRONTMATTER = re.compile(r"\A---\n(.*?)^---\n", re.MULTILINE | re.DOTALL)
 # A language code as Whisper writes it; anything else in the field is not passed on.
 _LANGUAGE_CODE = re.compile(r"^language: ([a-z]{2,3})$", re.MULTILINE)
 
-_TRANSCRIPT_TITLE = re.compile(r"^# Meeting .+", re.MULTILINE)
 # The summary as format_summary_markdown writes it, to the rule it ends with.
 _SUMMARY = re.compile(r"\n?^## Summary\n.*?(?:^---\n|\Z)", re.MULTILINE | re.DOTALL)
 # A title that is more than the date and time tapeback names a recording by.
@@ -333,7 +337,7 @@ def format_summary_markdown(summary: Summary) -> str:
 
 def note_language(md_content: str) -> str | None:
     """The language code in a note's frontmatter, or None."""
-    frontmatter = _FRONTMATTER.match(md_content)
+    frontmatter = FRONT_MATTER.match(md_content)
     if frontmatter is None:
         return None
     code = _LANGUAGE_CODE.search(frontmatter.group(1))
@@ -342,7 +346,7 @@ def note_language(md_content: str) -> str | None:
 
 def note_has_room_speakers(md_content: str) -> bool:
     """Recognize generated Room labels only in notes that record their origin."""
-    frontmatter = _FRONTMATTER.match(md_content)
+    frontmatter = FRONT_MATTER.match(md_content)
     return frontmatter is not None and ROOM_SPEAKERS_FIELD in frontmatter.group(1).splitlines()
 
 
@@ -363,7 +367,7 @@ def extract_transcript_from_markdown(md_content: str) -> str:
     somebody who never spoke, and masking knows the names of those who did.
     """
     # Find the transcript header
-    match = _TRANSCRIPT_TITLE.search(md_content)
+    match = TRANSCRIPT_TITLE.search(md_content)
     if match:
         return RUN_AGAIN.sub("", _RAW_TRANSCRIPT.sub("", md_content[match.start() :]))
     return ""
@@ -372,14 +376,19 @@ def extract_transcript_from_markdown(md_content: str) -> str:
 def inject_summary_into_markdown(existing_md: str, summary_md: str) -> str:
     """The note with this summary between its front matter and its transcript, in the place of the
     one it had. What a person has written there stays."""
-    frontmatter = _FRONTMATTER.match(existing_md)
+    frontmatter = FRONT_MATTER.match(existing_md)
     start = frontmatter.end() if frontmatter else 0
-    transcript = _TRANSCRIPT_TITLE.search(existing_md, start)
+    transcript = TRANSCRIPT_TITLE.search(existing_md, start)
     end = transcript.start() if transcript else start
     between = existing_md[start:end]
     had = _SUMMARY.search(between)
     before, after = (between[: had.start()], between[had.end() :]) if had else ("", between)
     return existing_md[:start] + before + summary_md + after + existing_md[end:]
+
+
+def has_summary(md_content: str) -> bool:
+    title = TRANSCRIPT_TITLE.search(md_content)
+    return _SUMMARY.search(md_content, 0, title.start() if title else len(md_content)) is not None
 
 
 def put_summary(path: Path, summary: Summary) -> None:
