@@ -3,6 +3,7 @@
 import contextlib
 import sys
 from collections.abc import Iterator
+from pathlib import Path
 
 import click
 
@@ -68,11 +69,17 @@ def _mended(model: str, refusal: SettingsRefused) -> Settings:
     return settings
 
 
+def _from_anywhere(model: str) -> str:
+    """A folder with a Whisper by its full path: a tray started at login looks from another one."""
+    a_name = model in ENGINE_MODELS or model in WHISPER_SIZES
+    return model if a_name or not Path(model).is_dir() else str(Path(model).resolve())
+
+
 def _ask_speech_model(settings: Settings) -> str:
     """The model picked by its number or its name; Enter keeps the one in effect."""
 
     def named(answer: str) -> str:
-        model = _BY_NUMBER.get(answer, answer)
+        model = _from_anywhere(_BY_NUMBER.get(answer, answer))
         if problem := why_not(model, settings.language) or no_whisper_in(model):
             raise click.UsageError(problem)  # click says it and asks again
         return model
@@ -204,6 +211,7 @@ def setup(model: str | None, diarize: bool | None, summarize: bool | None) -> No
         _user_env.require_regular_files()
     except OSError as exc:
         raise click.ClickException(str(exc)) from exc
+    model = model and _from_anywhere(model)
     flags = {"stt_model": model, "diarize": diarize, "summarize": summarize}
     wanted = {field: value for field, value in flags.items() if value is not None}
     asking = not wanted and _stdin_is_terminal()
@@ -221,4 +229,5 @@ def setup(model: str | None, diarize: bool | None, summarize: bool | None) -> No
     if written:
         click.echo("Hint: a running tray keeps its old settings until it is restarted.")
     if (model or asking) and settings.stt_backend == "local":
-        _fetch(settings.stt_model)
+        asked = wanted.get("stt_model")  # the environment may have another one in effect
+        _fetch(get_settings(stt_model=str(asked)).stt_model if asked else settings.stt_model)
