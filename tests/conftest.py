@@ -31,6 +31,12 @@ signal.signal(signal.SIGINT, signal.default_int_handler)
 # its own fake `parecord` is off PATH again.
 os.environ["PATH"] = f"{Path(__file__).parent / 'no_sound_server'}{os.pathsep}{os.environ['PATH']}"
 
+# mutmut counts which tests reach which function in this process alone, and goes by a copy of this
+# word when it is gone. A tapeback started in another directory took it for its own and, with no
+# configuration of mutmut's there, ended.
+if os.environ.get("MUTANT_UNDER_TEST") == "stats":
+    del os.environ["MUTANT_UNDER_TEST"]
+
 pytest_plugins = [
     "tests.fixtures",
     "tests.kept_recordings",
