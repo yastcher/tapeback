@@ -8,7 +8,7 @@ import click
 from tapeback import _session, _stt_caps
 from tapeback._lazy import engine_lacks, speech_model_lacks
 from tapeback._llama_server import find_binary, model_name
-from tapeback._llm import ENDPOINT, LOCAL, endpoint_address, has_api_key
+from tapeback._llm import ENDPOINT, LOCAL, endpoint_address, has_api_key, lacks_package
 from tapeback._stt_models import ENGINE_MODELS, in_words
 from tapeback._told import at_the_stop, what_was_held
 from tapeback.recorder import Recorder, without_a_note
@@ -22,6 +22,18 @@ def _speech_model(settings: Settings) -> str:
     others = "; `tapeback setup` has models for others"
     known = settings.stt_model in ENGINE_MODELS
     return f"{in_words(settings.stt_model)}{others if known else ''}"
+
+
+def _llm(settings: Settings) -> str:
+    if settings.llm_provider == ENDPOINT:
+        # Host and port only: a path or query can carry a token too.
+        model = settings.llm_model or "not set"
+        return f"{ENDPOINT} at {endpoint_address(settings)}, model {model}"
+    if settings.llm_provider == LOCAL:
+        server = find_binary(settings.llm_local_server) or f"{settings.llm_local_server} not found"
+        return f"{LOCAL}, model {model_name(settings)}, server {server}"
+    # Whether a key is configured, never the key: the question people open .env for.
+    return f"{settings.llm_provider}, key {'set' if has_api_key(settings) else 'not set'}"
 
 
 def _speakers(settings: Settings) -> str:
@@ -66,17 +78,8 @@ def status() -> None:
     if settings.stt_backend == "local":
         click.echo(f"Device: {settings.device}")
     click.echo(f"Language: {settings.language}")
-    if settings.llm_provider == ENDPOINT:
-        # Host and port only: a path or query can carry a token too.
-        model = settings.llm_model or "not set"
-        click.echo(f"LLM: {ENDPOINT} at {endpoint_address(settings)}, model {model}")
-    elif settings.llm_provider == LOCAL:
-        server = find_binary(settings.llm_local_server) or f"{settings.llm_local_server} not found"
-        click.echo(f"LLM: {LOCAL}, model {model_name(settings)}, server {server}")
-    else:
-        # Whether a key is configured, never the key: the question people open .env for.
-        llm_key = "set" if has_api_key(settings) else "not set"
-        click.echo(f"LLM: {settings.llm_provider}, key {llm_key}")
+    lack = lacks_package(settings)
+    click.echo(f"LLM: {_llm(settings)}{f'; {lack}' if lack else ''}")
     click.echo(f"Diarization: {_speakers(settings)}")
 
     if shutil.which("pactl"):

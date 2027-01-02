@@ -6,6 +6,7 @@ from __future__ import annotations
 from importlib.util import find_spec
 from typing import TYPE_CHECKING, Protocol
 
+from tapeback._stt_caps import NO_CLOUD_PACKAGE
 from tapeback._stt_models import no_whisper_in, whisper_not_here
 from tapeback.models import Segment
 from tapeback.settings import env_name
@@ -60,7 +61,7 @@ def speech_model_lacks(settings: Settings, *, ask_the_hub: bool = True) -> str |
     """Why no transcript can come of the speech model set, for a person to read, as far as the disk
     and the Hub say. The Hub may take seconds to answer."""
     if settings.stt_backend != "local":
-        return None
+        return None if find_spec("openai") else NO_CLOUD_PACKAGE
     return (no_whisper_in if ask_the_hub else whisper_not_here)(settings.stt_model)
 
 

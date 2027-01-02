@@ -18,6 +18,7 @@ from tapeback import _resume, const
 from tapeback._errors import TapebackError
 from tapeback._interrupts import interrupts_let_in
 from tapeback._stt_caps import (
+    NO_CLOUD_PACKAGE,
     OPENAI_LEGACY_STT_MODELS,
     LegacyOpenAIModelUnavailable,
     OpenAITranscriptionError,
@@ -245,9 +246,7 @@ class OpenAITranscriber:
             import httpx
             import openai
         except ImportError:
-            raise TapebackError(
-                'openai package not installed. Install with: uv pip install "tapeback[stt]"'
-            ) from None
+            raise TapebackError(NO_CLOUD_PACKAGE) from None
         timeout = float(self._settings.stt_timeout)
         self._client = openai.OpenAI(
             api_key=self._api_key,

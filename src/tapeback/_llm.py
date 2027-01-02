@@ -10,6 +10,7 @@ import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
+from importlib.util import find_spec
 from typing import TYPE_CHECKING, Literal
 
 import click
@@ -69,6 +70,15 @@ ENDPOINT = const.LLM_ENDPOINT
 # ENDPOINT it stands alone: the transcript stays on this machine, so a failure never
 # falls back to a cloud provider.
 LOCAL = const.LLM_LOCAL
+
+
+NO_PACKAGE = "summaries need their package: tapeback-llm, or tapeback[llm] with pip or uv"
+
+
+def lacks_package(settings: Settings) -> str | None:
+    """What has to be installed before the provider can be asked, for a person to read."""
+    cloud = PROVIDERS.get(settings.llm_provider)
+    return None if find_spec(cloud.sdk if cloud else "openai") else NO_PACKAGE
 
 
 def endpoint_url(settings: Settings) -> str:
@@ -256,9 +266,7 @@ def _call_once(
         try:
             import anthropic
         except ImportError:
-            raise RuntimeError(
-                "anthropic package not installed. Install with: uv pip install tapeback[llm]"
-            ) from None
+            raise RuntimeError(NO_PACKAGE) from None
 
         ant_client = anthropic.Anthropic(api_key=key, timeout=settings.llm_timeout)
         ant_response = ant_client.messages.create(
@@ -292,9 +300,7 @@ def _openai_client(
     try:
         import openai
     except ImportError:
-        raise RuntimeError(
-            "openai package not installed. Install with: uv pip install tapeback[llm]"
-        ) from None
+        raise RuntimeError(NO_PACKAGE) from None
     if retries:
         return openai.OpenAI(api_key=key, base_url=base_url, timeout=timeout)
     return openai.OpenAI(api_key=key, base_url=base_url, timeout=timeout, max_retries=0)

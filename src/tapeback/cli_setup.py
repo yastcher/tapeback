@@ -9,7 +9,7 @@ import click
 from tapeback import _stt_caps, _user_env
 from tapeback._lazy import engine_lacks, speech_model_lacks
 from tapeback._llama_server import find_binary
-from tapeback._llm import ENDPOINT, LOCAL, has_api_key
+from tapeback._llm import ENDPOINT, LOCAL, has_api_key, lacks_package
 from tapeback._models import ModelUnavailable, pinned_file
 from tapeback._stt_models import (
     ENGINE_MODELS,
@@ -168,6 +168,8 @@ def _missing(settings: Settings) -> Iterator[str]:
         yield f"{lack}; see Speaker diarization in the README."
     if not settings.summarize:
         return
+    if lack := lacks_package(settings):
+        yield f"{lack}."
     if settings.llm_provider == LOCAL:
         if find_binary(settings.llm_local_server) is None:
             yield (

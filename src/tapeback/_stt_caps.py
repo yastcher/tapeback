@@ -28,6 +28,10 @@ _OPENAI_SUPPORTED_MODELS = (
 )
 
 
+NO_CLOUD_PACKAGE = (
+    "transcription in the cloud needs its package: tapeback-llm, or tapeback[stt] with pip or uv"
+)
+
 # What a model is given, and so what its text rests on: the sound of a channel, over whose silence
 # Whisper makes words up; the speech a detector found there, and nothing else; or uploads, whose
 # text has no times inside them.

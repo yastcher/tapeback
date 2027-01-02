@@ -56,8 +56,8 @@ def summarize(
     brief overview, action items, and key decisions.
 
     \b
-    Requires the llm extra: uv pip install tapeback[llm]. A cloud
-    provider needs its key: TAPEBACK_LLM_API_KEY or its own variable
+    Requires the tapeback-llm package, or tapeback[llm] with pip
+    or uv. A cloud provider needs its key: TAPEBACK_LLM_API_KEY or its own variable
     (ANTHROPIC_API_KEY, GEMINI_API_KEY, etc.). openai_compatible needs
     TAPEBACK_LLM_BASE_URL and TAPEBACK_LLM_MODEL; local needs llama.cpp's
     llama-server and no key.
