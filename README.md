@@ -128,7 +128,7 @@ That's it. The transcript is saved to `~/tapeback/meetings/`.
 To save to your Obsidian vault instead:
 
 ```bash
-mkdir -p ~/.config/tapeback
+mkdir -p -m 700 ~/.config/tapeback    # yours alone: keys go there too
 echo 'TAPEBACK_VAULT_PATH=~/Documents/obsidian/vault' >> ~/.config/tapeback/.env
 ```
 
