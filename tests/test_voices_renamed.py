@@ -204,7 +204,7 @@ def test_another_ann_does_not_become_the_one_in_the_note(
     assert who_speaks(vault_env) == ["You", "Speaker 1", "Ann"]
     assert known() == {"Ann": ["Ann", "Ann"]}
     assert (
-        "Not named, Speaker 1: another voice in the note goes by Ann. Give one of the two another "
+        "Not named, Speaker 1: Ann would be two people in the note. Give one of them another "
         "name.\n"
     ) in output
 
@@ -231,8 +231,8 @@ def test_somebody_of_my_own_name_is_not_me(  # noqa: PLR0913 -- the fixtures
 
     assert who_speaks(vault_env) == [mine, "Speaker 1", "Speaker 2"]
     assert (
-        "SPEAKER_01 is known by your own name, and stays a Speaker N here. To give them another: "
-        'tapeback voices learn NOTE "Speaker N=NAME"\n'
+        "Somebody there is known by your own name, and is a Speaker N in the note. To give them "
+        'another: tapeback voices learn NOTE "Speaker N=NAME", with the N of their lines\n'
     ) in output
 
     learn(runner, note, "Speaker 2=Ann Smith")
@@ -265,7 +265,8 @@ def test_a_side_written_down_as_one_person_teaches_no_voice(  # noqa: PLR0913 --
     assert (
         "Not learned, Ann: somebody else speaks in their lines too, and has none of their own. If "
         "the speakers were not told apart in this note, name them in a new one: "
-        f"`tapeback process {recording}`.\n"
+        f"`tapeback process {recording} --no-summarize`. If they were, learn this voice from "
+        "another call.\n"
     ) in output
 
 
@@ -286,5 +287,6 @@ def test_a_note_says_how_to_write_its_summary_anew(runner, note, call):
 
     assert "\nBoris Brown has the numbers, and Ann the plan.\n" in note.read_text()
     assert second.endswith(
-        f"The summary was written with the old names: `tapeback summarize {note}` writes it anew.\n"
+        f"The summary was written with the old names: `tapeback summarize {note}` writes it anew, "
+        "with the LLM that is set now.\n"
     )

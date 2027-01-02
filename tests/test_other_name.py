@@ -54,7 +54,8 @@ WORDS = [
 NOT_USED = "\nThe name given for the other side is not used: "
 TO_NAME = ' To name Speaker 1 and save their voice: tapeback voices learn NOTE "Speaker 1=NAME"\n'
 TWO_VOICES = f"{NOT_USED}more than one voice there.{TO_NAME}"
-UNSURE = f"{NOT_USED}some of the speech there may be somebody else's.{TO_NAME}"
+NOT_TO_SAVE = ' To name Speaker 1: tapeback voices learn NOTE "Speaker 1=NAME"\n'
+UNSURE = f"{NOT_USED}some of the speech there may be somebody else's.{NOT_TO_SAVE}"
 NOT_HERS = f"{NOT_USED}the voice there is nothing like the one you know by that name.{TO_NAME}"
 ANOTHERS = f"{NOT_USED}the voice there is more like one you know by another name.{TO_NAME}"
 SILENT = f"{NOT_USED}no line of the note is theirs.\n"

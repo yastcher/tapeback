@@ -16,12 +16,18 @@ import click
 
 from tapeback import const
 from tapeback._lazy import engine_lacks
-from tapeback._speaker_name import is_room_label, one_way, speaker_name_problem
-from tapeback.formatter import SPEAKER_LINE, summary_of
+from tapeback._speaker_name import (
+    is_numbered_label,
+    is_room_label,
+    one_way,
+    speaker_name_problem,
+)
+from tapeback.formatter import SPEAKER_LINE, summary_of, transcript_of
 from tapeback.settings import get_settings
 
 if TYPE_CHECKING:
     from tapeback._learning import Heard, Lesson, Refusal
+    from tapeback.settings import Settings
 
 # A note says the length of its recording in whole seconds.
 SAME_LENGTH_SECONDS = 2.0
@@ -86,44 +92,46 @@ def learn(note: Path, renames: tuple[str, ...]) -> None:
     from tapeback.diarizer import SpeakersUnknown
     from tapeback.models import VoiceSample
     from tapeback.pipeline import voices_of_recording
-    from tapeback.vault import read_note, rewrite_note
+    from tapeback.vault import changeable, read_note, rewrite_note
     from tapeback.voice_profiles import load_profiles, profiles_to_change, save_profiles
 
     settings = get_settings()
-    own = [const.SPEAKER_YOU, settings.your_name]
+    reserved = [const.SPEAKER_YOU, settings.your_name]
     markdown = read_note(note)
-    labels = dict.fromkeys(line[3] for line in SPEAKER_LINE.findall(markdown))
-    typed = _renames(renames, labels, own)
-    names = _names(labels, typed, own)
-    named = note_recording(markdown)
-    recording = settings.vault_path / (named or "")
+    labels = dict.fromkeys(line[3] for line in SPEAKER_LINE.findall(transcript_of(markdown)))
+    # A note made before the user took a name of their own may have another person of it.
+    mine = [const.SPEAKER_YOU] if const.SPEAKER_YOU in labels else reserved
+    typed = _renames(renames, labels, mine, reserved)
+    names = _names(labels, typed, reserved)
+    recording = settings.vault_path / (note_recording(markdown) or "")
     if not recording.is_file():
         raise click.ClickException(f"{note} names no recording in {settings.vault_path}.")
     _refuse_another_recording(recording, markdown)
     if lack := engine_lacks(settings):
         raise click.ClickException(f"Learning a voice diarizes the recording: {lack}.")
-    load_profiles()  # a file that cannot be used is refused now, and not after the minutes of work
+    # What would be refused after the minutes of work is refused before them.
+    load_profiles()
+    if typed:
+        changeable(note)
 
     try:
         there, echoes = voices_of_recording(recording, settings, _status)
     except SpeakersUnknown as exc:
         raise click.ClickException(f"The speakers are not told apart: {exc}.") from exc
-    heard = hear(markdown, names, typed, there, echoes, own)
+    heard = hear(markdown, names, typed, there, echoes, mine)
     samples = {
         label: VoiceSample(there.voices[speaker], recording.stem, speaker)
         for label, speaker in heard.speakers.items()
     }
     with profiles_to_change() as known:
-        lesson = teach(known, samples, names, typed or names, own)
+        lesson = teach(known, samples, names, typed or names, reserved)
         if samples.keys() > lesson.missed.keys():
             save_profiles(lesson.profiles)
-    there_still = not heard.held or rewrite_note(note, lambda now: rename_speakers(now, heard.held))
-    learned = _tell(note, recording, names, typed, heard, lesson)
-    if any(speaker_name_problem(label) is None for label in heard.held) and summary_of(markdown):
-        anew = shlex.join(["tapeback", "summarize", str(note)])
-        click.echo(f"The summary was written with the old names: `{anew}` writes it anew.")
-    if not there_still:
-        raise click.ClickException(f"{note} is not there any more: no name was put into it.")
+    learned = _tell(note, _told_apart(recording, settings), names, typed, heard, lesson)
+    if heard.held:
+        if not rewrite_note(note, lambda now: rename_speakers(now, heard.held)):
+            raise click.ClickException(f"{note} is not there any more: no name was put into it.")
+        _tell_of_the_summary(note, markdown, heard.held)
     if not learned:
         raise click.ClickException("No voice learned.")
 
@@ -142,9 +150,26 @@ def _refuse_another_recording(recording: Path, markdown: str) -> None:
     )
 
 
+def _told_apart(recording: Path, settings: Settings) -> str:
+    """The command for a note whose speakers are told apart. What the last one was told of an LLM is
+    not known here, and the voices need no summary."""
+    command = shlex.join(["tapeback", "process", str(recording), "--no-summarize"])
+    return command if settings.diarize else f"TAPEBACK_DIARIZE=true {command}"
+
+
+def _tell_of_the_summary(note: Path, markdown: str, held: dict[str, str]) -> None:
+    if all(map(is_numbered_label, held)) or summary_of(markdown) is None:
+        return
+    anew = shlex.join(["tapeback", "summarize", str(note)])
+    click.echo(
+        f"The summary was written with the old names: `{anew}` writes it anew, with the LLM that "
+        "is set now."
+    )
+
+
 def _tell(
     note: Path,
-    recording: Path,
+    another_note: str,
     names: dict[str, str],
     typed: dict[str, str],
     heard: Heard,
@@ -161,23 +186,24 @@ def _tell(
     for label, refusal in sorted((heard.missed | lesson.missed).items()):
         name = names[label]
         if name not in learned:
-            advice = _how_to_go_on(refusal, note, recording, name)
+            advice = _how_to_go_on(refusal, note, another_note, name)
             click.echo(f"Not learned, {name}: {refusal.why}.{advice}", err=True)
     for label in sorted(typed.keys() - heard.held.keys()):
+        name = typed[label]
         click.echo(
-            f"Not named, {label}: another voice in the note goes by {typed[label]}. "
-            "Give one of the two another name.",
+            f"Not named, {label}: {name} would be two people in the note. Give one of them another "
+            "name.",
             err=True,
         )
     return learned
 
 
-def _how_to_go_on(refusal: Refusal, note: Path, recording: Path, name: str) -> str:
+def _how_to_go_on(refusal: Refusal, note: Path, another_note: str, name: str) -> str:
     known_as = refusal.known_as
     if refusal.two_there:
-        again = shlex.join(["tapeback", "process", str(recording)])
         return (
-            f" If the speakers were not told apart in this note, name them in a new one: `{again}`."
+            " If the speakers were not told apart in this note, name them in a new one: "
+            f"`{another_note}`. If they were, learn this voice from another call."
         )
     if known_as is None:
         return ""
@@ -190,28 +216,31 @@ def _how_to_go_on(refusal: Refusal, note: Path, recording: Path, name: str) -> s
     )
 
 
-def _names(labels: Iterable[str], typed: dict[str, str], own: list[str]) -> dict[str, str]:
+def _names(labels: Iterable[str], typed: dict[str, str], reserved: list[str]) -> dict[str, str]:
     """The people among a note's speakers, by label, each with the name typed or the one there,
     written one way: the profiles take a name in other letters for the same person."""
-    met: dict[str, str] = {}
+    met: dict[str, str] = {}  # the first label of each
     names: dict[str, str] = {}
     for label in labels:
         name = typed.get(label) or one_way(label)
-        if is_room_label(name) or speaker_name_problem(name, reserved=own):
+        if is_room_label(name) or speaker_name_problem(name, reserved=reserved):
             continue
-        first = met.setdefault(name.casefold(), name)
-        if first != name:
+        first = met.setdefault(name.casefold(), label)
+        in_the_note = not typed.keys() & {first, label}
+        if first != label and (in_the_note or names[first] != name):
             raise click.ClickException(
-                f"{first} and {name} are one name to tapeback. If they are one person, write it "
-                "one way; if two, give one of them another name."
+                f"{names[first]} and {name} are one name to tapeback. If they are one person, "
+                "write it one way; if two, give one of them another name."
             )
         names[label] = name
     return names
 
 
-def _renames(pairs: tuple[str, ...], labels: Iterable[str], own: list[str]) -> dict[str, str]:
-    """'LABEL=NAME' pairs, checked: the label speaks in the note, the name can stand as a
-    speaker, and neither is the user's own side, which is not diarized."""
+def _renames(
+    pairs: tuple[str, ...], labels: Iterable[str], mine: list[str], reserved: list[str]
+) -> dict[str, str]:
+    """'LABEL=NAME' pairs, checked: the label speaks in the note and is not the user's own side,
+    which is not diarized, and the name can stand as a speaker."""
     there = {one_way(label): label for label in labels}
     renames: dict[str, str] = {}
     for pair in pairs:
@@ -221,14 +250,16 @@ def _renames(pairs: tuple[str, ...], labels: Iterable[str], own: list[str]) -> d
             raise click.ClickException(f"{pair!r} is not LABEL=NAME, as 'Speaker 2=Anna'.")
         if is_room_label(label):
             raise click.ClickException("Room labels cannot be learned: only remote voices can.")
-        if label in own:
+        if label in mine:
             raise click.ClickException(
                 f"{label!r} is your side of the call, which is not learned: set "
                 "TAPEBACK_YOUR_NAME instead."
             )
         if typed not in there:
             raise click.ClickException(f"{label!r} speaks nowhere in the note.")
-        problem = speaker_name_problem(name, reserved=own)
+        if label in renames:
+            raise click.ClickException(f"{label!r} is given two names.")
+        problem = speaker_name_problem(name, reserved=reserved)
         if is_room_label(name):
             problem = "it is a room label"
         if problem:

@@ -25,11 +25,14 @@ not, so what it needed was gone:
   The front matter, the title and the command that runs the recording again name the recording, and
   stay.
 - A name is not put into the note when another voice there goes by it already, and the two are nothing
-  alike (under 0.5). Neither of two such labels typed one name gets it.
+  alike (under 0.5). Neither of two such labels typed one name gets it. The voice heard most in a
+  label's lines is enough to tell, also when something keeps it from being learned, but not one that is
+  heard longer in another's: a quick "yes" between her sentences has mostly her voice in its line.
 - A profile is changed by what the person could see. They saw "Anna" and typed Anya: when the voice is
-  hers (0.8 to one of her samples), her samples go to Anya, but for those nothing like this voice
-  (under 0.5). Those are of somebody else, as is a stray sample that once gave a stranger her name: it
-  goes, and hers stay.
+  hers (0.8 to one of her samples), her samples go to Anya, but for those not likely of this voice
+  (under 0.6). Those may be of somebody else, as is a stray sample that once gave a stranger her name:
+  it goes, and hers stay. Two people were up to 0.56 alike, and with a lower bound a slip and its
+  correction left the voices of both under one name.
 - They saw "Speaker 1" and typed Boris, and the voice is the one known as Anna: nothing is learned, and
   tapeback says whom it knows by that voice. A mixed-up number would hand Anna's voice to Boris in
   every later note. The note says Boris all the same: a mistake there is in one place, and can be seen.
@@ -38,9 +41,19 @@ not, so what it needed was gone:
   and loudest in none, is somebody else's, unless it is likely hers (0.6). When such voices have a
   twentieth of the speech in her lines, the share that keeps `--with` from naming anybody, nothing is
   learned.
-- What was learned from this very recording goes to the name typed now, whoever had it: a name mistyped
-  or two mixed up are put right by the same command. The sample is told by the recording and the voice.
-  Two engines number the speakers of one recording differently.
+- Somebody in her lines who has none of their own keeps hers from being learned, when they have a
+  twentieth of the speech there or more. It may be a radio; or the whole side stands under her name, and
+  nothing in the note says which of the two she is. In eighteen recorded calls one had such a voice, with
+  0.2% of the speech.
+- What was learned from this very recording goes to the name in the note now, whoever had it: a name
+  mistyped or two mixed up are put right by the same command. The sample is told by the recording and
+  the voice. But a recording may have two notes, by two speech models, which count its speakers
+  differently. Whoever types a name for "Speaker 1" sees nobody's name there: it takes no one's sample,
+  and an unlike voice known by the name from this recording refuses it, as one from any other does.
+- A recording may be deleted, and the next one take its name. The note says how long its own was: a
+  recording longer or shorter by two seconds is refused. A sample of the earlier one is told by its
+  voice, which is not heard in this one.
+- A name is one however it was typed in: an accent as a letter of its own, a space that does not break.
 - Only the names asked for take samples from others: the pairs typed, or, when there are none, every
   name in the note. From a person known by the user's own name, or by a room label, any name takes
   them: nobody else goes by these in a note. Such a person is a Speaker N there, and the output says
@@ -91,6 +104,22 @@ Scenario: A number is mixed up
   Then no voice is learned, and tapeback says it is the one known as Ann, and how to go on
   And the note says Boris
 
+Scenario: A recording has two notes
+  Given Speaker 1 is Ann in one of them, and Boris in the other, and I have named her in the first
+  When I run tapeback voices learn on the second with "Speaker 1=Ann"
+  Then no voice is learned, and Ann keeps hers
+
+Scenario: The recording of a note is gone
+  Given I have deleted it, and the next one has taken its name
+  When I run tapeback voices learn with the older note
+  Then it is refused: that is another recording
+
+Scenario: Somebody is heard in her lines who has none of their own
+  Given the other side was written down as one person, or a radio plays beside her
+  When I run tapeback voices learn NOTE "Speaker 1=Ann"
+  Then the note says Ann, and no voice is learned
+  And the output names the command that tells the speakers apart, or sends me to another call
+
 Scenario: Another Ann is in the call
   Given the note names Ann by her voice, and Speaker 1 is somebody else
   When I run tapeback voices learn NOTE "Speaker 1=Ann"
@@ -121,7 +150,7 @@ Scenario: I have written something beside the summary
 
 Scenario: There is a summary
   When I rename a person in a note that has one
-  Then the name is put into the summary too
+  Then the name is put into the summary too, and "Other" where a task is theirs
   And tapeback says how to write it anew: it knows the name only in the form it was typed in
 ```
 
@@ -129,6 +158,7 @@ On 18 recorded calls the rule of two people refuses none of the 13 names in thei
 other side put under one name it takes the 14 calls with one person there, and refuses three of the four
 with two; in the fourth the second person says a word.
 
-Tests: `tests/test_voices_renamed.py`; the bounds, `tests/test_voice_lessons.py` and
-`tests/test_voice_learning.py`; what happens to the note and the profiles meanwhile,
-`tests/test_voices_meanwhile.py`.
+Tests: `tests/test_voices_renamed.py` and `tests/test_voices_doubts.py`; the bounds,
+`tests/test_voice_lessons.py` and `tests/test_voice_learning.py`; the names in the note,
+`tests/test_names_in_a_note.py`; what happens to the note and the profiles meanwhile,
+`tests/test_voices_meanwhile.py`; what a person has written into the note, `tests/test_own_words.py`.

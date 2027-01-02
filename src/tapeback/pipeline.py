@@ -304,8 +304,8 @@ def _known_speakers(
     for label in [label for label, name in names.items() if name.casefold() == mine]:
         del names[label]
         on_status(
-            f"{label} is known by your own name, and stays a Speaker N here. To give them another: "
-            'tapeback voices learn NOTE "Speaker N=NAME"'
+            "Somebody there is known by your own name, and is a Speaker N in the note. To give "
+            'them another: tapeback voices learn NOTE "Speaker N=NAME", with the N of their lines'
         )
     return names
 

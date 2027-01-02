@@ -12,7 +12,7 @@ from collections.abc import Container, Iterable, Mapping
 from dataclasses import dataclass, replace
 
 from tapeback import const
-from tapeback._speaker_name import is_numbered_label, is_room_label, one_way
+from tapeback._speaker_name import is_numbered_label, is_room_label, one_way, speaker_name_problem
 from tapeback.formatter import (
     FRONT_MATTER,
     SPEAKER_LINE,
@@ -122,26 +122,15 @@ def voices_of_labels(
     most, and for longer, is theirs. And of two people under one name nobody can tell whose it is.
     `ours` are the labels of the user's side. Returns (label -> the diarizer's speaker, label -> why
     not)."""
-    turns = [turn for turn in there.segments if turn.speaker not in echoes]
-    heard = {label: _heard(lines, turns) for label, lines in spans.items()}
-    loudest = {k: max(h, key=h.__getitem__) for k, h in heard.items() if h and k not in ours}
+    heard, loudest = _in_the_lines(spans, there, echoes, ours)
     unnamed = [label for label in loudest if label not in names]
     found: dict[str, str] = {}
     missed: dict[str, str] = {}
     for label in names:
-        speaker, h = loudest.get(label), heard.get(label, {})
-        if speaker is None or h[speaker] < LEARN_MAJORITY * sum(h.values()):
-            missed[label] = "no one voice holds most of their lines"
-        elif speaker not in there.voices:
-            missed[label] = "they spoke too little by themselves for a voice"
-        elif owner := next(
-            (o for o in unnamed if loudest[o] == speaker and heard[o][speaker] >= h[speaker]), None
-        ):
-            missed[label] = f"the voice in their lines is heard longer in {owner}'s"
-        elif _strangers_share(label, heard, loudest, there.voices) >= MINOR_SPEECH_SHARE:
-            missed[label] = SOMEBODY_ELSE
+        if why := _not_theirs(label, heard, loudest, unnamed, there.voices):
+            missed[label] = why
         else:
-            found[label] = speaker
+            found[label] = loudest[label]
     shared = [
         label
         for label, speaker in found.items()
@@ -151,6 +140,36 @@ def voices_of_labels(
         missed[label] = "their lines are the same voice as another name's"
         del found[label]
     return found, missed
+
+
+def _in_the_lines(
+    spans: Mapping[str, Lines], there: Diarization, echoes: Container[str], ours: Container[str]
+) -> tuple[dict[str, defaultdict[str, float]], dict[str, str]]:
+    """Who is heard in the lines of each label and for how long, and who the longest in those that
+    are not the user's own."""
+    turns = [turn for turn in there.segments if turn.speaker not in echoes]
+    heard = {label: _heard(lines, turns) for label, lines in spans.items()}
+    return heard, {k: max(h, key=h.__getitem__) for k, h in heard.items() if h and k not in ours}
+
+
+def _not_theirs(
+    label: str,
+    heard: Mapping[str, Mapping[str, float]],
+    loudest: Mapping[str, str],
+    unnamed: Iterable[str],
+    voices: Mapping[str, tuple[float, ...]],
+) -> str | None:
+    """Why the voice heard most in a label's lines is not surely its own; None when it is."""
+    speaker, here = loudest.get(label), heard.get(label, {})
+    if speaker is None or here[speaker] < LEARN_MAJORITY * sum(here.values()):
+        return "no one voice holds most of their lines"
+    if speaker not in voices:
+        return "they spoke too little by themselves for a voice"
+    for owner in unnamed:
+        if loudest[owner] == speaker and heard[owner][speaker] >= here[speaker]:
+            return f"the voice in their lines is heard longer in {owner}'s"
+    strangers = _strangers_share(label, heard, loudest, voices)
+    return SOMEBODY_ELSE if strangers >= MINOR_SPEECH_SHARE else None
 
 
 def _strangers_share(
@@ -259,7 +278,14 @@ def hear(
     spans = note_speakers(markdown, max((turn.end for turn in there.segments), default=0.0))
     ours = {label for label in spans if label in own or is_room_label(label)}
     found, missed = voices_of_labels(spans, names, there, echoes, ours)
-    held = names_that_hold(typed, {label: there.voices[who] for label, who in found.items()})
+    lines, loudest = _in_the_lines(spans, there, echoes, ours)
+    voices = {
+        label: there.voices[who]
+        for label, who in loudest.items()
+        if who in there.voices
+        and lines[label][who] >= max(h[who] for k, h in lines.items() if k not in ours)
+    }
+    held = names_that_hold(typed, voices)
     found = {label: who for label, who in found.items() if label not in typed or label in held}
     # A voice is made of every turn there was, the echo's among them.
     speakers, scraps = worth_learning(found, there.segments)
@@ -296,15 +322,14 @@ def teach(
     own: Iterable[str] = (),
 ) -> Lesson:
     """Keep the voice of each label under its name, in the place of what that person had from the
-    same recording. The labels `asked` for take along what others had of their voice
+    same recording (`_gives_way`). The labels `asked` for take along what others had of their voice
     (`_shared_out`). `own` are the names of the user's side."""
     mine = {name.casefold() for name in own}
     missed: dict[str, Refusal] = {}
     while True:
         taught = {label: sample for label, sample in heard.items() if label not in missed}
         kept = _shared_out(known, taught, names, asked, mine)
-        calls = {(names[label].casefold(), sample.session) for label, sample in taught.items()}
-        left = [k for k in kept if (k.now.casefold(), k.sample.session) not in calls]
+        left = [k for k in kept if not _gives_way(k, kept, taught, names)]
         refused = {
             label: why
             for label, sample in taught.items()
@@ -320,6 +345,26 @@ def teach(
     return Lesson(_profiles(known, samples, respelled), missed, taken)
 
 
+def _gives_way(
+    one: _Kept, kept: list[_Kept], taught: Mapping[str, VoiceSample], names: Mapping[str, str]
+) -> bool:
+    """Whether a person has a better sample of the same recording now. Where the two are unlike,
+    one is somebody else's: another note of the recording may count its speakers in another order.
+    Which, only what there is of the person from other recordings can tell (`_why_not`)."""
+    session = one.sample.session
+    elsewhere = any(_same(k.now, one.now) and k.sample.session != session for k in kept)
+    return any(
+        _same(one.now, names[label])
+        and session == voice.session
+        and (elsewhere or closeness(voice.vector, [one.sample.vector]) >= UNLIKE_SIMILARITY)
+        for label, voice in taught.items()
+    )
+
+
+def _is_name(label: str) -> bool:
+    return speaker_name_problem(label) is None
+
+
 def _shared_out(
     known: list[VoiceProfile],
     taught: Mapping[str, VoiceSample],
@@ -327,9 +372,10 @@ def _shared_out(
     asked: Container[str],
     own: Container[str],
 ) -> list[_Kept]:
-    """Every sample the profiles hold, with whose it is now. A label asked for takes what anybody
-    had of its voice from this very recording; and from whom the note means by it, when the voice
-    is theirs, all they had but for what is somebody else's."""
+    """Every sample the profiles hold, with whose it is now. A name asked for takes what anybody had
+    of its voice from this very recording, and a "Speaker 1" does not: whoever typed a name for it
+    did not see whose voice it is known as. From whom the note means by a label, when the voice is
+    theirs, it takes all they had but for what is somebody else's."""
     kept = []
     for profile in known:
         # Nobody else goes by such a name in a note, so the note cannot say whom it means.
@@ -346,8 +392,12 @@ def _shared_out(
             takes = [
                 label
                 for label, voice in takers.items()
-                if (alike[label] >= PERSON_SIMILARITY and sample.session == voice.session)
-                or (alike[label] >= UNLIKE_SIMILARITY and label in meant)
+                if (alike[label] >= LIKELY_SIMILARITY and label in meant)
+                or (
+                    alike[label] >= PERSON_SIMILARITY
+                    and sample.session == voice.session
+                    and (nameless or _is_name(label))
+                )
             ]
             taker = max(takes, key=alike.__getitem__, default=None)
             now = profile.name if taker is None else names[taker]
@@ -395,15 +445,18 @@ def _profiles(
     known: list[VoiceProfile], samples: list[tuple[str, VoiceSample]], respelled: Iterable[str]
 ) -> list[VoiceProfile]:
     """The profiles of whoever has a sample: a name known keeps its place, and its letters but for
-    the respelled."""
-    letters = {name.casefold(): name for name in respelled}
-    people = {}
-    for profile in known:
-        key = profile.name.casefold()
-        people[key] = replace(profile, name=letters.get(key, profile.name), samples=())
+    the respelled. An older tapeback told Ann from ann, and they may be two."""
+    people = {profile.name: replace(profile, samples=()) for profile in known}
     for name, sample in samples:
+        alike = (one for one in people if _same(one, name))
+        key = name if name in people else next(alike, name)
         new = VoiceProfile(id=str(uuid.uuid4()), name=name, samples=())
-        person = people.setdefault(name.casefold(), new)
+        person = people.setdefault(key, new)
         if sample not in person.samples:
-            people[name.casefold()] = replace(person, samples=(*person.samples, sample))
-    return [person for person in people.values() if person.samples]
+            people[key] = replace(person, samples=(*person.samples, sample))
+    letters = {name.casefold(): name for name in respelled}
+    return [
+        replace(person, name=letters.get(person.name.casefold(), person.name))
+        for person in people.values()
+        if person.samples
+    ]

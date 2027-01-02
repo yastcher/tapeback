@@ -21,6 +21,7 @@ if TYPE_CHECKING:
     from tapeback.settings import Settings
 
 NO_WORDS = "no line of the note is theirs."
+MAY_BE_ANOTHERS = "some of the speech there may be somebody else's."
 
 
 def name_only_voice(
@@ -37,11 +38,7 @@ def name_only_voice(
         return known, "your voice profiles name that side already."
     voice = only_speaker(diarization)
     if voice is None:
-        return known, (
-            "more than one voice there."
-            if len(speakers) > 1
-            else "some of the speech there may be somebody else's."
-        )
+        return known, ("more than one voice there." if len(speakers) > 1 else MAY_BE_ANOTHERS)
     heard = diarization.voices.get(voice)
     if is_unlike(given, heard):
         return known, "the voice there is nothing like the one you know by that name."
@@ -76,5 +73,6 @@ def why_unnamed(note: str, settings: Settings, why: str) -> str | None:
     elif labels_speakers(settings.stt_backend, settings.stt_model):
         why = "the STT model labels speakers itself, anew in every upload."
     elif why != NO_WORDS and (label := min(filter(is_numbered_label, theirs), default=None)):
-        why += f' To name {label} and save their voice: tapeback voices learn NOTE "{label}=NAME"'
+        and_save = "" if why == MAY_BE_ANOTHERS else " and save their voice"
+        why += f' To name {label}{and_save}: tapeback voices learn NOTE "{label}=NAME"'
     return f"The name given for the other side is not used: {why}"

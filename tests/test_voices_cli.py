@@ -240,16 +240,23 @@ def test_a_rename_that_cannot_stand_is_refused_before_anything_runs(runner, vaul
     assert not profiles_path().exists()
 
 
-def test_a_note_that_writes_a_name_two_ways_is_refused_before_anything_runs(runner, vault_env):
+@pytest.mark.parametrize(
+    ("first", "second", "name"),
+    [("Ann", "ann", "ann"), ("Jos\u00e9", "Jose\u0301", "Jos\u00e9")],
+    ids=["a capital", "an accent"],
+)
+def test_a_note_that_writes_a_name_two_ways_is_refused_before_anything_runs(
+    runner, vault_env, first, second, name
+):
     note = Path(_note(vault_env))
     note.write_text(
-        note.read_text().replace("Speaker 1", "Ann") + "\n[00:00:03] **ann:** Friday.\n"
+        note.read_text().replace("Speaker 1", first) + f"\n[00:00:03] **{second}:** Friday.\n"
     )
 
     result = runner.invoke(cli, ["voices", "learn", str(note)])
 
     assert result.exit_code == 1
-    assert result.output.startswith("Error: Ann and ann are one name to tapeback.")
+    assert result.output.startswith(f"Error: {first} and {name} are one name to tapeback.")
 
 
 def test_a_note_without_its_recording_in_the_vault_learns_nothing(runner, vault_env):

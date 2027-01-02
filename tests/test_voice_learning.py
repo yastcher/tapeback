@@ -7,6 +7,7 @@ import pytest
 
 from tapeback import _learning
 from tapeback._learning import (
+    hear,
     voices_of_labels,
     worth_learning,
 )
@@ -23,6 +24,23 @@ def _profile(name: str, *vectors: tuple[float, ...]) -> VoiceProfile:
         for i, vector in enumerate(vectors)
     )
     return VoiceProfile(id=f"id-{name}", name=name, samples=samples)
+
+
+def test_a_name_that_is_not_learned_is_in_the_note_all_the_same():
+    """Ann speaks there, and somebody beside her without lines. Boris, called so by a slip, would
+    be a second Ann."""
+    note = "[00:00:00] **Ann:** The numbers.\n\n[00:00:30] **Speaker 1:** The plan.\n"
+    there = Diarization(
+        _speech(("SPEAKER_00", 0.0, 24.0), ("SPEAKER_02", 24.0, 30.0), ("SPEAKER_01", 30.0, 50.0)),
+        {"SPEAKER_00": A, "SPEAKER_01": B},
+        "nemotron",
+    )
+    typed = {"Speaker 1": "Ann"}
+
+    heard = hear(note, {"Ann": "Ann", "Speaker 1": "Ann"}, typed, there, (), ["You"])
+
+    assert heard.missed["Ann"].two_there
+    assert heard.held == {}
 
 
 def _speech(*turns: tuple[str, float, float]) -> list[DiarizationSegment]:
@@ -148,6 +166,77 @@ def test_a_second_voice_without_lines_of_its_own_may_be_hers(monkeypatch, nudge,
 
     assert found == ({"Ann": "SPEAKER_00"} if learned else {})
     assert missed == ({} if learned else SOMEBODY_ELSE)
+
+
+def test_a_line_put_right_by_hand_does_not_say_whose_the_others_are():
+    """The whole side was Ann in a note without diarization, and one line is Cyril's now. Boris
+    speaks longest in what is left, and begins it."""
+    found, missed = _voices(
+        {"Ann": [(0.0, 60.0), (80.0, 100.0)], "Cyril": [(60.0, 80.0)]},
+        ("SPEAKER_01", 0.0, 40.0),
+        ("SPEAKER_00", 40.0, 60.0),
+        ("SPEAKER_02", 60.0, 80.0),
+        ("SPEAKER_00", 80.0, 100.0),
+        voices={"SPEAKER_00": A, "SPEAKER_01": B, "SPEAKER_02": (0.0, 0.0, 1.0)},
+    )
+
+    assert (found, missed) == ({"Cyril": "SPEAKER_02"}, SOMEBODY_ELSE)
+
+
+def test_a_number_may_stand_for_two_people():
+    """Another diarizer took them for one, and who has typed a name for it meant one of them."""
+    there = Diarization(
+        _speech(("SPEAKER_00", 0.0, 50.0), ("SPEAKER_01", 50.0, 80.0)),
+        {"SPEAKER_00": A, "SPEAKER_01": B},
+        "nemotron",
+    )
+
+    found, missed = voices_of_labels({"Speaker 1": [(0.0, 80.0)]}, {"Speaker 1": "Boris"}, there)
+
+    assert (found, missed) == ({}, {"Speaker 1": SOMEBODY_ELSE["Ann"]})
+
+
+def test_quick_replies_between_her_sentences_are_not_told_by_her_voice():
+    """A timecode has whole seconds, so their lines are mostly hers. They are Boris's, who has
+    another label later on, and nobody is two people in the note."""
+    note = (
+        "[00:00:02] **Speaker 1:** The numbers.\n\n[00:00:08] **Speaker 2:** Yes.\n\n"
+        "[00:00:09] **Speaker 1:** They are better.\n\n[00:00:30] **Speaker 3:** The plan.\n"
+    )
+    there = Diarization(
+        _speech(
+            ("SPEAKER_00", 2.0, 8.6),
+            ("SPEAKER_01", 8.6, 8.9),
+            ("SPEAKER_00", 9.1, 30.0),
+            ("SPEAKER_02", 30.0, 50.0),
+        ),
+        {"SPEAKER_00": A, "SPEAKER_02": B},
+        "nemotron",
+    )
+    typed = {"Speaker 1": "Ann", "Speaker 2": "Boris", "Speaker 3": "Boris"}
+
+    heard = hear(note, typed, typed, there, (), ["You"])
+
+    assert heard.held == typed
+    assert heard.speakers == {"Speaker 1": "SPEAKER_00", "Speaker 3": "SPEAKER_02"}
+
+
+def test_my_word_in_her_speech_does_not_take_her_voice_from_her_lines():
+    """The note has the rest of what she says under me, and so Boris became another Ann."""
+    note = (
+        "[00:00:02] **Ann:** It is a long story.\n\n[00:00:08] **You:** Yes, I see.\n\n"
+        "[00:00:50] **Speaker 2:** And now I.\n"
+    )
+    there = Diarization(
+        _speech(("SPEAKER_00", 2.0, 50.0), ("SPEAKER_01", 50.0, 75.0)),
+        {"SPEAKER_00": A, "SPEAKER_01": B},
+        "nemotron",
+    )
+    typed = {"Speaker 2": "Ann"}
+
+    heard = hear(note, {"Ann": "Ann"} | typed, typed, there, (), ["You"])
+
+    assert heard.held == {}
 
 
 def test_several_of_them_count_together():

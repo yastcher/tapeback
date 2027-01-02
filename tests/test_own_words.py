@@ -240,7 +240,7 @@ def test_a_note_without_speakers_is_summarized_whatever_is_under_its_title(note,
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root writes what it likes")
 @pytest.mark.parametrize("closed", ["the note", "its folder"])
-@pytest.mark.parametrize("command", [["summarize"]], ids=str)
+@pytest.mark.parametrize("command", [["summarize"], ["voices", "learn", "Ann=Anya"]], ids=str)
 def test_a_note_that_cannot_be_written_is_refused_before_the_work(
     runner, note, llm_endpoint, command, closed
 ):
