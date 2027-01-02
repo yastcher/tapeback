@@ -47,7 +47,7 @@ from tapeback.models import Diarization, Segment
 from tapeback.recorder import validate_session_name
 from tapeback.settings import Settings
 from tapeback.summarizer import maybe_summarize
-from tapeback.vault import make_folders, save_audio_to_vault
+from tapeback.vault import make_folders
 from tapeback.voice_profiles import ProfileError, load_profiles, name_speakers
 
 StatusCallback = Callable[[str], None]
@@ -104,10 +104,7 @@ def process_file(
                 audio_path, tmp_dir, settings, diarize=diarize, on_status=report
             )
 
-        audio_dest = save_audio_to_vault(audio_path, settings, name)
-        report(f"Audio saved: {audio_dest}")
-        md_path = save_note(name, audio_dest, transcript, settings, report)
-
+        md_path = save_note(name, audio_path, transcript, settings, report)
         add_summary(md_path, settings, transcript[1], report)
 
     return md_path

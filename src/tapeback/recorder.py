@@ -36,7 +36,7 @@ class RecordingTooShort(TapebackError):
 
 
 _SESSION_NAME_RE = re.compile(r"^[\w-]+$")
-# A file name takes 255 bytes, and this one gets `_12`, `_live.md` or `.wav.partial` after it.
+# A file name takes 255 bytes, and this one gets `_12`, `_live.md` or `.wav.1a2b3c4d.partial` too.
 LONGEST_NAME_BYTES = 200
 
 _SESSIONS_DIR_NAME = "sessions"

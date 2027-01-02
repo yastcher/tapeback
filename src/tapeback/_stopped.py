@@ -28,7 +28,7 @@ from tapeback.pipeline import (
 )
 from tapeback.recorder import Recorder, RecordingTooShort
 from tapeback.settings import Settings, SettingsRefused
-from tapeback.vault import make_folders, remove_live_markdown, save_audio_to_vault
+from tapeback.vault import make_folders, remove_live_markdown
 
 
 class ProcessingFailed(TapebackError):
@@ -102,9 +102,7 @@ def make_note(
         )
         transcript[1]["held"] = held
 
-        audio_dest = save_audio_to_vault(stereo_path, settings, name)
-        report(f"Audio saved: {audio_dest}")
-        md_path = save_note(name, audio_dest, transcript, settings, report, gaps)
+        md_path = save_note(name, stereo_path, transcript, settings, report, gaps)
         remove_live_markdown(settings, directory.name)  # whichever process has written it
         shutil.rmtree(directory, ignore_errors=True)
 

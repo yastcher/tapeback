@@ -1,9 +1,11 @@
 """Obsidian vault I/O — save audio and markdown to vault directories."""
 
+import contextlib
 import errno
 import os
+import secrets
 import shutil
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 from tapeback._errors import TapebackError
@@ -13,7 +15,7 @@ from tapeback.settings import Settings
 
 def _unique_path(path: Path) -> Path:
     """Return a unique path by adding _1, _2, etc. suffix if file exists."""
-    if not path.exists():
+    if not os.path.lexists(path):  # a link that leads nowhere takes the name too
         return path
 
     stem = path.stem
@@ -23,15 +25,36 @@ def _unique_path(path: Path) -> Path:
     counter = 1
     while True:
         new_path = parent / f"{stem}_{counter}{suffix}"
-        if not new_path.exists():
+        if not os.path.lexists(new_path):
             return new_path
         counter += 1
 
 
+def _free_name(wanted: Path) -> Path:
+    """The first of these names nobody has, taken at once by an empty file: two runs may come to it
+    together."""
+    while True:
+        path = _unique_path(wanted)
+        with contextlib.suppress(FileExistsError):
+            path.touch(exist_ok=False)
+            return path
+
+
 def _ensure_within_vault(path: Path, vault_path: Path) -> None:
-    """Defence-in-depth: reject paths that resolve outside the vault root."""
-    if not path.resolve().is_relative_to(vault_path.resolve()):
+    """Defence-in-depth: reject paths that resolve outside the vault root. What lies under the name
+    itself is not written to: see `_free_name`."""
+    place = Path(os.path.normpath(path.parent.resolve() / path.name))
+    if not place.is_relative_to(vault_path.resolve()):
         raise TapebackError(f"Refusing to write outside vault: {path}")
+
+
+@contextlib.contextmanager
+def _full_disk_names(path: Path) -> Iterator[None]:
+    """A write that fails for want of space does not say where, and the person has to hear it."""
+    try:
+        yield
+    except OSError as error:
+        raise OSError(error.errno, error.strerror, str(path)) from error
 
 
 def _atomic_write(path: Path, content: str) -> None:
@@ -39,7 +62,8 @@ def _atomic_write(path: Path, content: str) -> None:
     there stays as private as it was."""
     tmp_path = path.with_suffix(path.suffix + ".tmp")
     try:
-        tmp_path.write_text(content, encoding="utf-8")
+        with _full_disk_names(path):
+            tmp_path.write_text(content, encoding="utf-8")
         if path.exists():
             shutil.copymode(path, tmp_path)
         os.replace(tmp_path, path)
@@ -89,17 +113,31 @@ def save_audio_to_vault(
 
     attachments_dir.mkdir(parents=True, exist_ok=True)
 
-    audio_dest = _unique_path(attachments_dir / f"{session_name}.wav")
-    _ensure_within_vault(audio_dest, settings.vault_path)
-    partial = audio_dest.with_name(f".{audio_dest.name}.partial")
+    wanted = attachments_dir / f"{session_name}.wav"
+    _ensure_within_vault(wanted, settings.vault_path)
+    partial = wanted.with_name(f".{wanted.name}.{secrets.token_hex(4)}.partial")
     try:
         shutil.copy2(audio_path, partial)
+        audio_dest = _free_name(wanted)
         os.replace(partial, audio_dest)
     except BaseException:  # a full disk, Ctrl+C, a closed terminal
         partial.unlink(missing_ok=True)
         raise
 
     return audio_dest
+
+
+@contextlib.contextmanager
+def sound_of_a_note(audio: Path, settings: Settings, session_name: str) -> Iterator[Path]:
+    """The recording in the vault, for the note made in the block. Without that the copy goes: each
+    try would leave one."""
+    saved = save_audio_to_vault(audio, settings, session_name)
+    try:
+        yield saved
+    except BaseException:
+        if not saved.samefile(audio):
+            saved.unlink()
+        raise
 
 
 def save_markdown_to_vault(
@@ -117,9 +155,14 @@ def save_markdown_to_vault(
     meetings_dir = settings.vault_path / settings.meetings_dir
     meetings_dir.mkdir(parents=True, exist_ok=True)
 
-    md_dest = _unique_path(meetings_dir / f"{session_name}.md")
-    _ensure_within_vault(md_dest, settings.vault_path)
-    _atomic_write(md_dest, markdown)
+    wanted = meetings_dir / f"{session_name}.md"
+    _ensure_within_vault(wanted, settings.vault_path)
+    md_dest = _free_name(wanted)
+    try:
+        _atomic_write(md_dest, markdown)
+    except BaseException:
+        md_dest.unlink(missing_ok=True)
+        raise
 
     return md_dest
 
