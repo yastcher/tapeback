@@ -734,3 +734,21 @@ it hangs presses Ctrl+C. Nearly all of it is `loudnorm`, one side after the othe
 ways, and both may be taken: an ffmpeg for each side, which would halve it, and its `-progress` read into
 the lines other stages have. To measure first: whether two at once are faster on a laptop whose processor
 is held back by heat.
+
+## 42. Found 2027-01-02: an echo stays in a call where nobody else speaks, or the user says one phrase
+
+ADR-025 keeps it on purpose. When nearly all there is on the other side is the user's own voice, the
+file may as well be one whose microphone stands early, with loudspeakers, and the words taken out would
+be the other person's. And one phrase has no other to confirm its delay. Then every word of the user
+stands in the note twice, the second time under a Speaker 1, or under the name given with `--with`.
+
+In a recording of tapeback's own the two sides stand together within 0.2 s, so a copy that comes later
+than that is an echo, whoever speaks. Owed, if a real call shows it: ask who spoke only in a file from
+elsewhere and in an older recording (`_crosstalk.drop_crosstalk`, `early`), which the caller knows.
+
+## 43. Found 2027-01-02: `voices learn` takes the user for one of the others when they have put their own name into the note
+
+`You` replaced by hand with one's own name, and `TAPEBACK_YOUR_NAME` not set: the command looks for that
+person on the other side, hears Anna in their lines, and learns neither, "their lines are the same voice
+as another name's". 0.12.0 did the same. Owed: the microphone is louder in the user's own lines, and
+`pipeline.voices_of_recording` has both channels; or say in the refusal to set the name.
