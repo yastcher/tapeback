@@ -205,10 +205,18 @@ def is_zombie(pid: int) -> bool:
 
 
 def born(pid: int) -> str | None:
-    """When a process was started, by the kernel; None once it has exited. With its pid it names
-    that process and no other, whatever program it runs."""
+    """When a process was started, by the kernel, which counts from the boot, and on which boot;
+    None once it has exited. With its pid it names that process and no other, whatever program it
+    runs."""
     fields = _stat(pid)
-    return fields[22 - 3] if fields and fields[0] != "Z" else None
+    return f"{_boot_id()}:{fields[22 - 3]}" if fields and fields[0] != "Z" else None
+
+
+def _boot_id() -> str:
+    try:
+        return Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+    except OSError:  # a recorder that could not be noted would run on
+        return ""
 
 
 def _stat(pid: int) -> list[str]:

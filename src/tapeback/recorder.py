@@ -392,7 +392,7 @@ class Recorder:
             _session.terminate_process(pid)
         _session.wait_and_kill(live)
         for recorder in recorders:
-            # One that died earlier may be our zombie: a zombie has no cmdline to match.
+            # One that died earlier may be our zombie, which does not run.
             _session.reap(recorder["pid"], os.WNOHANG)
 
         with _session.locked(self._lock_file):
