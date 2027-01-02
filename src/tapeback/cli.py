@@ -28,7 +28,6 @@ from tapeback.recorder import (
     NoActiveRecording,
     Recorder,
     as_session_name,
-    detect_devices,
     without_a_note,
 )
 from tapeback.settings import Settings, SettingsRefused, get_settings
@@ -194,7 +193,6 @@ def start(
     settings.diarize_mic = settings.diarize_mic or diarize_mic
     settings.summarize = settings.summarize and not no_summarize
 
-    detect_devices(settings)
     session = Recorder().start(settings, session_name=name and as_session_name(name))
     recorder = Recorder().of(session)
     with contextlib.suppress(KeyboardInterrupt):

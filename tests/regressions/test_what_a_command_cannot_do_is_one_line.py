@@ -6,7 +6,7 @@ with no sound in it. The tray logged such a page for every call it could not pro
 
 import json
 import shutil
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -50,9 +50,8 @@ def test_a_recording_is_in_progress_already(told, recording_started):
 @pytest.mark.parametrize("missing", ["pactl", "parecord"])
 def test_the_tools_that_record_are_not_installed(missing, told, vault_env, tmp_path, monkeypatch):
     monkeypatch.setenv("PATH", str(tmp_path))
-    if missing == "parecord":
-        monkeypatch.setenv("TAPEBACK_MIC_SOURCE", "a.mic")
-        monkeypatch.setenv("TAPEBACK_MONITOR_SOURCE", "a.monitor")
+    if missing == "pactl":
+        (tmp_path / "parecord").touch(0o755)
 
     assert told("start") == (
         f"Error: {missing} not found. Install: sudo apt install pulseaudio-utils"
@@ -126,15 +125,11 @@ def test_the_tray_says_why_it_does_not_record(defect, vault_env, tmp_path, monke
     monkeypatch.setenv("PATH", str(tmp_path))
     app = TrayApp(get_settings())
 
-    with (
-        patch.object(app, "_recorder") as recorder,
-        caplog.at_level("ERROR", logger="tapeback.tray"),
-    ):
-        if defect:
-            recorder.start.side_effect = IndexError("list index out of range")
-            monkeypatch.setenv("TAPEBACK_MIC_SOURCE", "a.mic")
-            monkeypatch.setenv("TAPEBACK_MONITOR_SOURCE", "a.monitor")
-            app._settings = get_settings()
+    if defect:
+        start = MagicMock(side_effect=IndexError("list index out of range"))
+        monkeypatch.setattr(app._recorder, "start", start)
+
+    with caplog.at_level("ERROR", logger="tapeback.tray"):
         app._do_start(_Shown())
 
     [record] = caplog.records
@@ -143,7 +138,8 @@ def test_the_tray_says_why_it_does_not_record(defect, vault_env, tmp_path, monke
         assert record.exc_info is not None
     else:
         assert record.getMessage() == (
-            "Failed to start recording: pactl not found. Install: sudo apt install pulseaudio-utils"
+            "Failed to start recording: parecord not found. Install: "
+            "sudo apt install pulseaudio-utils"
         )
         assert record.exc_info is None
 

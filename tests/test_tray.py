@@ -39,6 +39,12 @@ def _turning_loop(tray_app) -> MagicMock:
 # --- Menu layout (pure function) ---
 
 
+def _slowly(_settings) -> tuple[str, str]:
+    """What the sound server calls its sources."""
+    time.sleep(0.3)
+    return "fake.monitor", "fake.mic"
+
+
 def test_build_menu_items_idle_state():
     """In IDLE state, only Start (and shared items) are visible."""
     items = build_menu_items(TrayState.IDLE)
@@ -152,10 +158,7 @@ def test_do_start_success(tray_app):
     tray_app._shown = _Shown()
     takes = {"monitor": [{"path": "/sessions/daily/monitor.wav"}]}
     tray_app._recorder.start.return_value = {"session_name": "daily", "takes": takes}
-    # detect_devices probes pactl on the host; mock it so the test is hermetic
-    # (CI runners and minimal containers don't ship pulseaudio-utils).
-    with patch("tapeback.tray.detect_devices"):
-        tray_app._do_start(tray_app._shown)
+    tray_app._do_start(tray_app._shown)
     tray_app._recorder.start.assert_called_once_with(tray_app._settings)
     assert tray_app._shown.recorder is tray_app._recorder.of.return_value
     assert tray_app._shown.directory == Path("/sessions/daily")
@@ -167,8 +170,7 @@ def test_do_start_failure_resets_to_idle_via_threadsafe(tray_app):
     tray_app._shown = _Shown()
     loop = _turning_loop(tray_app)
     tray_app._recorder.start.side_effect = RuntimeError("parecord not found")
-    with patch("tapeback.tray.detect_devices"):
-        tray_app._do_start(tray_app._shown)
+    tray_app._do_start(tray_app._shown)
     loop.call_soon_threadsafe.assert_called_once()
     assert tray_app._state == TrayState.IDLE
 
@@ -221,7 +223,7 @@ def test_a_stop_while_the_recording_is_starting_ends_it(tray_app, fake_parecord,
     """It found none yet, and the microphone was recorded behind an idle tray."""
     tray_app._recorder = Recorder()
     tray_app._loop = MagicMock()
-    monkeypatch.setattr("tapeback.tray.detect_devices", lambda _settings: time.sleep(0.3))
+    monkeypatch.setattr("tapeback.recorder.detect_devices", _slowly)
     ended = threading.Event()
     tray_app._loop.call_soon_threadsafe.side_effect = lambda *_: ended.set()
 
@@ -359,7 +361,7 @@ def test_quit_right_after_the_recording_has_begun_ends_it(
     """Its recorders went on, with no tray to show them: they were spawned after the quit, or a
     Stop was still asking what they are as the tray was gone."""
     tray_app._recorder = Recorder()
-    monkeypatch.setattr("tapeback.tray.detect_devices", lambda _settings: time.sleep(0.3))
+    monkeypatch.setattr("tapeback.recorder.detect_devices", _slowly)
     spawn, asks, pids = _session.spawn_take, _session.recorder_runs, []
     monkeypatch.setattr(_session, "spawn_take", lambda *take: pids.append(spawn(*take)) or pids[-1])
     at_its_recorders = threading.Event()
@@ -387,7 +389,7 @@ def test_quit_does_not_wait_for_a_start_that_hangs(tray_app, monkeypatch):
     """The sound server does not answer."""
     answers = threading.Event()
     monkeypatch.setattr("tapeback.tray._STARTS_IN_SECONDS", 0.05)
-    monkeypatch.setattr("tapeback.tray.detect_devices", lambda _: answers.wait(WAIT_SECONDS))
+    tray_app._recorder.start.side_effect = lambda _settings: answers.wait(WAIT_SECONDS)
     tray_app._on_start()
 
     tray_app._on_quit()

@@ -20,7 +20,6 @@ def test_start_exits_cleanly_when_peer_stop_finished(runner, vault_env):
     with (
         patch("tapeback.cli.get_settings", return_value=Settings(vault_path=vault_env)),
         patch("tapeback.cli.Recorder", return_value=recorder),
-        patch("tapeback.cli.detect_devices", return_value=("mon", "mic")),
         patch("tapeback._stopped.stop_and_process") as mock_stop,
         patch("time.sleep"),
     ):
@@ -43,7 +42,6 @@ def test_start_exits_cleanly_when_stop_races_after_is_recording(runner, vault_en
     with (
         patch("tapeback.cli.get_settings", return_value=Settings(vault_path=vault_env)),
         patch("tapeback.cli.Recorder", return_value=recorder),
-        patch("tapeback.cli.detect_devices", return_value=("mon", "mic")),
         patch(
             "tapeback._stopped.stop_and_process",
             side_effect=NoActiveRecording("No recording in progress."),

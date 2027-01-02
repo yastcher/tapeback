@@ -62,6 +62,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **The live note loses less.** A sentence said across the end of a minute is whole: it used to break off in the middle. When the speech model fails half-way through a minute, the rest of it is read again. One side's words stay when the other side fails, and so does a reply that two people begin at once.
 - A Whisper of your own that cannot work, in OpenAI's original format or in a folder that is not there, is reported when the recording starts, in the tray's log too, and by `tapeback process` at once. It used to come out after the call, as "Unable to open file 'model.bin'".
 - **`tapeback stop` left the microphone recording when a setting was refused.** A time zone or a language mistyped during the call, or another `.env` in the folder you stop it from, was enough. The recording now ends whatever the settings are, and the line about the refused one ends with the command that makes the note. `tapeback status` shows the recording in that case, too.
+- A recording begins 0.4 seconds sooner: the sound server was asked for its sources twice.
 
 ## [0.12.0] — 2026-12-23
 

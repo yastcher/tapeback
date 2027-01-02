@@ -650,14 +650,14 @@ under it better; to be measured on the mixed calls the rule of ADR-025 was measu
 ## 35. Found 2026-12-28: the check of a sound source cannot say no, and delays every recording
 
 Before a recording `detect_devices` tries `@DEFAULT_MONITOR@` and `@DEFAULT_SOURCE@` with a `parecord`
-of 0.2 s each (`_probe_source` in `recorder.py`), and `tapeback start` asks twice, so the first 0.8 s
-of a call are not recorded. The answer is always yes: it is read from the exit code after the process
+of 0.2 s each (`_probe_source` in `recorder.py`), so the first 0.4 s of a call are not recorded;
+0.8 until 2027-01-02, when it was asked twice. The answer is always yes: it is read from the exit code after the process
 was stopped, which is there in any case; a source that does not exist gets a yes, too. So the names
 from `pactl info`, meant for a sound server that does not know those two, are never used, and a source
 that is not there shows as a recorder that dies and is restarted (ADR-022). Two ways out: read whether
 `parecord` is still alive before stopping it, and ask once; or drop the check with the names from
 `pactl info`, since every PulseAudio and PipeWire of the last ten years knows the two. The second
-begins to record 0.8 s sooner. With the first, a computer without a microphone would not record at
+begins to record 0.4 s sooner still. With the first, a computer without a microphone would not record at
 all, where today it records the other side.
 
 ## 36. Found 2026-12-28: a file that was not transcribed left a copy in the vault. Fixed 2027-01-02

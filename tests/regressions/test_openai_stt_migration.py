@@ -309,10 +309,7 @@ def test_recording_error_hides_vendor_detail_in_command_tray_and_log(
             output = caplog.text
         else:
             args = ["start", "--no-live", directory.name] if entry == "start" else ["stop"]
-            with (
-                patch("tapeback.cli.Recorder", return_value=recorder),
-                patch("tapeback.cli.detect_devices", return_value=("monitor", "mic")),
-            ):
+            with patch("tapeback.cli.Recorder", return_value=recorder):
                 result = runner.invoke(cli, args)
             assert result.exit_code == 1, result
             output = result.output

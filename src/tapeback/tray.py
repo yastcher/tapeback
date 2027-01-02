@@ -21,7 +21,7 @@ from tapeback._recorder_watch import RecorderWatch
 from tapeback._sni import SNI_OBJECT_PATH, StatusNotifierItem, register_with_watcher
 from tapeback._stopped import stop_and_process
 from tapeback._tray_env import TrayEnv, detect_tray_env
-from tapeback.recorder import NoActiveRecording, Recorder, RecordingTooShort, detect_devices
+from tapeback.recorder import NoActiveRecording, Recorder, RecordingTooShort
 from tapeback.settings import Settings, get_settings
 
 logger = logging.getLogger(__name__)
@@ -265,7 +265,6 @@ class TrayApp:
 
     def _do_start(self, shown: _Shown) -> None:
         try:
-            detect_devices(self._settings)
             session = self._recorder.start(self._settings)
             shown.name = session["session_name"]
             shown.directory = _session.directory(session)
