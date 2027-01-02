@@ -193,6 +193,19 @@ def test_what_is_said_over_the_loudspeakers_is_told_by_its_words(said, mine):
     assert left == ([said] if mine else [])
 
 
+@pytest.mark.parametrize("after", [0.3, 0.45, 0.6])
+def test_a_word_of_theirs_is_one_word_in_the_microphone(after):
+    """I say "yes" right after hers, in one breath to the model: both were taken for hers."""
+    hers, mine = _channel((5.02, "Ann", "yes")), _channel((5.02 + after, "Me", "yes"))
+    words = [word for channel in (hers, mine) for word in channel.phrases[0].words or ()]
+    said = Segment(words[0].start, words[-1].end, "yes yes", words)
+    mic = Channel([said], hers.sound + mine.sound)
+
+    [left] = drop_crosstalk(mic, _channel((5.0, "Ann", "yes"), HERS), RATE, print)
+
+    assert left.words == [words[1]]
+
+
 def test_one_word_is_enough_to_measure_the_way_by():
     mic, monitor = _channel((5.02, "Ann", "yes")), _channel((5, "Ann", "yes"))
 

@@ -9,7 +9,7 @@ is left out: what the microphone has before the call may as well be said by some
 """
 
 import re
-from bisect import bisect_left
+from bisect import bisect_left, bisect_right
 from collections import defaultdict
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, replace
@@ -151,14 +151,30 @@ def _copies(
         later = delay.steady(int(word.start * here.rate)) / here.rate + delay.pace * word.start
         said_there[_letters(word)].append(word.start + later)
     said_there.pop("", None)  # a mark on its own is no word
-    over = []
+    near, shares = [], []
     for phrase in phrases:
         words = phrase.words or []
-        same = [_stands_near(word, said_there[_letters(word)]) for word in words]
-        asked = sum(same) >= max(1, min(COPIED_WORDS, (len(words) + 1) // 2))
-        shares = _shares(words, here, there, delay) if asked else [0.0] * len(words)
-        over.append(_came_over(same, shares))
-    return over
+        near.append([_near(word, said_there[_letters(word)]) for word in words])
+        asked = sum(map(bool, near[-1])) >= max(1, min(COPIED_WORDS, (len(words) + 1) // 2))
+        shares.append(_shares(words, here, there, delay) if asked else [0.0] * len(words))
+    same = _one_for_one(near, shares)
+    return [_came_over(*phrase) for phrase in zip(same, shares, strict=True)]
+
+
+def _one_for_one(
+    near: list[list[list[tuple[str, int]]]], shares: list[list[float]]
+) -> list[list[bool]]:
+    """Which words are the same as one of theirs, which is one word here as well: of two that may
+    be it, the one with more of its sound."""
+    same = [[False] * len(phrase) for phrase in near]
+    places = [(n, at) for n, phrase in enumerate(near) for at in range(len(phrase))]
+    taken: set[tuple[str, int]] = set()
+    for n, at in sorted(places, key=lambda place: -shares[place[0]][place[1]]):
+        free = next((word for word in near[n][at] if word not in taken), None)
+        if free is not None:
+            taken.add(free)
+            same[n][at] = True
+    return same
 
 
 def _followed(
@@ -304,11 +320,12 @@ def _without(phrases: list[Segment], over: list[list[bool]]) -> tuple[list[Segme
     return left, sum(map(sum, over))
 
 
-def _stands_near(word: Word, starts: list[float]) -> bool:
-    after = bisect_left(starts, word.start)
-    return any(
-        abs(at - word.start) <= MISPLACED_SECONDS for at in starts[max(0, after - 1) : after + 1]
-    )
+def _near(word: Word, starts: list[float]) -> list[tuple[str, int]]:
+    """Those of the same words of theirs that may be this one, the nearest first."""
+    first = bisect_left(starts, word.start - MISPLACED_SECONDS)
+    last = bisect_right(starts, word.start + MISPLACED_SECONDS)
+    found = sorted(range(first, last), key=lambda at: abs(starts[at] - word.start))
+    return [(_letters(word), at) for at in found]
 
 
 def _words(phrases: list[Segment]) -> Iterator[Word]:

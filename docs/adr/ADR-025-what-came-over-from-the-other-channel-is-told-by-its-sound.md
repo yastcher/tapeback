@@ -20,6 +20,8 @@ To a model a copy is not quiet, since loudness is levelled before it (ADR-006).
   half. When half of a phrase goes, the rest of the words it shares go along. One word of a longer
   phrase is chance.
 - Words go, not phrases: an answer given in the same breath stays.
+- A word of theirs is one word in the microphone: of two that may be it, the one with more of its
+  sound. So the user's "yes" right after theirs stays.
 - The microphone is later than the call, up to a second: the loudspeakers, and the words go from the
   microphone.
 - The microphone is earlier: the user's own voice came back from somebody's loudspeakers, or
