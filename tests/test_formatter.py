@@ -2,6 +2,7 @@
 
 import pytest
 
+from tapeback._errors import TapebackError
 from tapeback.formatter import (
     TranscriptMeta,
     _format_duration_hms,
@@ -452,20 +453,20 @@ def test_format_live_markdown_empty_segments():
 
 def test_save_live_markdown_creates_and_overwrites(settings, tmp_vault):
     """save_live_markdown should create the file and overwrite on subsequent calls."""
-    path1 = save_live_markdown("# First", settings, "test-session")
+    path1 = save_live_markdown("# Live Transcript 1", settings, "test-session")
     assert path1.exists()
-    assert path1.read_text() == "# First"
+    assert path1.read_text() == "# Live Transcript 1"
     assert path1.name == "test-session_live.md"
 
     # Overwrites, not unique suffix
-    path2 = save_live_markdown("# Second", settings, "test-session")
+    path2 = save_live_markdown("# Live Transcript 2", settings, "test-session")
     assert path2 == path1
-    assert path2.read_text() == "# Second"
+    assert path2.read_text() == "# Live Transcript 2"
 
 
 def test_remove_live_markdown(settings, tmp_vault):
     """remove_live_markdown should delete the file without error."""
-    save_live_markdown("# Content", settings, "test-session")
+    save_live_markdown("# Live Transcript 1", settings, "test-session")
     md_path = tmp_vault / "meetings" / "test-session_live.md"
     assert md_path.exists()
 
@@ -474,3 +475,22 @@ def test_remove_live_markdown(settings, tmp_vault):
 
     # Should not raise on missing file
     remove_live_markdown(settings, "test-session")
+
+
+@pytest.mark.parametrize("encoding", ["utf-8", "cp1251"])
+def test_the_note_of_a_recording_called_demo_live_is_no_draft_of_demo(
+    settings, tmp_vault, encoding
+):
+    """It was deleted with the draft there had been none of, and a live note was written over it."""
+    note = tmp_vault / "meetings" / "demo_live.md"
+    note.parent.mkdir(parents=True, exist_ok=True)
+    words = (
+        "---\ndate: demo_live\n---\n\n# Meeting demo live\n\n\u041f\u0440\u0438\u0432\u0435\u0442\n"
+    )
+    note.write_text(words, encoding=encoding)
+
+    remove_live_markdown(settings, "demo")
+    with pytest.raises(TapebackError, match=r"demo_live\.md is the note of another recording$"):
+        save_live_markdown("# Live Transcript demo", settings, "demo")
+
+    assert note.read_text(encoding=encoding) == words

@@ -118,6 +118,7 @@ def _hash(section: str) -> str:
 
 
 IN_PROGRESS = "recording in progress"
+LIVE_TITLE = "# Live Transcript "
 
 
 def _hms(seconds: float) -> tuple[int, int, int]:
@@ -414,7 +415,7 @@ def format_live_markdown(
     date_str, time_display = _session_date_time(session_name)
 
     lines = [
-        f"# Live Transcript {date_str} {time_display}",
+        f"{LIVE_TITLE}{date_str} {time_display}",
         "",
         f"**Language:** {language} | **Status:** {status}",
         "",

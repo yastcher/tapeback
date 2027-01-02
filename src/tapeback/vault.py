@@ -9,6 +9,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 
 from tapeback._errors import TapebackError
+from tapeback.formatter import LIVE_TITLE
 from tapeback.recorder import validate_session_name
 from tapeback.settings import Settings
 
@@ -224,14 +225,26 @@ def save_live_markdown(markdown: str, settings: Settings, session_name: str) -> 
 
     md_path = meetings_dir / f"{session_name}_live.md"
     _ensure_within_vault(md_path, settings.vault_path)
+    if md_path.exists() and not _is_draft(md_path):
+        raise TapebackError(f"{md_path} is the note of another recording")
     _atomic_write(md_path, markdown)
     return md_path
+
+
+def _is_draft(path: Path) -> bool:
+    """And not the note of a recording whose own name ends so."""
+    title = LIVE_TITLE.encode()
+    if not path.is_file():
+        return False
+    with path.open("rb") as file:
+        return file.read(len(title)) == title
 
 
 def remove_live_markdown(settings: Settings, session_name: str) -> None:
     """Remove the live transcript file (superseded by final version)."""
     md_path = settings.vault_path / settings.meetings_dir / f"{session_name}_live.md"
-    md_path.unlink(missing_ok=True)
+    if _is_draft(md_path):
+        md_path.unlink()
 
 
 def save_to_vault(

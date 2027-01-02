@@ -81,7 +81,7 @@ def test_the_draft_of_the_terminal_that_recorded_goes_too(runner, vault_env, rec
     recording_started(SESSION, summarize=False)
     draft = vault_env / "meetings" / f"{SESSION}_live.md"
     draft.parent.mkdir(exist_ok=True)
-    draft.write_text("recording in progress")
+    draft.write_text("# Live Transcript 2026-12-26 10:30\n")
 
     result = runner.invoke(cli, ["stop"])
 
