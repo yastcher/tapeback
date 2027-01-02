@@ -844,8 +844,9 @@ recorded, a missing or busy device for one. A restarted recorder logs to `mic.1.
 `mic.2.log`… The next recording of the same name leaves it alone and records into `<name>_1/`.
 To make its note after all, run the command that the line about the failure ends with. If the
 terminal is gone, give the file named after `Audio saved:` in the run record to `tapeback process`,
-or `stereo.wav` from this folder when the vault could not be written, with the options the recording
-was started with, `--no-summarize` and `--with` among them: the file does not keep them.
+or `stereo.wav` from this folder when the vault could not be written or a setting was refused, with
+the options the recording was started with, `--no-summarize` and `--with` among them: the file does
+not keep them.
 If FFmpeg fails to merge the channels, the terminal and run record include its first
 error line when available, rather than just the exit code.
 

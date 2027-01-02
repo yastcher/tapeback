@@ -52,4 +52,4 @@ def test_a_refused_setting_is_a_line_that_says_why(tmp_path, monkeypatch, refuse
         text=True,
     )
 
-    assert (run.returncode, run.stdout, run.stderr) == (1, "", f"Error: {why}\n")
+    assert (run.returncode, run.stdout, run.stderr) == (1, "Not recording.\n", f"Error: {why}\n")

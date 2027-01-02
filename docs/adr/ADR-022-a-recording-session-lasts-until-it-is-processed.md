@@ -6,6 +6,7 @@
 
 **Decision.**
 - Only a stop ends a session: `stop()` claims it under a lock, stops its recorders and removes `session.json`; nothing that reads the session changes it, and its audio stays in the session directory until it is processed.
+- A stop ends the recording before it asks for any setting (2027-01-02): the settings are the note's, and the terminal a recording is stopped in may have some that are refused. The sound is then merged in the session directory, and the line names the command for it. Until then such a stop left both recorders running, the microphone's included. `tapeback status` shows the recording first, too.
 - One recording at a time: a start looks for another under the lock it writes its session under (2027-01-01), or two started at once would both record, and a stop would end one.
 - Ctrl+C pressed again gives up what the note can do without, the end of the live draft or the speakers, and not the note (2027-01-01). The draft is waited for before the session is claimed: should the terminal be closed on it, a later stop still makes the note.
 - A stop signals only the processes the session was recorded with, since a session outlives its recorders, a reboot included; a claim left by a stop that has died is void. They are told by pid, by time of birth and by the boot that time is counted from (2027-01-01), not by their command line: for a moment after a spawn that is still the starter's, and a recorder taken for a stranger went on recording the microphone with no session left to stop it by.

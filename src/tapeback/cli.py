@@ -33,7 +33,7 @@ from tapeback.recorder import (
     as_session_name,
     detect_devices,
 )
-from tapeback.settings import Settings, get_settings
+from tapeback.settings import Settings, SettingsRefused, get_settings
 
 
 def _echo_status(msg: str) -> None:
@@ -269,11 +269,11 @@ def stop() -> None:
     Sends stop signal to a running 'tapeback start' process,
     then transcribes and saves the recording to vault.
     """
-    settings = get_settings()
     session = Recorder().session_to_stop()
     recorder = Recorder().of(session)
 
     try:
+        settings = _settings_of_the_note(recorder)
         _echo_remote_stt_notice(at_the_stop(settings, session))
 
         from tapeback.pipeline import stop_and_process
@@ -282,6 +282,15 @@ def stop() -> None:
     except KeyboardInterrupt:
         _echo_aborted(recorder, _session.directory(session))
         sys.exit(1)
+
+
+def _settings_of_the_note(recorder: Recorder) -> Settings:
+    try:
+        return get_settings()
+    except SettingsRefused as refused:
+        from tapeback.pipeline import end_without_a_note
+
+        end_without_a_note(recorder, refused, _echo_status)
 
 
 @cli.command(cls=_OneOnOne)
@@ -359,19 +368,18 @@ def status() -> None:
     port; the local server and model), what tells the speakers apart, and the audio
     sources.
     """
-    settings = get_settings()
-
-    recorder = Recorder()
-    session = recorder.get_session_info()
-
+    session = Recorder().get_session_info()
     if session:
         click.echo(f"Recording in progress: {session['session_name']}")
         click.echo(f"Started at: {session['started_at']}")
+    else:
+        click.echo("Not recording.")
+
+    settings = get_settings()
+    if session:
         own, settings = settings, at_the_stop(settings, session)  # what a stop here goes by
         if said := what_was_held(own, settings):
             click.echo(said)
-    else:
-        click.echo("Not recording.")
 
     click.echo(f"\nVault: {settings.vault_path}")
     click.echo(f"STT backend: {settings.stt_backend}")

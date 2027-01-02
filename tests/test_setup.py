@@ -218,7 +218,7 @@ def test_a_model_the_settings_refuse_is_mended_here(  # noqa: PLR0913 -- a table
         result = runner.invoke(cli, ["setup"], input=f"{dialog.split(': ')[1]}\n\n\n")
 
     assert refused.exit_code == 1
-    assert refused.output.startswith(f"Error: {why}")
+    assert refused.stderr.startswith(f"Error: {why}")
     assert result.exit_code == 0, result.output
     assert _lines(result)[0].startswith(why)
     assert dialog in _lines(result)

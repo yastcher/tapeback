@@ -9,7 +9,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import replace
 from functools import partial
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NoReturn
 
 import numpy as np
 
@@ -54,7 +54,7 @@ from tapeback.recorder import (
     RecordingTooShort,
     validate_session_name,
 )
-from tapeback.settings import Settings
+from tapeback.settings import Settings, SettingsRefused
 from tapeback.summarizer import maybe_summarize
 from tapeback.vault import remove_live_markdown, save_audio_to_vault
 from tapeback.voice_profiles import ProfileError, load_profiles, name_speakers
@@ -73,12 +73,12 @@ def _gpu_telemetry_enabled(settings: Settings) -> bool:
 
 @contextlib.contextmanager
 def _says_where_the_audio_stays(
-    directory: Path, session_name: str, settings: Settings, held: str
+    directory: Path, session_name: str, settings: Settings, *, there: bool
 ) -> Iterator[list[Path]]:
     """A failure once the recording has stopped becomes one line naming where its audio
     stays (ADR-022) and what makes the note of the last file the body has given, if it gave one;
-    the run log keeps the error itself. What was held to the start's word is set there, and not
-    here."""
+    the run log keeps the error itself. `there`: what the note is to be made with is set where the
+    recording started, and not here."""
     files: list[Path] = []
     try:
         yield files
@@ -90,7 +90,7 @@ def _says_where_the_audio_stays(
             # The copy in the vault has the name of the recording already.
             name = ("--name", session_name) if files[-1].parent == directory else ()
             again = f"run `{command_again(str(files[-1]), settings, *name)}`"
-            again += " where the recording started" if held else ""
+            again += " where the recording started" if there else ""
         raise ProcessingFailed(directory, error, again) from error
 
 
@@ -117,7 +117,7 @@ def stop_and_process(
     session_name = session["session_name"]
 
     with (
-        _says_where_the_audio_stays(output_dir, session_name, settings, held) as files,
+        _says_where_the_audio_stays(output_dir, session_name, settings, there=bool(held)) as files,
         run_log(session_name, settings, on_status) as report,
     ):
         if held:
@@ -144,6 +144,21 @@ def stop_and_process(
 
     shutil.rmtree(output_dir, ignore_errors=True)
     return md_path
+
+
+def end_without_a_note(
+    recorder: Recorder, refused: SettingsRefused, on_status: StatusCallback
+) -> NoReturn:
+    """The settings are the note's: where they are refused, the recording ends all the same, and
+    its sound waits for a run that has others (ADR-022)."""
+    on_status("Stopping recording...")
+    session = recorder.stop()
+    directory = _session.directory(session)
+    told = at_the_stop(Settings.model_construct(), session)
+    with _says_where_the_audio_stays(directory, session["session_name"], told, there=True) as files:
+        stereo_path, _gaps = merge_takes(session, directory, told.sample_rate)
+        files.append(stereo_path)
+        raise refused
 
 
 def _without(settings: Settings, *, diarize: bool, summarize: bool) -> Settings:
