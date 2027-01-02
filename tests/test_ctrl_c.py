@@ -96,6 +96,7 @@ def test_before_a_word_is_heard_the_recording_is_kept(
         "The note takes a few minutes. Ctrl+C again ends it now, with what is ready."
     )
     assert next_one not in result.output
+    assert "No speech detected" not in result.output
     folder = session_file().parent / FOLDER
     assert result.exit_code == 1
     assert result.output.splitlines()[-1] == (

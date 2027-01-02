@@ -1,6 +1,7 @@
 """The live note when something is in its way: the vault, the model, a long call without it. The
 recording goes on, and the terminal says what is wrong in a line, once."""
 
+import itertools
 import shutil
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -117,3 +118,53 @@ def test_a_draft_says_that_its_recording_has_ended(tmp_path, tmp_vault, model):
 
     assert "**Status:** recorded, no note yet" in _draft(live)
     assert "Shall we start?" in _draft(live)
+
+
+def test_what_the_model_says_of_later_pieces_is_not_said(tmp_path, tmp_vault, model, capsys):
+    """The words and the numbers in it differ from minute to minute, and it is no news."""
+    _both_sides(tmp_path, seconds=6.0)
+    live, pieces = _live(tmp_path, tmp_vault), itertools.count(1)
+
+    def says_how_it_went(_piece, *, on_status):
+        on_status(f"Warning: only {next(pieces)} MiB free")
+        return WORDS, {}
+
+    model.transcribe.side_effect = says_how_it_went
+    live._process_chunk()
+    _both_sides(tmp_path, seconds=12.0)
+    live._process_chunk()
+
+    assert model.transcribe.call_count == 4
+    assert capsys.readouterr().err.splitlines() == [
+        "Warning: only 1 MiB free",
+        "Warning: only 2 MiB free",
+    ]
+
+
+def test_a_piece_that_broke_off_at_once_does_not_go_back(tmp_path, tmp_vault, model):
+    """It begins before the end of the last one, and those two seconds were heard."""
+    _both_sides(tmp_path, seconds=6.0)
+    live = _live(tmp_path, tmp_vault)
+    live._process_chunk()
+    (mine,) = live._readers["mic"]
+    heard = mine.byte_offset
+    _both_sides(tmp_path, seconds=12.0)
+    model.transcribe.return_value = ([], {"partial": True})
+
+    live._process_chunk()
+
+    assert heard == 6 * 48000 * 2
+    assert mine.byte_offset == heard
+
+
+def test_the_two_sides_stand_in_the_draft_as_they_were_said(tmp_path, tmp_vault, model):
+    """Your side is heard first, whoever spoke first."""
+    _both_sides(tmp_path, seconds=6.0)
+    live = _live(tmp_path, tmp_vault)
+    later = [Segment(3.0, 4.0, "I am fine.")]
+    model.transcribe.side_effect = [(later, {}), (WORDS, {})]
+
+    live._process_chunk()
+
+    said = [line for line in _draft(live).splitlines() if line.startswith("[")]
+    assert said == ["[00:00:00] **Other:** Shall we start?", "[00:00:03] **You:** I am fine."]

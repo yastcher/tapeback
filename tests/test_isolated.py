@@ -9,7 +9,15 @@ from unittest.mock import Mock, patch
 import pytest
 
 from tapeback._isolated import WorkerFailed, job_settings, transcribe_isolated
-from tapeback._worker import EVENT_DONE, EVENT_INFO, EVENT_SEGMENT, EVENT_STATUS, emit, run_job
+from tapeback._worker import (
+    EVENT_DONE,
+    EVENT_ERROR,
+    EVENT_INFO,
+    EVENT_SEGMENT,
+    EVENT_STATUS,
+    emit,
+    run_job,
+)
 from tapeback._worker import main as worker_main
 
 
@@ -222,6 +230,18 @@ def test_a_card_that_fails_half_way_leaves_every_segment_once(settings, spawn, m
     spawn(lines)
     segments, _info = transcribe_isolated(Path("/fake/audio.wav"), asked, on_status=print)
     assert [s.text for s in segments] == ["The first.", "The second."]
+
+
+def test_the_reason_told_is_that_of_the_run_that_ended_it(settings, spawn):
+    """And not the card's, whose phrases are kept."""
+    info = _line(EVENT_INFO, data={"language": "en", "duration": 60.0})
+    card = [_segment_line(at, at + 1.0, f"Phrase {at:.0f}.") for at in (0.0, 1.0)]
+    spawn([info, *card, info, _line(EVENT_ERROR, message="no memory left")], returncode=1)
+    said: list[str] = []
+
+    transcribe_isolated(Path("/fake/audio.wav"), settings, on_status=said.append)
+
+    assert said == ["Worker stopped early (no memory left) — keeping the 2 segments it produced."]
 
 
 def test_the_cpu_that_breaks_off_sooner_leaves_what_the_card_heard(settings, spawn):

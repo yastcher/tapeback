@@ -6,7 +6,8 @@ FAKE_SPEECH gives them: {"Ann": ["Yes.", "Go on."]}, one for a turn. Only what t
 here, and tests/test_nemotron_engine.py holds it to the real package. FAKE_ENGINE spoils it:
 "no card", "the card fails", "the card crashes", "a chatty driver", "fails", "hangs",
 "dies" (without a word), "the driver crashes", "the driver hangs", "two labels" (everyone gets
-another one at 20 s); "the card crashes later" and "dies later" do it at the second piece of speech.
+another one at 20 s); "the card crashes later" and "dies later" do it at the second piece of speech,
+and after the first of them "the CPU fails" may follow a comma.
 """
 
 import ctypes
@@ -99,7 +100,7 @@ def backends() -> list[BackendDevice]:
 def _spoil(model: "Model", piece: int = 1) -> None:
     """What may go wrong once the model is at work."""
     when = "" if piece == 1 else " later"
-    if f"the card crashes{when}" == MOOD and model.on_card:
+    if f"the card crashes{when}" == MOOD.split(",")[0] and model.on_card:
         _crash(b"fake engine: vk::DeviceLostError")
     if MOOD == "dies later" and piece > 1:
         sys.exit(3)
@@ -127,7 +128,8 @@ class Model(_Closing):
             sys.stdout.flush()
         self.on_card = device is not None and device.device_type == "gpu"
         assert self.on_card or backend == "cpu"
-        if MOOD == "fails" or (MOOD == "the card fails" and self.on_card):
+        fails = "the card fails" if self.on_card else "the card crashes later, the CPU fails"
+        if MOOD in ("fails", fails):
             raise TranscribeError("loading the model: out of memory (status 9)")
 
     def diarize_session(self) -> "DiarizeSession":

@@ -17,6 +17,7 @@ from unittest.mock import MagicMock, Mock, patch
 import numpy as np
 import pytest
 
+from tapeback import _transducer as transducer_module
 from tapeback._engine import EngineFailed
 from tapeback._stt_models import ENGINE_MODELS
 from tapeback._transducer import Transducer
@@ -176,6 +177,58 @@ def test_ctrl_c_on_the_cpu_leaves_what_the_card_heard(
     assert next(ctrl_c, None) is None
     assert texts(segments) == ["The first one."]
     assert (info["partial"], info["interrupted"]) == (True, True)
+
+
+def test_a_cpu_that_fails_by_itself_leaves_what_the_card_heard_too(
+    tmp_vault, two_replies, fake_nvidia_smi, monkeypatch
+):
+    """Memory ran out for both: forty minutes of the card's words went with the CPU's none."""
+    fake_nvidia_smi(4096, IDLE)
+    monkeypatch.setenv("FAKE_ENGINE", "the card crashes later, the CPU fails")
+
+    segments, info = hear(two_replies, Settings(vault_path=tmp_vault, device="cuda"))
+
+    assert texts(segments) == ["The first one."]
+    assert info["partial"] is True
+
+
+def test_an_engine_at_work_has_all_the_time_it_needs(tmp_vault, two_replies, monkeypatch):
+    """It is ended after two minutes unless it has loaded its model by then, and hours of a call
+    take a processor longer than that."""
+    timers, at_work = [], []
+
+    class Timer:
+        def __init__(self, _seconds: float, _kill) -> None:
+            self.cancelled = False
+            timers.append(self)
+
+        def start(self) -> None:
+            pass
+
+        def cancel(self) -> None:
+            self.cancelled = True
+
+    monkeypatch.setattr("tapeback._engine.threading.Timer", Timer)
+    words = transducer_module.words_of
+    monkeypatch.setattr(
+        transducer_module,
+        "words_of",
+        lambda tokens: at_work.append(timers[-1].cancelled) or words(tokens),
+    )
+
+    hear(two_replies, Settings(vault_path=tmp_vault, device="cpu"))
+
+    assert at_work == [True, True]
+
+
+@pytest.mark.usefixtures("nemotron")
+def test_an_english_call_with_a_russian_name_in_it_is_english(tmp_path, tmp_vault, monkeypatch):
+    they_say(monkeypatch, Ann=["The report goes to Иван tomorrow."])
+    audio = record(tmp_path / "mic_16k.wav", 6.0, [(1.0, 5.0, "Ann", 0.5)], rate=16000)
+
+    _segments, info = hear(audio, Settings(vault_path=tmp_vault, device="cpu"))
+
+    assert info["language"] == "en"
 
 
 @pytest.mark.parametrize(("asked", "landed"), [("cuda", "cuda"), ("cpu", "cpu")])

@@ -81,3 +81,25 @@ def test_cuda_inference_error_message_is_surfaced(settings, capsys):
 
     captured = capsys.readouterr()
     assert "out of memory" in captured.err
+
+
+def test_a_card_that_fails_half_way_leaves_its_phrases_once(settings):
+    """In the process of its own caller, TAPEBACK_ISOLATE_TRANSCRIPTION=false: the CPU begins from
+    the start."""
+
+    def phrases(*texts: str, then: Exception | None = None):
+        for at, text in enumerate(texts):
+            yield MagicMock(start=float(at), end=at + 1.0, text=text, words=[])
+        if then:
+            raise then
+
+    out_of_memory = RuntimeError("CUDA failed with error out of memory")
+    with patch("tapeback._whisper.WhisperModel") as model:
+        model.return_value.transcribe.side_effect = [
+            (phrases("One.", then=out_of_memory), _whisper_info()),
+            (phrases("One.", "Two."), _whisper_info()),
+        ]
+        transcriber = Transcriber(settings.model_copy(update={"device": "cuda"}))
+        segments, _info = transcriber.transcribe(Path("/fake/audio.wav"))
+
+    assert [segment.text for segment in segments] == ["One.", "Two."]
