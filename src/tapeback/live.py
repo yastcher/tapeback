@@ -21,13 +21,15 @@ from tapeback._gpu import free_gpu_memory
 from tapeback._lazy import TranscriberLike, load_transcriber
 from tapeback._other_side import whole_side
 from tapeback._timing import is_stage_progress
-from tapeback.formatter import format_live_markdown
+from tapeback.formatter import IN_PROGRESS, format_live_markdown
 from tapeback.models import Segment, Word
 from tapeback.settings import Settings
 from tapeback.vault import save_live_markdown
 
 # A word heard twice, with other sound around it, does not begin at the same moment.
 SAME_WORD_SECONDS = 0.3
+# No more of a take is read at once: with no model for it, an hour of a call was 1.2 GB of memory.
+MOST_OF_A_PIECE_SECONDS = 300
 
 
 def find_data_offset(path: Path) -> int:
@@ -216,6 +218,7 @@ class LiveTranscriber:
             self._transcriber.give_up()
         if self._settings.stt_backend == "local":
             self._thread.join(timeout=120)
+        self._try(lambda: self._write_live_markdown("recorded, no note yet"))
 
         # Free GPU memory so the full pipeline can use it (no-op for remote STT).
         if self._transcriber is not None:
@@ -243,18 +246,18 @@ class LiveTranscriber:
 
     def _transcription_loop(self) -> None:
         """Main loop: wait for interval, then process a chunk."""
-        # Write initial "waiting" markdown
-        self._write_live_markdown()
-
+        self._try(self._write_live_markdown)  # with nothing in it yet
         while not self._stop_event.wait(timeout=self._settings.live_interval):
-            self._try_chunk()
+            self._try(self._process_chunk)
 
-    def _try_chunk(self) -> None:
-        """One that fails is read again with the next, and the recording goes on."""
+    def _try(self, step: Callable[[], None]) -> None:
+        """A piece that fails is read again with the next, and the recording goes on."""
         try:
-            self._process_chunk()
+            step()
         except TapebackError as exc:
             self._say(f"Warning: the live note gets no words: {exc}")
+        except OSError as exc:
+            self._say(f"Warning: the live note is not written: {exc}")
         except Exception:
             self._say(f"Warning: Live transcription error:\n{traceback.format_exc()}")
 
@@ -315,9 +318,10 @@ class LiveTranscriber:
 
         # Include overlap from previous chunk
         read_start = max(0, reader.byte_offset - overlap_bytes)
+        most = MOST_OF_A_PIECE_SECONDS * self._settings.sample_rate * const.BYTES_PER_SAMPLE
         with open(reader.path, "rb") as f:
             f.seek(reader.data_offset + read_start)
-            pcm_bytes = f.read(available_pcm - read_start)
+            pcm_bytes = f.read(min(available_pcm - read_start, most))
 
         # Ensure even number of bytes (s16le = 2 bytes per sample)
         if len(pcm_bytes) % const.BYTES_PER_SAMPLE != 0:
@@ -386,7 +390,7 @@ class LiveTranscriber:
             wf.setframerate(const.SAMPLE_RATE_16K)
             wf.writeframes(samples_16k.tobytes())
 
-    def _write_live_markdown(self) -> None:
+    def _write_live_markdown(self, status: str = IN_PROGRESS) -> None:
         """Write (or overwrite) the live markdown file in the vault, until the finished note takes
         its place."""
         if not self._is_recording():
@@ -396,5 +400,6 @@ class LiveTranscriber:
             self._session_name,
             self._settings.language,
             self._settings.stt_model,
+            status,
         )
         save_live_markdown(markdown, self._settings, self._session_name)

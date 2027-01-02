@@ -1,7 +1,6 @@
 """Where a model runs: the device, chosen again for every stage, and Whisper's compute
 type."""
 
-import sys
 from collections.abc import Callable
 
 from tapeback._gpu import get_free_vram_mib, wait_for_clamp_release
@@ -12,7 +11,9 @@ from tapeback.settings import Settings
 _CUDA_ONLY_COMPUTE_TYPES = frozenset({"float16", "int8_float16", "bfloat16", "int8_bfloat16"})
 
 
-def resolve_compute_type(compute_type: str, device: str) -> str:
+def resolve_compute_type(
+    compute_type: str, device: str, report: Callable[[str], None] = lambda _line: None
+) -> str:
     """Resolve the compute type for the device we ended up on.
 
     - auto + cuda → int8_float16
@@ -41,10 +42,7 @@ def resolve_compute_type(compute_type: str, device: str) -> str:
     if compute_type == "auto":
         return "int8_float16" if device == "cuda" else "int8"
     if device != "cuda" and compute_type in _CUDA_ONLY_COMPUTE_TYPES:
-        print(
-            f"Warning: compute type {compute_type} is GPU-only; using int8 on {device}.",
-            file=sys.stderr,
-        )
+        report(f"Warning: compute type {compute_type} is GPU-only; using int8 on {device}.")
         return "int8"
     return compute_type
 

@@ -210,10 +210,15 @@ def test_a_card_that_fails_half_way_leaves_every_segment_once(settings, spawn, m
         run_job({"settings": job_settings(asked), "audio_path": "/fake/audio.wav"}, sent)
 
     lines = sent.getvalue().splitlines(keepends=True)
-    assert [json.loads(line)["type"] for line in lines] == [
-        *("status", "info", "segment"),
+    events = [json.loads(line) for line in lines]
+    assert [event["type"] for event in events if event["type"] != "status"] == [
+        *("info", "segment"),
         *("info", "segment", "segment", "done"),
     ]
+    warning = (
+        "Warning: CUDA runtime error, falling back to CPU: CUDA failed with error out of memory"
+    )
+    assert warning in [event.get("message") for event in events]
     spawn(lines)
     segments, _info = transcribe_isolated(Path("/fake/audio.wav"), asked, on_status=print)
     assert [s.text for s in segments] == ["The first.", "The second."]

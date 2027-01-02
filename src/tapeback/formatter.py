@@ -29,6 +29,9 @@ RUN_AGAIN = re.compile(
 )
 
 
+IN_PROGRESS = "recording in progress"
+
+
 def _hms(seconds: float) -> tuple[int, int, int]:
     """Whole hours, minutes and seconds of a time, which is never negative here."""
     minutes, secs = divmod(int(seconds), 60)
@@ -313,6 +316,7 @@ def format_live_markdown(
     session_name: str,
     language: str,
     stt_model: str,
+    status: str = IN_PROGRESS,
 ) -> str:
     """Generate a simplified live markdown transcript (no duration).
 
@@ -324,7 +328,7 @@ def format_live_markdown(
     lines = [
         f"# Live Transcript {date_str} {time_display}",
         "",
-        f"**Language:** {language} | **Status:** recording in progress",
+        f"**Language:** {language} | **Status:** {status}",
         "",
         "---",
         "",

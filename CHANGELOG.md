@@ -66,6 +66,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A recording begins 0.4 seconds sooner: the sound server was asked for its sources twice.
 - **Ctrl+C stops an upload to OpenAI.** The pieces of a long recording that were left were all sent after you had pressed it, and then the note had no word, though some had come back. Now no other piece is sent, the command ends at once, and the note has the words that are there. The next run does not pay for them again.
 - A disk that fills up while a recording is copied to the vault no longer leaves half of it there under its name.
+- **A live note begins as soon as its vault is there.** A disk mounted a moment after the start cost the live note of the whole call. Without its speech model it no longer reads the whole recording into memory every minute, and a warning of Whisper comes once, not with every minute.
 
 ## [0.12.0] — 2026-12-23
 

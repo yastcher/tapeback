@@ -81,13 +81,16 @@ def run_job(job: dict[str, Any], stdout: Any) -> int:
     from tapeback._whisper import Whisper  # noqa: PLC0415
     from tapeback.settings import Settings  # noqa: PLC0415
 
-    whisper = Whisper(Settings(**job["settings"]))
-    emit(stdout, EVENT_STATUS, message=whisper.describe())
+    def report(message: str) -> None:
+        emit(stdout, EVENT_STATUS, message=message)
+
+    whisper = Whisper(Settings(**job["settings"]), report)
+    report(whisper.describe())
 
     for said in whisper.hear(
         Path(job["audio_path"]),
         stage=job.get("stage", "transcribe"),
-        on_status=lambda message: emit(stdout, EVENT_STATUS, message=message),
+        on_status=report,
         language_override=job.get("language_override"),
     ):
         if isinstance(said, Segment):

@@ -99,26 +99,27 @@ def _batched_warning(settings: Settings) -> str | None:
 
 
 class Whisper:
-    def __init__(self, settings: Settings) -> None:
+    def __init__(self, settings: Settings, report: Callable[[str], None] = _to_stderr) -> None:
         """Load the model, on the CPU when CUDA is not available. The first run downloads it."""
         self._settings = settings
+        self._report = report
         self._given_up = False
         self.device = resolve_device(
             settings,
             work="transcription",
             vram_floor_mib=settings.min_free_vram_mib,
-            report=_to_stderr,
+            report=report,
         )
         if self.device == "cuda":
             # Make ctranslate2 (CUDA 12) find cuBLAS/cuDNN on CUDA 13 systems.
             preload_cuda_libs()
-        self._compute_type = resolve_compute_type(settings.compute_type, self.device)
+        self._compute_type = resolve_compute_type(settings.compute_type, self.device, report)
         self._model = self._load_model(self.device, self._compute_type)
         self._batched = self._wrap_batched(self._model)
         if self._batched is not None:
             warning = _batched_warning(settings)
             if warning is not None:
-                print(warning, file=sys.stderr)
+                report(warning)
 
     def describe(self) -> str:
         """Human-readable record of where the model actually landed.
@@ -147,7 +148,7 @@ class Whisper:
         name = self._settings.stt_model
         cached = _in_cache(name)
         if not cached:
-            _to_stderr(DOWNLOADING.format(name))
+            self._report(DOWNLOADING.format(name))
             expect_no_account()
         try:
             return WhisperModel(
@@ -182,9 +183,8 @@ class Whisper:
             # CPU model is constructed while the dead GPU one still occupies VRAM.
             exc.__traceback__ = None
             free_gpu_memory()
-            print(
-                f"Warning: CUDA not available at load time, falling back to CPU: {message}",
-                file=sys.stderr,
+            self._report(
+                f"Warning: CUDA not available at load time, falling back to CPU: {message}"
             )
             self.device = "cpu"
             self._compute_type = "int8"
@@ -196,10 +196,7 @@ class Whisper:
         The real error is printed (not just "CUDA runtime error") so the user can
         tell an out-of-memory failure from a cuDNN/driver problem.
         """
-        print(
-            f"Warning: CUDA runtime error, falling back to CPU: {exc}",
-            file=sys.stderr,
-        )
+        self._report(f"Warning: CUDA runtime error, falling back to CPU: {exc}")
         exc.__traceback__ = None
         self._release_gpu_model()
         self.device = "cpu"

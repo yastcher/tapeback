@@ -132,12 +132,12 @@ def test_a_side_that_fails_does_not_take_the_other_ones_words_along(
     live = _my_side_of_a_call(tmp_path, tmp_vault)
     record(tmp_path / "monitor.wav", 6.0, [(3.0, 5.0, "Ann", 0.5)])
 
-    live._try_chunk()
+    live._try(live._process_chunk)
 
     assert _lines(live) == ["[00:00:00] **You:** Shall we start?"]
     they_say(monkeypatch, Ann=["Yes, let us."])
 
-    live._try_chunk()
+    live._try(live._process_chunk)
 
     assert _lines(live) == [
         "[00:00:00] **You:** Shall we start?",
@@ -200,14 +200,14 @@ def test_a_piece_the_engine_did_not_finish_is_taken_up_where_it_stopped(
     record(tmp_path / "monitor.wav", 50.0, [])
     settings = Settings(vault_path=tmp_vault, stt_model="gigaam-v4")
     live = LiveTranscriber(settings, "draft", tmp_path / "mic.wav", tmp_path / "monitor.wav")
-    live._try_chunk()
+    live._try(live._process_chunk)
     assert _lines(live) == ["[00:00:01] **You:** The first thing."]
 
     monkeypatch.delenv("FAKE_ENGINE")
     they_say(monkeypatch, Me=["thing.", "The second thing.", "The third thing."])
     record(tmp_path / "mic.wav", 60.0, [first, second, (55.0, 57.0, "Me", 0.5)])
     record(tmp_path / "monitor.wav", 60.0, [])
-    live._try_chunk()
+    live._try(live._process_chunk)
 
     assert _lines(live) == [
         "[00:00:01] **You:** The first thing.",
