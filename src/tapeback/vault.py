@@ -65,7 +65,7 @@ def save_audio_to_vault(
 
     Creates {vault}/{attachments_dir}/ if missing.
     Does not overwrite existing files — adds _1, _2, etc. suffix.
-    Returns path to the saved audio file.
+    Returns path to the saved audio file, which is there whole or not at all.
 
     A file that already lives in the attachments directory is returned as-is. Copying
     it would add a `_1.wav` beside itself on every re-run, because the vault never
@@ -83,7 +83,13 @@ def save_audio_to_vault(
 
     audio_dest = _unique_path(attachments_dir / f"{session_name}.wav")
     _ensure_within_vault(audio_dest, settings.vault_path)
-    shutil.copy2(audio_path, audio_dest)
+    partial = audio_dest.with_name(f".{audio_dest.name}.partial")
+    try:
+        shutil.copy2(audio_path, partial)
+        os.replace(partial, audio_dest)
+    except BaseException:  # a full disk, Ctrl+C, a closed terminal
+        partial.unlink(missing_ok=True)
+        raise
 
     return audio_dest
 

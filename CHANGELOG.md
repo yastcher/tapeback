@@ -65,6 +65,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **`tapeback stop` left the microphone recording when a setting was refused.** A time zone or a language mistyped during the call, or another `.env` in the folder you stop it from, was enough. The recording now ends whatever the settings are, and the line about the refused one ends with the command that makes the note. `tapeback status` shows the recording in that case, too.
 - A recording begins 0.4 seconds sooner: the sound server was asked for its sources twice.
 - **Ctrl+C stops an upload to OpenAI.** The pieces of a long recording that were left were all sent after you had pressed it, and then the note had no word, though some had come back. Now no other piece is sent, the command ends at once, and the note has the words that are there. The next run does not pay for them again.
+- A disk that fills up while a recording is copied to the vault no longer leaves half of it there under its name.
 
 ## [0.12.0] — 2026-12-23
 
