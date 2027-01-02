@@ -15,6 +15,7 @@ from dbus_next.aio import MessageBus
 from tapeback import _session, const
 from tapeback._dbusmenu import MENU_OBJECT_PATH, DBusMenu, MenuItem
 from tapeback._errors import TapebackError
+from tapeback._lazy import speech_model_lacks
 from tapeback._recorder_watch import RecorderWatch
 from tapeback._sni import SNI_OBJECT_PATH, StatusNotifierItem, register_with_watcher
 from tapeback._tray_env import TrayEnv, detect_tray_env
@@ -99,7 +100,7 @@ class _Shown:
 
     def begun(self, timeout: float | None = None) -> Recorder | None:
         """Its recorder, once it has begun; None when it could not."""
-        if self.starting is not None:
+        if self.recorder is None and self.starting is not None:
             self.starting.join(timeout)
         return self.recorder
 
@@ -266,6 +267,8 @@ class TrayApp:
             shown.name = session["session_name"]
             shown.recorder = self._recorder.of(session)
             logger.info("Recording started: %s", shown.name)
+            if problem := speech_model_lacks(self._settings):
+                logger.warning("This call will get no transcript: %s", problem)
         except Exception as exc:
             _log_failure("Failed to start recording", exc)
             self._done_threadsafe(shown)

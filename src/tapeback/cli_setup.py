@@ -7,7 +7,7 @@ from collections.abc import Iterator
 import click
 
 from tapeback import _stt_caps, _user_env
-from tapeback._lazy import engine_lacks
+from tapeback._lazy import engine_lacks, speech_model_lacks
 from tapeback._llama_server import find_binary
 from tapeback._llm import ENDPOINT, LOCAL, has_api_key
 from tapeback._models import ModelUnavailable, pinned_file
@@ -18,7 +18,7 @@ from tapeback._stt_models import (
     WHISPER_LANGUAGES,
     WHISPER_SIZES,
     in_words,
-    not_on_the_hub,
+    no_whisper_in,
     why_not,
 )
 from tapeback.settings import Settings, SettingsRefused, env_name, get_settings
@@ -45,7 +45,10 @@ def _settings_and_what_is_wrong(
     """The settings to change. When it is their model they are refused for, the question about it
     can mend them: they come with the first one that knows their language, and with the refusal."""
     try:
-        return get_settings(stt_model=model), None
+        settings = get_settings(stt_model=model)
+        if asking and (problem := speech_model_lacks(settings, ask_the_hub=False)):
+            raise SettingsRefused(problem)
+        return settings, None
     except SettingsRefused as refusal:
         for fitting in _BY_NUMBER.values() if asking else ():
             with contextlib.suppress(SettingsRefused):
@@ -70,7 +73,7 @@ def _ask_speech_model(settings: Settings) -> str:
 
     def named(answer: str) -> str:
         model = _BY_NUMBER.get(answer, answer)
-        if problem := why_not(model, settings.language) or not_on_the_hub(model):
+        if problem := why_not(model, settings.language) or no_whisper_in(model):
             raise click.UsageError(problem)  # click says it and asks again
         return model
 
@@ -158,6 +161,8 @@ def _report(settings: Settings) -> None:
 
 def _missing(settings: Settings) -> Iterator[str]:
     """What the things switched on still need."""
+    if problem := speech_model_lacks(settings, ask_the_hub=False):
+        yield f"{problem}."
     here = settings.diarize and _speakers_elsewhere(settings) is None
     if here and (lack := engine_lacks(settings)):
         yield f"{lack}; see Speaker diarization in the README."
@@ -199,7 +204,7 @@ def setup(model: str | None, diarize: bool | None, summarize: bool | None) -> No
     wanted = {field: value for field, value in flags.items() if value is not None}
     asking = not wanted and _stdin_is_terminal()
     settings, refusal = _settings_and_what_is_wrong(model, asking=asking)
-    if model and settings.stt_backend == "local" and (problem := not_on_the_hub(model)):
+    if model and settings.stt_backend == "local" and (problem := no_whisper_in(model)):
         raise click.ClickException(problem)
     if asking:
         wanted = _changed_answers(settings, refusal)

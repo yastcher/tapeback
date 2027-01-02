@@ -151,7 +151,7 @@ def why_not(model: str, language: str) -> str | None:
     if known := ENGINE_MODELS.get(model):
         title, knows, languages = known.title, known.knows, known.languages
     elif model not in WHISPER_SIZES:
-        return _why_not_whisper(model)
+        return None if "/" in model or Path(model).is_dir() else _no_such_model(model)
     elif ENGLISH_ONLY.search(model):
         title, knows, languages = f"Whisper {model}", "English", frozenset({"en"})
     else:
@@ -165,28 +165,35 @@ def why_not(model: str, language: str) -> str | None:
     )
 
 
-def _why_not_whisper(own: str) -> str | None:
-    """The same for a Whisper that is none of the sizes: a folder, or a repository on the Hub."""
-    folder = Path(own).expanduser()
-    if folder.is_dir():
-        found = (folder / WHISPER_WEIGHTS).is_file()
-        lacking = f"a folder with no Whisper in it, no {WHISPER_WEIGHTS}: {own}"
-        return None if found else f"TAPEBACK_STT_MODEL names {lacking}"
-    if "/" in own:
-        try:
-            validate_repo_id(own)
-        except HFValidationError:
-            return f"TAPEBACK_STT_MODEL names a folder that is not there: {own}"
-        return None
+def _no_such_model(name: str) -> str:
     return (
-        f"{own} is no speech model tapeback knows; TAPEBACK_STT_MODEL takes "
+        f"{name} is no speech model tapeback knows; TAPEBACK_STT_MODEL takes "
         + ", ".join(f"{name} ({other.knows})" for name, other in ENGINE_MODELS.items())
         + f" or one of Whisper's ({len(WHISPER_LANGUAGES)} languages): {', '.join(WHISPER_SIZES)}"
     )
 
 
-def not_on_the_hub(model: str) -> str | None:
-    """Why there is no Whisper to take from a repository, as far as the Hub says."""
+def whisper_not_here(model: str) -> str | None:
+    """Why there is no Whisper in the folder a model is named by. Asked where it is needed and not
+    when the settings load: a disk comes and goes, and much of tapeback needs no speech model."""
+    if model in ENGINE_MODELS or model in WHISPER_SIZES:
+        return None
+    folder = Path(model).expanduser()
+    if folder.is_dir():
+        found = (folder / WHISPER_WEIGHTS).is_file()
+        lacking = f"a folder with no Whisper in it, no {WHISPER_WEIGHTS}: {model}"
+        return None if found else f"TAPEBACK_STT_MODEL names {lacking}"
+    try:
+        validate_repo_id(model)
+    except HFValidationError:
+        return f"TAPEBACK_STT_MODEL names a folder that is not there: {model}"
+    return None
+
+
+def no_whisper_in(model: str) -> str | None:
+    """The same, and why there is none in a repository, as far as the Hub says."""
+    if problem := whisper_not_here(model):
+        return problem
     if "/" not in model or Path(model).expanduser().is_dir() or not lacks(model, WHISPER_WEIGHTS):
         return None
     return (

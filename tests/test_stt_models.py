@@ -56,12 +56,6 @@ def test_a_folder_with_a_whisper_in_it_is_a_model(tmp_path, monkeypatch):
     assert Settings(stt_model="our-whisper").stt_model == "our-whisper"
 
 
-def test_a_folder_without_a_whisper_in_it_is_not(tmp_path):
-    """A download that was cut off, or OpenAI's own format."""
-    with pytest.raises(ValueError, match=r"names a folder with no Whisper in it, no model\.bin: /"):
-        Settings(stt_model=str(tmp_path))
-
-
 @pytest.mark.usefixtures("vault_env", "ctrl_c_while_recording")
 @pytest.mark.parametrize(
     ("model", "language", "why"),
@@ -100,11 +94,6 @@ def test_a_folder_without_a_whisper_in_it_is_not(tmp_path):
             "in `tapeback setup`",
         ),
         (
-            "/no/such/whisper",
-            "auto",
-            "TAPEBACK_STT_MODEL names a folder that is not there: /no/such/whisper",
-        ),
-        (
             "large-v3-turbo",
             "german",
             "TAPEBACK_LANGUAGE=german is no language Whisper has a code for; take a code such as "
@@ -117,7 +106,6 @@ def test_a_folder_without_a_whisper_in_it_is_not(tmp_path):
         "Parakeet, Japanese",
         "a Whisper for English",
         "a distilled Whisper",
-        "no such folder",
         "no language",
     ],
 )

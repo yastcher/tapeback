@@ -17,7 +17,9 @@ English terms, each of them stood alone against the other two in 4.7% of places,
   `TAPEBACK_STT_MODEL`; whoever has set it keeps their model.
 - With no model set, `TAPEBACK_LANGUAGE` picks one. Nothing else does: not what tapeback hears,
   nor the card, nor the load. A name that is no model, and a model that does not know the pinned
-  language, are refused before anything is recorded.
+  language, are refused before anything is recorded. A Whisper of one's own that is not there, on
+  the disk or on the Hub, is told of when the recording starts, and the call is recorded
+  (2027-01-02).
 - A note in a language GigaAM does not know says so and gives the command that makes it again:
   when under a fifth of the words of one side are common in Russian or English, or there is
   under a word in three seconds of speech.
@@ -50,7 +52,7 @@ English terms, each of them stood alone against the other two in 4.7% of places,
 - ADR-016 stands: one model for transcript and speakers is still the target.
 
 Scenarios: `docs/spec/2026-12-27-speech-models.md`, held by `tests/test_speech_models.py`,
-`tests/test_stt_models.py`, `tests/test_setup.py`, `tests/test_foreign.py`,
+`tests/test_stt_models.py`, `tests/test_own_whisper.py`, `tests/test_setup.py`, `tests/test_foreign.py`,
 `tests/test_transducer.py`, `tests/test_transducer_engine.py` and
 `tests/regressions/test_short_replies_stay.py`; the real models run in the e2e suite, and the
 packaging stands transcribe with GigaAM and with Whisper (`tests/smoke/transcribe.sh`).

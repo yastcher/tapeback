@@ -160,10 +160,12 @@ Each is the agent's default unless a name stands by it.
    Dec 19): it was to get away from WHISPER in the name, which is done, and the same setting
    names OpenAI's model, so a second one would split it in two. A name that is none of these and
    no path or repository is refused when the settings load, with the list: `gigaam` or `parakeet`
-   must not turn into a failed download after the call. So is a folder that is not there, however it
-   is written: only `owner/name` is a repository. One without `model.bin`, OpenAI's own for
-   instance, holds a Whisper faster-whisper cannot run; `tapeback process` refuses it, and
-   `tapeback start` records the call and says so at its beginning.
+   must not turn into a failed download after the call. Whether one's own Whisper is there is asked
+   later, where it is needed (2027-01-02): a disk comes and goes, and a tray, a summary and a stop
+   were refused for it. A folder that is not there, however it is written (only `owner/name` is a
+   repository), and either of them without `model.bin`, OpenAI's own repository for instance, hold
+   nothing faster-whisper can run: `tapeback process` refuses it at once, and `tapeback start` and
+   the tray record the call and say so at its beginning.
 3. **The language picks the default, nothing else does.** With no model set, `TAPEBACK_LANGUAGE`
    decides by the table above: `de` means Parakeet, `ja` Whisper, and `auto` GigaAM. A language
    somebody pinned is their word on what is spoken; refusing it would break their setup at an
@@ -304,6 +306,13 @@ Scenario: A call in a language nobody named
 Scenario: A name that is not a model
   Given TAPEBACK_STT_MODEL=gigaam
   Then tapeback refuses before anything is recorded and lists the names
+
+Scenario: My own Whisper is on a disk that is not there
+  Given TAPEBACK_STT_MODEL=/run/media/disk/my-whisper, and no such folder
+  When I record a call
+  Then the output, or the tray's log, says at its beginning that it will get no transcript, and why
+  And the line the call ends with makes its note later
+  And `tapeback process` refuses at once, while the summary and `voices learn` work
 
 Scenario: The rest of the note does not notice
   Given GigaAM or Parakeet

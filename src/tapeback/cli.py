@@ -10,7 +10,7 @@ import click
 
 from tapeback import _session, _stt_caps, const
 from tapeback._errors import TapebackError
-from tapeback._lazy import engine_lacks
+from tapeback._lazy import engine_lacks, speech_model_lacks
 from tapeback._llama_server import find_binary, model_name
 from tapeback._llm import ENDPOINT, LOCAL, endpoint_address, has_api_key
 from tapeback._monitor_watch import MonitorWatch
@@ -21,7 +21,6 @@ from tapeback._stt_models import (
     WHISPER_LANGUAGES,
     WHISPER_SIZES,
     in_words,
-    not_on_the_hub,
 )
 from tapeback._told import at_the_stop, what_was_held
 from tapeback.cli_setup import setup
@@ -212,7 +211,7 @@ def start(
 
         click.echo("Run 'tapeback stop' to finish and transcribe.", err=True)
         click.echo("Or press Ctrl+C to stop and transcribe now.", err=True)
-        if problem := not_on_the_hub(settings.stt_model):
+        if problem := speech_model_lacks(settings):
             click.echo(f"Warning: this call will get no transcript: {problem}", err=True)
 
         recorders = RecorderWatch(recorder, settings)
@@ -330,6 +329,8 @@ def process(  # noqa: PLR0913 -- click passes every option as an argument
     """
     settings = _settings_with(other_name, model)
     settings.diarize_mic = settings.diarize_mic or diarize_mic
+    if problem := speech_model_lacks(settings):
+        raise click.ClickException(problem)
     _echo_remote_stt_notice(settings)
 
     from tapeback.pipeline import is_stereo, process_file
@@ -348,6 +349,15 @@ def process(  # noqa: PLR0913 -- click passes every option as an argument
         do_summarize=not no_summarize,
         on_status=_echo_status,
     )
+
+
+def _speech_model(settings: Settings) -> str:
+    """What transcribes, or why nothing does."""
+    if problem := speech_model_lacks(settings, ask_the_hub=False):
+        return problem
+    others = "; `tapeback setup` has models for others"
+    known = settings.stt_model in ENGINE_MODELS
+    return f"{in_words(settings.stt_model)}{others if known else ''}"
 
 
 def _speakers(settings: Settings) -> str:
@@ -383,9 +393,7 @@ def status() -> None:
 
     click.echo(f"\nVault: {settings.vault_path}")
     click.echo(f"STT backend: {settings.stt_backend}")
-    others = "; `tapeback setup` has models for others"
-    known = settings.stt_model in ENGINE_MODELS
-    click.echo(f"STT model: {in_words(settings.stt_model)}{others if known else ''}")
+    click.echo(f"STT model: {_speech_model(settings)}")
     if settings.stt_backend == "local":
         click.echo(f"Device: {settings.device}")
     click.echo(f"Language: {settings.language}")

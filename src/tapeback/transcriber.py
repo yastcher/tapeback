@@ -11,7 +11,7 @@ from tapeback import _resume, const
 from tapeback._engine import EngineFailed
 from tapeback._isolated import IsolatedWhisper, WorkerFailed
 from tapeback._models import ModelUnavailable
-from tapeback._stt_models import ENGINE_MODELS, not_on_the_hub
+from tapeback._stt_models import ENGINE_MODELS, no_whisper_in
 from tapeback._timing import stage_timer
 from tapeback._transducer import Transducer
 from tapeback.models import Segment
@@ -42,7 +42,7 @@ class SpeechModel(Protocol):
 def _speech_model(settings: Settings) -> SpeechModel:
     if model := ENGINE_MODELS.get(settings.stt_model):
         return Transducer(settings, model)
-    if problem := not_on_the_hub(settings.stt_model):
+    if problem := no_whisper_in(settings.stt_model):
         raise ModelUnavailable(problem)
     if settings.isolate_transcription:
         return IsolatedWhisper(settings)
