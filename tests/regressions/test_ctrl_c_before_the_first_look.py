@@ -10,7 +10,7 @@ import importlib.abc
 import os
 import signal
 import sys
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import click
 import pytest
@@ -79,6 +79,18 @@ def while_the_live_transcript_is_loaded(press_ctrl_c, monkeypatch):
 
 
 @pytest.fixture
+def before_the_live_transcript_runs(press_ctrl_c, monkeypatch):
+    begin = live_module.LiveTranscriber.start
+
+    def start(live) -> None:
+        press_ctrl_c()
+        begin(live)
+
+    monkeypatch.setenv("TAPEBACK_LIVE", "true")
+    monkeypatch.setattr(live_module.LiveTranscriber, "start", start)
+
+
+@pytest.fixture
 def while_the_sound_server_is_asked(fake_parecord, tmp_path, monkeypatch):
     monkeypatch.setattr(_monitor_watch, "PACTL_TIMEOUT_SECONDS", WAIT_SECONDS)
     (tmp_path / "fake-bin" / "pactl").write_text(_CTRL_C_WHILE_IT_HANGS)
@@ -90,6 +102,7 @@ def while_the_sound_server_is_asked(fake_parecord, tmp_path, monkeypatch):
     [
         "while_it_says_what_it_records",
         "while_the_live_transcript_is_loaded",
+        "before_the_live_transcript_runs",
         "while_the_sound_server_is_asked",
     ],
 )
@@ -108,6 +121,18 @@ def test_ctrl_c_before_the_first_look_makes_the_note(
     assert Recorder().get_session_info() is None
     assert [gone(call.pid) for call in fake_parecord()] == [True, True]
     assert "I will send the report." in (vault_env / "meetings" / "daily.md").read_text()
+
+
+def test_ctrl_c_right_before_the_recorders_are_spawned_says_aborted(
+    runner, fake_parecord, monkeypatch
+):
+    """It was a traceback: there was no recording yet to end."""
+    monkeypatch.setattr(_session, "interrupts_held", MagicMock(side_effect=KeyboardInterrupt))
+
+    result = runner.invoke(cli, ["start", "daily"])
+
+    assert result.output.endswith("Aborted!\n")
+    assert fake_parecord() == []
 
 
 def test_ctrl_c_while_the_recorders_are_spawned_leaves_none_of_them(

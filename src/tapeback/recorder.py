@@ -326,6 +326,7 @@ class Recorder:
 
         devices: dict[_session.Channel, str] = {"monitor": monitor_source, "mic": mic_source}
         self._state_dir.mkdir(parents=True, exist_ok=True)
+        session: SessionData | None = None
         try:
             with _session.interrupts_held(), _session.locked(self._lock_file):
                 # Another one may have started while this one looked for the devices.
@@ -338,7 +339,7 @@ class Recorder:
                     pid = _session.spawn_take(settings.sample_rate, devices[channel], wav)
                     born = _session.born(pid)
                     takes[channel] = [{"path": str(wav), "pid": pid, "born": born, "start": 0.0}]
-                session: SessionData = {
+                session = {
                     "session_name": session_name,
                     "started_at": started.isoformat(),
                     "clock": instant.timestamp(),
@@ -350,8 +351,9 @@ class Recorder:
                     **at_the_start(settings),
                 }
                 _session.write_session(self._session_file, session)
-        except KeyboardInterrupt:  # held until now: its recorders run, and nobody will watch them
-            self.of(session).stop()
+        except KeyboardInterrupt:
+            if session is not None:  # held until now: its recorders run, and nobody will watch them
+                self.of(session).stop()
             raise
 
         return session

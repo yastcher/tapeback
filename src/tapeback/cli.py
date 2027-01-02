@@ -173,14 +173,15 @@ def start(
         click.echo(f"Mic: {mic}", err=True)
 
         if settings.live and not no_live:
-            with _session.interrupts_held():  # numpy cut short is not imported again
+            # Numpy cut short is not imported again, and a thread not begun cannot be waited for.
+            with _session.interrupts_held():
                 from tapeback.live import LiveTranscriber
 
-            channels = (session_path / const.FILE_MIC, session_path / const.FILE_MONITOR)
-            live_transcriber = LiveTranscriber(
-                settings, session_path.name, *channels, is_recording=recorder.is_recording
-            )
-            live_transcriber.start()
+                channels = (session_path / const.FILE_MIC, session_path / const.FILE_MONITOR)
+                live_transcriber = LiveTranscriber(
+                    settings, session_path.name, *channels, is_recording=recorder.is_recording
+                )
+                live_transcriber.start()
             click.echo(f"Live transcript: {live_transcriber.live_md_path}", err=True)
 
         _echo_remote_stt_notice(settings, live=live_transcriber is not None)
@@ -203,13 +204,13 @@ def start(
     except KeyboardInterrupt:
         pass
 
-    # `tapeback stop` from another terminal claimed the session and owns the pipeline;
-    # dead recorders alone never end it (ADR-022).
-    if not recorder.is_recording():
-        return
-
-    click.echo("\nStopping...", err=True)
     try:
+        # `tapeback stop` from another terminal claimed the session and owns the pipeline;
+        # dead recorders alone never end it (ADR-022).
+        if not recorder.is_recording():
+            return
+
+        click.echo("\nStopping...", err=True)
         from tapeback.pipeline import stop_and_process
 
         stop_and_process(

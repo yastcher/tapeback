@@ -515,6 +515,10 @@ the recording. A check made before a stage cannot see a clamp that latches durin
   (`summarizer.maybe_summarize`, `cli.summarize`): an edit made by then is gone, and a note
   renamed by then is back under its old name. 0.12.0 did the same. Owed: read the note again
   before the write, and make none anew.
+- **A Ctrl+C in the first microseconds of a recording is only "Aborted!".** Nothing catches it
+  between the return of `Recorder.start` and the `try` of `cli.start`: the recording goes on with
+  nobody at it, and `tapeback status` tells of it. In 0.12.0 that lasted up to the first look.
+  Owed: a handler of SIGINT the loop asks, in place of an exception between any two lines.
 - **The tray quits in silence while a note is being made.** There is no note then, and nothing
   says where the audio stays, as `tapeback start` does (`TrayApp._end_recording`,
   `cli._echo_aborted`). 0.12.0 did the same. Owed: the same line in the tray's log.
