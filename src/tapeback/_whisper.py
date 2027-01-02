@@ -102,6 +102,7 @@ class Whisper:
     def __init__(self, settings: Settings) -> None:
         """Load the model, on the CPU when CUDA is not available. The first run downloads it."""
         self._settings = settings
+        self._given_up = False
         self.device = resolve_device(
             settings,
             work="transcription",
@@ -206,6 +207,10 @@ class Whisper:
         self._model = self._new_model("cpu", "int8")
         self._batched = self._wrap_batched(self._model)
 
+    def give_up(self) -> None:
+        """No more phrases: another thread says that nobody waits for them."""
+        self._given_up = True
+
     def transcribe(
         self,
         audio_path: Path,
@@ -274,6 +279,8 @@ class Whisper:
         # and would never reach the tray's log.
         progress = ProgressReporter(stage, info.duration, on_status)
         for segment in segments:
+            if self._given_up:
+                return
             progress.update(segment.end)
             words = [
                 Word(start=w.start, end=w.end, word=w.word, probability=w.probability)

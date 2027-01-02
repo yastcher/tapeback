@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from tapeback import _engine
+from tapeback._isolated import Workers
 from tapeback._models import pinned_file
 from tapeback._quality import has_speech
 from tapeback._stt_models import WHISPER_SETTINGS, EngineModel, in_words
@@ -38,6 +39,7 @@ class Transducer:
             vram_floor_mib=model.vram_floor_mib,
         )
         self.device = "cpu"  # "cuda" after a channel the card transcribed
+        self._workers = Workers()
 
     def describe(self) -> str:
         said = f"Speech model: {in_words(self._model.name)}"
@@ -46,6 +48,9 @@ class Transducer:
             return said
         names = ", ".join(map(env_name, whispers))
         return f"{said}\n{self._model.title} does not take Whisper's settings: {names}"
+
+    def give_up(self) -> None:
+        self._workers.give_up()
 
     def transcribe(
         self,
@@ -78,9 +83,8 @@ class Transducer:
                 progress.update(event["seconds"])
 
             try:
-                answer = _engine.run(
-                    self._engine, [str(file), str(audio_path)], device, heard, on_status
-                )
+                files = [str(file), str(audio_path)]
+                answer = _engine.run(self._engine, files, device, heard, on_status, self._workers)
             except KeyboardInterrupt:
                 words = _further(words, furthest)
                 on_status(f"Interrupted during '{stage}': keeping the {len(words)} words heard.")

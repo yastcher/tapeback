@@ -17,10 +17,12 @@ from tests.fake_engine import they_say
 from tests.fake_engine.tones import record
 from tests.fixtures import create_silent_wav
 
-pytestmark = pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg required")
+pytestmark = [
+    pytest.mark.usefixtures("cpu_only", "nemotron"),
+    pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg required"),
+]
 
 
-@pytest.mark.usefixtures("cpu_only", "nemotron")
 def test_a_loop_over_a_list_of_recordings_makes_a_whole_note_of_each(
     vault_env, tmp_path, monkeypatch
 ):

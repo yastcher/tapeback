@@ -29,6 +29,8 @@ class SpeechModel(Protocol):
 
     def describe(self) -> str: ...
 
+    def give_up(self) -> None: ...
+
     def transcribe(
         self,
         audio_path: Path,
@@ -58,6 +60,10 @@ class Transcriber:
 
     def describe(self) -> str:
         return self._model.describe()
+
+    def give_up(self) -> None:
+        """From another thread: end the work at hand, and begin no other."""
+        self._model.give_up()
 
     def transcribe(
         self,

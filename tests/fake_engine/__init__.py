@@ -3,6 +3,7 @@
 import importlib
 import json
 import os
+import subprocess
 import sys
 from dataclasses import replace
 from pathlib import Path
@@ -51,6 +52,30 @@ def install(tmp_path: Path, monkeypatch) -> list[tuple]:
     # And tapeback's own code from beside these tests: a copy of the tree tests itself.
     monkeypatch.setenv("PYTHONPATH", f"{HERE}{os.pathsep}{HERE.parents[1] / 'src'}")
     return calls
+
+
+class Engines(list[subprocess.Popen]):
+    """The models' processes in the order tapeback starts them, and those of them that were begun
+    beside another."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.beside: list[subprocess.Popen] = []
+
+
+def watched(monkeypatch) -> Engines:
+    engines = Engines()
+
+    class Engine(subprocess.Popen):
+        def __init__(self, args, **options) -> None:
+            others = [engine for engine in engines if engine.poll() is None]
+            super().__init__(args, **options)
+            if any(str(part).endswith("_worker") for part in args):  # and not ffmpeg
+                engines.append(self)
+                engines.beside += [self] if others else []
+
+    monkeypatch.setattr(subprocess, "Popen", Engine)
+    return engines
 
 
 def worker(monkeypatch, name: str) -> ModuleType:

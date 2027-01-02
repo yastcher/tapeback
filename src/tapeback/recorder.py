@@ -15,6 +15,7 @@ from zoneinfo import ZoneInfo
 
 from tapeback import _session, const
 from tapeback._errors import TapebackError
+from tapeback._interrupts import interrupts_held
 from tapeback._session import SessionData
 from tapeback._told import at_the_start
 from tapeback.settings import Settings
@@ -335,7 +336,7 @@ class Recorder:
         self._state_dir.mkdir(parents=True, exist_ok=True)
         session: SessionData | None = None
         try:
-            with _session.interrupts_held(), _session.locked(self._lock_file):
+            with interrupts_held(), _session.locked(self._lock_file):
                 # Another one may have started while this one looked for the devices.
                 self._refuse_while_recording()
                 directory = _new_session_dir(settings, session_name)
@@ -422,7 +423,7 @@ class Recorder:
     def restart(self, channel: _session.Channel) -> _session.Take | None:
         """Start a new recorder for `channel`, recording into its next take; None once a
         stop has claimed the session (ADR-022). Raises OSError when it cannot start."""
-        with _session.interrupts_held(), _session.locked(self._lock_file):
+        with interrupts_held(), _session.locked(self._lock_file):
             session = self.get_session_info()
             if session is None:
                 return None

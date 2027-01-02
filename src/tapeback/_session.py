@@ -10,7 +10,6 @@ import json
 import os
 import shlex
 import signal
-import threading
 import time
 from collections.abc import Iterator
 from pathlib import Path
@@ -230,23 +229,6 @@ def spawn_take(sample_rate: int, device: str, wav: Path) -> int:
         str(wav),
     ]
     return spawn_recorder(command, log_path(wav))
-
-
-@contextlib.contextmanager
-def interrupts_held() -> Iterator[None]:
-    """Hold a Ctrl+C until the block ends: a recorder spawned inside it must reach
-    session.json, or no stop would ever end it. Only the main thread gets SIGINT."""
-    if threading.current_thread() is not threading.main_thread():
-        yield
-        return
-    held: list[int] = []
-    previous = signal.signal(signal.SIGINT, lambda signum, _frame: held.append(signum))
-    try:
-        yield
-    finally:
-        signal.signal(signal.SIGINT, previous)
-    if held:
-        raise KeyboardInterrupt
 
 
 def process_running(pid: int) -> bool:

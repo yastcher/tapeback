@@ -9,7 +9,7 @@ import contextlib
 import shutil
 from collections.abc import Iterator
 from pathlib import Path
-from typing import TYPE_CHECKING, NoReturn
+from typing import NoReturn
 
 from tapeback import _session, const
 from tapeback._errors import TapebackError
@@ -29,9 +29,6 @@ from tapeback.recorder import Recorder, RecordingTooShort
 from tapeback.settings import Settings, SettingsRefused
 from tapeback.vault import make_folders, remove_live_markdown, save_audio_to_vault
 
-if TYPE_CHECKING:
-    from tapeback.live import LiveTranscriber
-
 
 class ProcessingFailed(TapebackError):
     """A stopped recording got no note."""
@@ -45,16 +42,10 @@ def stop_and_process(
     recorder: Recorder,
     settings: Settings,
     *,
-    live_transcriber: LiveTranscriber | None = None,
     diarize: bool = True,
     do_summarize: bool = True,
     on_status: StatusCallback = no_status,
 ) -> Path:
-    """Stop recording and free any live model's memory before processing the note."""
-    if live_transcriber is not None:
-        on_status("Stopping live transcription...")
-        live_transcriber.stop()
-
     on_status("Stopping recording...")
     session = recorder.stop()
     own = without(settings, diarize=diarize, summarize=do_summarize)

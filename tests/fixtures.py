@@ -93,6 +93,11 @@ def nemotron(tmp_path, monkeypatch):
     return fake_engine.install(tmp_path, monkeypatch)
 
 
+@pytest.fixture
+def engines(monkeypatch):
+    return fake_engine.watched(monkeypatch)
+
+
 @pytest.fixture(autouse=True)
 def isolate_settings_sources(request, monkeypatch):
     """Cut Settings off from the developer's real configuration.

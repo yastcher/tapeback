@@ -9,6 +9,7 @@ import click
 
 from tapeback import _session, const
 from tapeback._errors import TapebackError
+from tapeback._interrupts import ends_cleanly, interrupts_held
 from tapeback._lazy import speech_model_lacks
 from tapeback._monitor_watch import MonitorWatch
 from tapeback._recorder_watch import RecorderWatch
@@ -169,6 +170,7 @@ def cli() -> None:
 @click.option(
     "--no-live", is_flag=True, help="Disable live transcription (overrides TAPEBACK_LIVE)"
 )
+@ends_cleanly()
 def start(
     name: str | None,
     other_name: str | None,
@@ -192,24 +194,54 @@ def start(
     settings.diarize_mic = settings.diarize_mic or diarize_mic
     settings.summarize = settings.summarize and not no_summarize
 
-    monitor, mic = detect_devices(settings)
+    detect_devices(settings)
     session = Recorder().start(settings, session_name=name and as_session_name(name))
     recorder = Recorder().of(session)
-    session_path = _session.directory(session)
+    with contextlib.suppress(KeyboardInterrupt):
+        _watch(recorder, session, settings, live=settings.live and not no_live)
+
+    try:
+        # `tapeback stop` from another terminal claimed the session and owns the pipeline;
+        # dead recorders alone never end it (ADR-022).
+        if not recorder.is_recording():
+            return
+
+        click.echo("\nStopping...", err=True)
+        from tapeback._stopped import stop_and_process
+
+        stop_and_process(
+            recorder,
+            settings,
+            diarize=not no_diarize,
+            do_summarize=not no_summarize,
+            on_status=_echo_status,
+        )
+    except NoActiveRecording:
+        # Peer `tapeback stop` won the race between is_recording() and stop().
+        return
+    except KeyboardInterrupt:
+        _end_early(_session.directory(session), recorder)
+
+
+def _watch(
+    recorder: Recorder, session: _session.SessionData, settings: Settings, *, live: bool
+) -> None:
+    """The recording, until it is stopped: in another terminal, or here with Ctrl+C."""
+    directory = _session.directory(session)
     live_transcriber = None
     try:
         click.echo(f"Recording started: {session['session_name']}", err=True)
-        click.echo(f"Monitor: {monitor}", err=True)
-        click.echo(f"Mic: {mic}", err=True)
+        click.echo(f"Monitor: {session['devices']['monitor']}", err=True)
+        click.echo(f"Mic: {session['devices']['mic']}", err=True)
 
-        if settings.live and not no_live:
+        if live:
             # Numpy cut short is not imported again, and a thread not begun cannot be waited for.
-            with _session.interrupts_held():
+            with interrupts_held():
                 from tapeback.live import LiveTranscriber
 
-                channels = (session_path / const.FILE_MIC, session_path / const.FILE_MONITOR)
+                channels = (directory / const.FILE_MIC, directory / const.FILE_MONITOR)
                 live_transcriber = LiveTranscriber(
-                    settings, session_path.name, *channels, is_recording=recorder.is_recording
+                    settings, directory.name, *channels, is_recording=recorder.is_recording
                 )
                 live_transcriber.start()
             click.echo(f"Live transcript: {live_transcriber.live_md_path}", err=True)
@@ -224,7 +256,7 @@ def start(
             click.echo(f"Warning: this call will get no transcript: {problem}", err=True)
 
         recorders = RecorderWatch(recorder, settings)
-        watch = MonitorWatch(session_path / const.FILE_MONITOR, settings)
+        watch = MonitorWatch(directory / const.FILE_MONITOR, settings)
         while recorder.is_recording():
             for line in recorders.poll():
                 click.echo(line, err=True)
@@ -235,31 +267,9 @@ def start(
             if warning := watch.poll():
                 click.echo(warning, err=True)
             time.sleep(const.RECORDER_POLL_SECONDS)
-    except KeyboardInterrupt:
-        pass
-
-    try:
-        # `tapeback stop` from another terminal claimed the session and owns the pipeline;
-        # dead recorders alone never end it (ADR-022).
-        if not recorder.is_recording():
-            return
-
-        click.echo("\nStopping...", err=True)
-        from tapeback._stopped import stop_and_process
-
-        stop_and_process(
-            recorder,
-            settings,
-            live_transcriber=live_transcriber,
-            diarize=not no_diarize,
-            do_summarize=not no_summarize,
-            on_status=_echo_status,
-        )
-    except NoActiveRecording:
-        # Peer `tapeback stop` won the race between is_recording() and stop().
-        return
-    except KeyboardInterrupt:
-        _end_early(session_path, recorder)
+    finally:
+        if live_transcriber is not None:
+            live_transcriber.stop()
 
 
 def _end_early(directory: Path, recorder: Recorder | None = None) -> None:
@@ -275,6 +285,7 @@ def _end_early(directory: Path, recorder: Recorder | None = None) -> None:
 
 
 @cli.command()
+@ends_cleanly()
 def stop() -> None:
     """Stop recording from another terminal.
 
@@ -324,6 +335,7 @@ def _settings_of_the_note(recorder: Recorder) -> Settings:
 @click.option("--diarize-mic", is_flag=True, help="Tell microphone speakers apart in stereo WAVs")
 @click.option("--no-diarize", is_flag=True, help="Skip speaker diarization")
 @click.option("--no-summarize", is_flag=True, help="Skip LLM summarization")
+@ends_cleanly()
 def process(  # noqa: PLR0913 -- click passes every option as an argument
     audio_file: str,
     name: str | None,

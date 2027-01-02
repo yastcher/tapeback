@@ -191,6 +191,7 @@ def _start(
             stdin=subprocess.DEVNULL,
             stdout=log_fd,
             stderr=subprocess.STDOUT,
+            start_new_session=True,  # Ctrl+C ends it with the summary, and not before
             env={**os.environ, "LLAMA_API_KEY": key},
             # ggml loads its backend libraries from the working directory too: a
             # directory of our own, never wherever tapeback was started.

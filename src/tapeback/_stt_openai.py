@@ -90,6 +90,9 @@ class OpenAITranscriber:
             detail = "text; local diarize skipped"
         return f"OpenAI STT: {self._model} ({detail})"
 
+    def give_up(self) -> None:
+        """A request on its way cannot be ended, and holds nothing of this machine."""
+
     def transcribe(
         self,
         audio_path: Path,

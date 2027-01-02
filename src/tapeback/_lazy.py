@@ -27,6 +27,8 @@ class TranscriberLike(Protocol):
 
     def describe(self) -> str: ...
 
+    def give_up(self) -> None: ...
+
     def transcribe(
         self,
         audio_path: Path,

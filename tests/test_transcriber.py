@@ -12,6 +12,7 @@ from tapeback._device import resolve_compute_type
 from tapeback.settings import Settings
 from tapeback.transcriber import Transcriber
 from tests.fake_hub import whisper_in_cache
+from tests.fixtures import mock_whisper_transcribe
 
 
 @pytest.mark.parametrize(
@@ -423,3 +424,19 @@ def test_plain_inference_when_batch_size_zero(settings):
 
     instance.transcribe.assert_called_once()
     mock_batched_cls.assert_not_called()
+
+
+def test_a_model_of_this_process_ends_with_the_phrase_at_work(settings):
+    """Nothing else ends it: the live note's, when the recording has stopped."""
+    with patch("tapeback._whisper.WhisperModel") as whisper:
+        transcriber = Transcriber(settings)
+
+        def phrases():
+            yield from mock_whisper_transcribe([(0.0, 1.0, "One.")]).transcribe()[0]
+            transcriber.give_up()
+            yield from mock_whisper_transcribe([(1.0, 2.0, "Two.")]).transcribe()[0]
+
+        whisper.return_value.transcribe.return_value = (phrases(), MagicMock(duration=2.0))
+        heard, _info = transcriber.transcribe(Path("/fake/audio.wav"))
+
+    assert [phrase.text for phrase in heard] == ["One."]

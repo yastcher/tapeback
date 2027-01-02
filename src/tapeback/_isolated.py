@@ -11,17 +11,20 @@ back is for the process to end.
 
 from __future__ import annotations
 
+import atexit
 import contextlib
 import json
 import subprocess
 import sys
+import threading
+import weakref
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
 from tapeback._errors import TapebackError
-from tapeback._session import interrupts_held
+from tapeback._interrupts import interrupts_held
 from tapeback._worker import (
     EVENT_DONE,
     EVENT_ERROR,
@@ -45,6 +48,40 @@ def worker_command(module: str) -> list[str]:
 
 class WorkerFailed(TapebackError):
     """The worker exited without delivering a result."""
+
+
+class Workers:
+    """The processes one model runs in, one after another. The terminal's Ctrl+C does not reach
+    them: tapeback ends them itself, from another thread too, and then begins no other."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._at_work: subprocess.Popen[Any] | None = None
+        self._given_up = False
+
+    def start(self, command: list[str], **options: Any) -> subprocess.Popen[Any]:
+        with self._lock:
+            if self._given_up:
+                raise WorkerFailed("nobody waits for it any more")
+            self._at_work = subprocess.Popen(command, start_new_session=True, **options)
+            _AT_WORK.add(self._at_work)
+            return self._at_work
+
+    def give_up(self) -> None:
+        with self._lock:
+            self._given_up = True
+            if self._at_work is not None:
+                stop_process(self._at_work)
+
+
+_AT_WORK: weakref.WeakSet[subprocess.Popen[Any]] = weakref.WeakSet()
+
+
+@atexit.register
+def _end_what_is_at_work() -> None:
+    """The tray quits with a thread at work, which does not live on to end its model."""
+    for process in list(_AT_WORK):
+        stop_process(process)
 
 
 def job_settings(settings: Settings) -> dict[str, Any]:
@@ -84,10 +121,14 @@ class IsolatedWhisper:
         # The one asked for. The worker resolves the real one: doing it here as well would
         # wait out the thermal clamp twice.
         self.device = settings.device
+        self._workers = Workers()
 
     def describe(self) -> str:
         """The worker reports the device it got as a status line of its own."""
         return f"Whisper: {self._settings.stt_model} in an isolated worker"
+
+    def give_up(self) -> None:
+        self._workers.give_up()
 
     def transcribe(
         self,
@@ -103,6 +144,7 @@ class IsolatedWhisper:
             stage=stage,
             on_status=on_status,
             language_override=language_override,
+            workers=self._workers,
         )
 
 
@@ -162,6 +204,7 @@ def transcribe_isolated(
     stage: str = "transcribe",
     on_status: Callable[[str], None],
     language_override: str | None = None,
+    workers: Workers | None = None,
 ) -> tuple[list[Segment], dict[str, Any]]:
     """Transcribe in a child process, returning what it delivered.
 
@@ -178,7 +221,7 @@ def transcribe_isolated(
             "language_override": language_override,
         }
     )
-    process = subprocess.Popen(
+    process = (workers or Workers()).start(
         worker_command("tapeback._worker"),
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,

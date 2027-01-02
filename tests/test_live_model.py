@@ -7,15 +7,11 @@ The engine's process is real, and in it tests/fake_engine.
 import itertools
 import os
 import signal
-import subprocess
-import time
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
-from tapeback import _engine
-from tapeback import live as live_module
 from tapeback.live import LiveTranscriber
 from tapeback.settings import Settings
 from tests.fake_engine import they_say
@@ -83,7 +79,6 @@ def test_a_draft_without_its_model_says_so_in_a_line_and_once(
 ):
     """It tries again with every piece: a page of traceback a minute ran over the terminal."""
     tries = hub(monkeypatch, tmp_path, cached=False, down=ConnectionError("no route"))
-    monkeypatch.setattr(live_module, "CTRL_C_SECONDS", 0.01)
     live = _my_side_of_a_call(tmp_path, tmp_vault, live_interval=0.01)
 
     live.start()
@@ -109,39 +104,30 @@ def test_how_far_the_first_piece_has_got_is_no_news(tmp_path, tmp_vault, monkeyp
     assert capsys.readouterr().err == "Transcription: GigaAM v4 on cpu\n"
 
 
-def test_the_terminals_ctrl_c_ends_the_engine_too_and_that_is_no_news(
-    tmp_path, tmp_vault, monkeypatch, capsys
+def test_the_stop_ends_the_piece_at_work_and_that_is_no_news(
+    tmp_path, tmp_vault, monkeypatch, capsys, engines
 ):
-    """It reaches every process the terminal started, a moment before stop() is called."""
+    """Nobody reads the last minute of a draft: the finished note comes next, and its model wants
+    the card. The terminal's Ctrl+C does not reach the engine."""
     they_say(monkeypatch, Me=["Shall we start?"])
     monkeypatch.setenv("FAKE_ENGINE", "hangs")
-    engines: list[subprocess.Popen] = []
-
-    class Engine(subprocess.Popen):
-        def __init__(self, args, **kwargs) -> None:
-            super().__init__(args, **kwargs)
-            if "tapeback._transducer_worker" in args:  # and not ffmpeg, nor another thread's
-                engines.append(self)
-
-    monkeypatch.setattr(_engine.subprocess, "Popen", Engine)
     live = _my_side_of_a_call(tmp_path, tmp_vault, live_interval=0.01)
     live.start()
     assert wait_until(lambda: "Transcription: GigaAM v4 on cpu" in live._said)
-    monkeypatch.delenv("FAKE_ENGINE")
+    (engine,) = engines
+    assert os.getsid(engine.pid) != os.getsid(0)
 
-    engines[0].send_signal(signal.SIGINT)
-    engines[0].wait(timeout=10)
-    time.sleep(0.2)
     live.stop()
 
+    assert engine.returncode == -signal.SIGTERM
+    assert not live._thread.is_alive()
+    assert len(engines) == 1
     assert capsys.readouterr().err == "Transcription: GigaAM v4 on cpu\n"
-    assert [segment.text for segment in live._segments] == ["Shall we start?"]
 
 
 def test_a_side_that_fails_does_not_take_the_other_ones_words_along(
     tmp_path, tmp_vault, monkeypatch
 ):
-    monkeypatch.setattr(live_module, "CTRL_C_SECONDS", 0.01)
     they_say(monkeypatch, Me=["Shall we start?"], Ann=[])  # no line for her: the engine fails
     live = _my_side_of_a_call(tmp_path, tmp_vault)
     record(tmp_path / "monitor.wav", 6.0, [(3.0, 5.0, "Ann", 0.5)])

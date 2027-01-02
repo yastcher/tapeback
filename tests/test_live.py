@@ -420,6 +420,21 @@ def test_the_live_note_names_nobody_with_a_cloud_model_that_labels_speakers(
     ]
 
 
+def test_a_stop_between_the_two_sides_leaves_the_other_one_alone(tmp_path, tmp_vault):
+    """A cloud model would still be sent it."""
+    wavs = [tmp_path / "mic.wav", tmp_path / "monitor.wav"]
+    for wav in wavs:
+        create_mono_wav(wav, duration=1.0, sample_rate=48000)
+    live = LiveTranscriber(Settings(vault_path=tmp_vault, live_min_chunk=0.01), "daily", *wavs)
+    model = MagicMock()
+    model.transcribe.side_effect = lambda *_, **__: live._stop_event.set() or ([], {})
+
+    with patch("tapeback.live.load_transcriber", return_value=model):
+        live._process_chunk()
+
+    assert model.transcribe.call_count == 1
+
+
 def test_the_live_note_reads_every_take_of_a_restarted_recorder_where_it_starts(
     tmp_path, tmp_vault
 ):

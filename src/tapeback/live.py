@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import contextlib
 import math
 import os
 import struct
@@ -29,10 +28,6 @@ from tapeback.vault import save_live_markdown
 
 # A word heard twice, with other sound around it, does not begin at the same moment.
 SAME_WORD_SECONDS = 0.3
-
-# The terminal's Ctrl+C ends the model's process too, this long before stop() at most: `start` has
-# the pipeline to import in between.
-CTRL_C_SECONDS = 5.0
 
 
 def find_data_offset(path: Path) -> int:
@@ -214,10 +209,12 @@ class LiveTranscriber:
         self._thread.start()
 
     def stop(self) -> None:
-        """End the background thread once it has heard the last piece, or at another Ctrl+C: the
-        finished note needs none of it. Free GPU memory."""
+        """End the background thread and its model: the finished note needs no more of the draft.
+        Free GPU memory."""
         self._stop_event.set()
-        with contextlib.suppress(KeyboardInterrupt):
+        if self._transcriber is not None:
+            self._transcriber.give_up()
+        if self._settings.stt_backend == "local":
             self._thread.join(timeout=120)
 
         # Free GPU memory so the full pipeline can use it (no-op for remote STT).
@@ -237,9 +234,12 @@ class LiveTranscriber:
     def _say(self, line: str) -> None:
         """To the terminal, once: with every piece it would be the same. How far a piece has got is
         nobody's business while the call goes on, nor anything of the draft after it."""
-        if line not in self._said and not is_stage_progress(line) and self._is_recording():
+        if line not in self._said and not is_stage_progress(line) and not self._is_over():
             self._said.add(line)
             print(line, file=sys.stderr)
+
+    def _is_over(self) -> bool:
+        return self._stop_event.is_set() or not self._is_recording()
 
     def _transcription_loop(self) -> None:
         """Main loop: wait for interval, then process a chunk."""
@@ -248,16 +248,13 @@ class LiveTranscriber:
 
         while not self._stop_event.wait(timeout=self._settings.live_interval):
             self._try_chunk()
-        self._try_chunk()  # what was said since the last one
 
     def _try_chunk(self) -> None:
-        """One that fails is read again with the next, and the recording goes on. A failure at the
-        stop is no news: the finished note comes next, and says what is wrong if it cannot."""
+        """One that fails is read again with the next, and the recording goes on."""
         try:
             self._process_chunk()
         except TapebackError as exc:
-            if not self._stop_event.wait(CTRL_C_SECONDS):
-                self._say(f"Warning: the live note gets no words: {exc}")
+            self._say(f"Warning: the live note gets no words: {exc}")
         except Exception:
             self._say(f"Warning: Live transcription error:\n{traceback.format_exc()}")
 
@@ -290,7 +287,7 @@ class LiveTranscriber:
         report = self._say if self._transcriber is None else _unheard
         transcriber = self._ensure_transcriber()
         for channel, reader, pcm in chunks:
-            if pcm is None or not self._is_recording():
+            if pcm is None or self._is_over():
                 continue
             heard, heard_to = self._transcribe_chunk(
                 transcriber, pcm, reader, overlap_bytes, report, is_mic=channel == "mic"

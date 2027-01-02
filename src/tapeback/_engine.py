@@ -25,7 +25,7 @@ from typing import IO, Any
 
 from tapeback._device import resolve_device
 from tapeback._errors import TapebackError
-from tapeback._isolated import stop_process, worker_command
+from tapeback._isolated import Workers, stop_process, worker_command
 from tapeback.settings import Settings
 
 # An engine that has not loaded the model by then hangs in a graphics driver. The first start on
@@ -72,12 +72,13 @@ def run(
     device: str,
     heard: Callable[[dict[str, Any]], None],
     report: Callable[[str], None],
+    workers: Workers | None = None,
 ) -> dict[str, Any]:
     """The answer of one run. What the engine says on the way, each with its "seconds", goes to
     heard."""
     with (
         tempfile.TemporaryFile() as log,
-        subprocess.Popen(
+        (workers or Workers()).start(
             [*worker_command(engine.module), *arguments, device],
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,

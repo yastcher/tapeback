@@ -10,6 +10,7 @@ import shlex
 import shutil
 import signal
 import threading
+from collections.abc import Callable
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -18,6 +19,7 @@ import pytest
 from tapeback import cli as cli_module
 from tapeback.cli import cli
 from tapeback.models import Segment
+from tapeback.recorder import Recorder
 from tapeback.settings import get_settings
 from tests.calls import LOUD, SESSION, TWO_PEOPLE, WITHOUT_SPEAKERS, lines, note
 from tests.fake_engine import they_say
@@ -123,14 +125,72 @@ def test_a_first_call_without_a_network_gets_its_note_later(
     _is_the_whole_note(vault_env)
 
 
-@pytest.mark.usefixtures("ctrl_c_while_recording")
-@pytest.mark.parametrize("until", ["the recording has stopped", "the call has its note"])
-def test_ctrl_c_again_skips_the_rest_of_the_live_note_and_the_call_gets_its_own(
-    runner, vault_env, fake_parecord, monkeypatch, capsys, until
+@pytest.fixture(autouse=True)
+def a_closed_terminal_is_only_the_commands():
+    """Not the end of pytest, where the command does not answer it."""
+    before = signal.signal(signal.SIGHUP, lambda *_: None)
+    yield
+    signal.signal(signal.SIGHUP, before)
+
+
+@pytest.fixture
+def drafted(monkeypatch):
+    """A live note of a piece a second, whose first one is at work when `ends` is called."""
+
+    def record_until(at_work: Callable[[], object], ends: Callable[[], object]) -> None:
+        for name, value in {"LIVE": "true", "LIVE_INTERVAL": "1", "LIVE_MIN_CHUNK": "1"}.items():
+            monkeypatch.setenv(f"TAPEBACK_{name}", value)
+
+        def sleep(_seconds: float) -> None:
+            assert wait_until(lambda: bool(at_work()))
+            ends()
+
+        monkeypatch.setattr(cli_module, "time", SimpleNamespace(sleep=sleep))
+
+    return record_until
+
+
+def _ctrl_c() -> None:
+    os.kill(os.getpid(), signal.SIGINT)
+
+
+@pytest.mark.parametrize("ending", ["Ctrl+C", "a stop elsewhere", "a closed terminal"])
+def test_the_model_of_the_live_note_ends_with_the_recording(
+    runner, vault_env, monkeypatch, engines, drafted, ending
 ):
-    """A piece of the draft may take minutes, and the finished note needs none of it. The one being
-    heard goes on in the background, and nothing may come of it."""
-    monkeypatch.setenv("TAPEBACK_LIVE", "true")
+    """It went on beside the one of the finished note, or with nobody to hear it, and then told a
+    terminal that had its prompt back what it had died of."""
+    monkeypatch.setenv("FAKE_ENGINE", "hangs")
+
+    def ends() -> None:
+        monkeypatch.delenv("FAKE_ENGINE")
+        if ending == "a closed terminal":
+            os.kill(os.getpid(), signal.SIGHUP)
+            pytest.fail("the command goes on")
+        elif ending == "Ctrl+C":
+            _ctrl_c()
+        else:
+            Recorder().stop()
+
+    drafted(lambda: engines, ends)
+
+    result = runner.invoke(cli, START)
+
+    assert engines[0].returncode == -signal.SIGTERM
+    assert "Warning" not in result.output
+    assert result.exit_code == (129 if ending == "a closed terminal" else 0), result.output
+    assert session_file().exists() == (ending == "a closed terminal")
+    if ending == "Ctrl+C":
+        assert engines.beside == []
+        _is_the_whole_note(vault_env)
+
+
+@pytest.mark.parametrize("until", ["the recording has stopped", "the call has its note"])
+def test_ctrl_c_again_does_not_wait_for_a_model_that_cannot_be_ended(  # noqa: PLR0913 -- fixtures
+    runner, vault_env, fake_parecord, monkeypatch, capsys, drafted, until
+):
+    """Whisper in the process of its own caller ends with its phrase, and that may take minutes. It
+    goes on in the background, and nothing may come of it."""
     finished = vault_env / "meetings" / f"{SESSION}.md"
     its_end = {
         "the recording has stopped": lambda: not session_file().exists(),
@@ -138,15 +198,19 @@ def test_ctrl_c_again_skips_the_rest_of_the_live_note_and_the_call_gets_its_own(
     }[until]
     drafting: list[threading.Thread] = []
 
+    given_up = threading.Event()
+
     def a_slow_model(_piece, *, on_status):
         drafting.append(threading.current_thread())
-        if len(drafting) == 1:
-            os.kill(os.getpid(), signal.SIGINT)
-            wait_until(its_end)
+        given_up.wait(WAIT_SECONDS)
+        _ctrl_c()
+        wait_until(its_end)
         on_status("Warning: transcription failed, trying again on the CPU")
         return [Segment(0.0, 1.0, "Too late for anybody.")], {"language": "en", "duration": 1.0}
 
-    monkeypatch.setattr("tapeback.live.load_transcriber", lambda _: Mock(transcribe=a_slow_model))
+    model = Mock(transcribe=a_slow_model, give_up=given_up.set)
+    monkeypatch.setattr("tapeback.live.load_transcriber", lambda _: model)
+    drafted(lambda: drafting, _ctrl_c)
 
     result = runner.invoke(cli, START)
 
