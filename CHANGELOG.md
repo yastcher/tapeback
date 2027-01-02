@@ -17,6 +17,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The process that transcribes no longer imports Python files from the directory tapeback was started in: a `json.py` lying in Downloads ran as you.
 - A downloaded model file that does not match its pinned checksum is deleted. It used to be refused once and accepted by the next run.
 - **With masking on, the name of a recording no longer goes to the LLM.** `tapeback start Anna-Petrova` sent it in the title of the note, however well the transcript was masked.
+- `~/tapeback`, which tapeback makes for your notes when no vault is set, is readable by you alone. One that is there already keeps its permissions: `chmod 700 ~/tapeback`.
 
 ### Added
 - **Speakers are told apart right after install.** Installing tapeback becomes much simpler: no Hugging Face account, no licenses to accept, no token, no 5 GB package. The first run downloads two models, 129 MiB, and every note after that says who spoke. It is faster and more accurate, too: an hour of a call takes half a minute on a laptop graphics card and three minutes on a CPU, and a short "yes" stays with the person who said it. The voices you have taught tapeback are still known. If the models cannot be downloaded, the note comes without speakers and says how to run it again.

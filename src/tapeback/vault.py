@@ -105,6 +105,8 @@ def read_note(path: Path) -> str:
 
 def make_folders(settings: Settings) -> None:
     """Of a vault that cannot be written the person hears now, not after the transcription."""
+    if not settings.vault_path.exists():  # made here, and the words of calls go into it
+        settings.vault_path.mkdir(mode=0o700, parents=True)
     for folder in (settings.attachments_dir, settings.meetings_dir):
         path = settings.vault_path / folder
         path.mkdir(parents=True, exist_ok=True)

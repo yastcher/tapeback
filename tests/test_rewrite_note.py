@@ -8,7 +8,8 @@ from pathlib import Path
 
 import pytest
 
-from tapeback.vault import rewrite_note
+from tapeback.settings import Settings
+from tapeback.vault import make_folders, rewrite_note
 
 
 def test_a_note_keeps_its_place_and_its_mode(tmp_path):
@@ -90,3 +91,15 @@ def test_the_name_of_a_note_may_be_as_long_as_a_name_can_be(tmp_path):
     assert rewrite_note(note, str.upper)
 
     assert note.read_text() == "BEFORE."
+
+
+@pytest.mark.parametrize(("mode", "made"), [(None, 0o700), (0o755, 0o755)], ids=["new", "there"])
+def test_a_vault_made_here_is_for_the_user_alone(tmp_path, mode, made):
+    vault = tmp_path / "home" / "tapeback"
+    if mode:
+        vault.mkdir(parents=True)
+        vault.chmod(mode)
+
+    make_folders(Settings(vault_path=vault))
+
+    assert stat.S_IMODE(vault.stat().st_mode) == made
