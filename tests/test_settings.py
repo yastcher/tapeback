@@ -159,6 +159,18 @@ def test_live_min_chunk_gt_interval_allowed_when_live_disabled(tmp_vault):
     assert s.live is False
 
 
+def test_a_refused_value_is_not_quoted(monkeypatch):
+    """A line of somebody else's .env once put its token on the screen so. Whisper's process prints
+    the error as it is."""
+    monkeypatch.setenv("TAPEBACK_LLM_PROVIDER", "sk-not-to-be-shown")
+
+    with pytest.raises(ValidationError) as refused:
+        Settings()
+
+    assert "llm_provider" in str(refused.value)
+    assert "sk-not-to-be-shown" not in str(refused.value)
+
+
 @pytest.mark.parametrize(
     ("word", "device"),
     [

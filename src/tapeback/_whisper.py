@@ -12,7 +12,7 @@ from huggingface_hub.errors import LocalEntryNotFoundError
 
 from tapeback._device import resolve_compute_type, resolve_device
 from tapeback._gpu import free_gpu_memory, is_cuda_error, preload_cuda_libs
-from tapeback._models import ModelUnavailable, expect_no_account
+from tapeback._models import expect_no_account, not_downloaded
 from tapeback._stt_models import WHISPER_WEIGHTS
 from tapeback._timing import ProgressReporter
 from tapeback.models import Segment, Word
@@ -57,15 +57,7 @@ def fetch(model: str, report: Callable[[str], None]) -> None:
     try:
         download_model(model)
     except Exception as exc:
-        # The network, the Hub, its CDN and the disk each fail with a class of their own.
-        raise _not_downloaded(model, exc) from exc
-
-
-def _not_downloaded(model: str, error: Exception) -> ModelUnavailable:
-    return ModelUnavailable(
-        f"the speech model {model} could not be downloaded from huggingface.co "
-        f"({type(error).__name__})"
-    )
+        raise not_downloaded(f"speech model {model}", exc) from exc
 
 
 # Parameters tapeback configures that BatchedInferencePipeline silently drops.
@@ -155,7 +147,7 @@ class Whisper:
                 name, device=device, compute_type=compute_type, local_files_only=cached
             )
         except LocalEntryNotFoundError as exc:
-            raise _not_downloaded(name, exc) from exc
+            raise not_downloaded(f"speech model {name}", exc) from exc
 
     def _release_gpu_model(self) -> None:
         """Drop every reference to the GPU model, then ask for the memory back.

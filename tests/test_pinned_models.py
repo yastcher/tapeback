@@ -1,5 +1,6 @@
 """Model files pinned by revision and checksum: the Hub is faked, the files are real."""
 
+import errno
 import hashlib
 import logging
 import socket
@@ -103,11 +104,20 @@ def test_a_network_that_swallows_packets_costs_one_request(tmp_path, monkeypatch
     assert waited < 3.0
 
 
-def test_a_model_that_cannot_be_downloaded_is_named_with_the_reason(tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    ("full", "why"),
+    [
+        (OSError(errno.ENOSPC, "No space left", "/home/ann/x"), "No space left"),
+        (OSError("a transport of the Hub's own"), "OSError"),
+    ],
+    ids=["the system says", "nobody says"],
+)
+def test_a_model_that_cannot_be_downloaded_is_named_with_the_reason(
+    tmp_path, monkeypatch, full, why
+):
     """The Hub answered, and the disk did not take the file."""
     blob, pin = pinned_weights(tmp_path)
     hub(monkeypatch, blob, cached=False)
-    full = OSError("disk full")
 
     def download(*_args, local_files_only=False, **_kwargs):
         raise LocalEntryNotFoundError("not in the cache") if local_files_only else full
@@ -118,7 +128,7 @@ def test_a_model_that_cannot_be_downloaded_is_named_with_the_reason(tmp_path, mo
         pinned_file(pin, lambda _: None)
 
     assert str(refused.value) == (
-        "the summary model could not be downloaded from huggingface.co (OSError)"
+        f"the summary model could not be downloaded from huggingface.co ({why})"
     )
     assert refused.value.__cause__ is full
 

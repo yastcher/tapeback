@@ -10,7 +10,7 @@ from tapeback import _stt_caps, _user_env
 from tapeback._lazy import engine_lacks, speech_model_lacks
 from tapeback._llama_server import find_binary
 from tapeback._llm import ENDPOINT, LOCAL, has_api_key, lacks_package
-from tapeback._models import ModelUnavailable, pinned_file
+from tapeback._models import ModelUnavailable, WrongFile, pinned_file
 from tapeback._stt_models import (
     ENGINE_MODELS,
     GIGAAM,
@@ -131,6 +131,8 @@ def _fetch(model: str) -> None:
             from tapeback._whisper import fetch  # noqa: PLC0415 -- seconds to import
 
             fetch(model, click.echo)
+    except WrongFile:
+        raise
     except ModelUnavailable as exc:
         raise click.ClickException(f"{exc}; the next recording will try again") from exc
 

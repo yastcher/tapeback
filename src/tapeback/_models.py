@@ -68,7 +68,20 @@ class PinnedModel:
 
 
 class ModelUnavailable(TapebackError):
-    """A pinned file is not in the cache and cannot be downloaded now, or is another file."""
+    """A model is not in the cache, and cannot be downloaded now."""
+
+
+class WrongFile(ModelUnavailable):
+    """Another file is in its place, and will be there the next time too."""
+
+
+def not_downloaded(what: str, error: Exception) -> ModelUnavailable:
+    """The network, the Hub, its CDN and the disk each fail with a class of their own. The system
+    has words for it, without the path that a note would quote."""
+    why = error.strerror if isinstance(error, OSError) else None
+    return ModelUnavailable(
+        f"the {what} could not be downloaded from huggingface.co ({why or type(error).__name__})"
+    )
 
 
 def pinned_file(model: PinnedModel, report: Callable[[str], None]) -> Path:
@@ -86,7 +99,7 @@ def pinned_file(model: PinnedModel, report: Callable[[str], None]) -> Path:
     path = Path(cached) if cached else _download(model, report)
     size = path.stat().st_size
     if size != model.size:
-        raise ModelUnavailable(
+        raise WrongFile(
             f"{path} has {size} bytes, not the {model.size} pinned; delete it and retry"
         )
     return path
@@ -102,10 +115,7 @@ def _download(model: PinnedModel, report: Callable[[str], None]) -> Path:
         get_hf_file_metadata(url, timeout=REACH_SECONDS)
         path = Path(hf_hub_download(model.repo, model.filename, revision=model.revision))
     except Exception as exc:
-        # The network, the Hub, its CDN and the disk each fail with a class of their own.
-        raise ModelUnavailable(
-            f"the {model.what} could not be downloaded from huggingface.co ({type(exc).__name__})"
-        ) from exc
+        raise not_downloaded(model.what, exc) from exc
     with path.open("rb") as file:
         checksum = hashlib.file_digest(file, "sha256").hexdigest()
     if checksum != model.sha256:
