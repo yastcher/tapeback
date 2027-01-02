@@ -332,9 +332,10 @@ person's name and samples of their voice from past calls, as numbers a voice can
 compared by. A speaker whose voice reaches cosine 0.8 to one of a person's samples, and is clearly
 closer to that person than to anyone else, takes their name; anyone else stays
 "Speaker N", counted among the speakers without a name, or takes the one given with
-`--with`. Two speakers can take one name: the diarizer can hear one person as two. The
-processing output lists each speaker's similarity, without names, so the run record stays
-shareable.
+`--with`. So does somebody known by your own name: the two of you would be one person in the note,
+and the output says how to give them another. Two speakers can take one name: the diarizer can hear
+one person as two. The processing output lists each speaker's similarity, without names, so the run
+record stays shareable.
 
 To make a profile, name the speakers of a note:
 

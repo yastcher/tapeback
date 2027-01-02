@@ -35,7 +35,9 @@ not, so what it needed was gone:
   or two mixed up are put right by the same command. The sample is told by the recording and the voice.
   Two engines number the speakers of one recording differently.
 - Only the names asked for take samples from others: the pairs typed, or, when there are none, every
-  name in the note.
+  name in the note. From a person known by the user's own name, or by a room label, any name takes
+  them: nobody else goes by these in a note. Such a person is a Speaker N there, and the output says
+  how to give them another name.
 
 ## Who gets what
 
@@ -85,6 +87,13 @@ Scenario: Another Ann is in the call
   Given the note names Ann by her voice, and Speaker 1 is somebody else
   When I run tapeback voices learn NOTE "Speaker 1=Ann"
   Then Speaker 1 stays in the note, and tapeback says that another voice there goes by Ann
+
+Scenario: A person is known by my own name
+  Given the profiles know an Ann, and I have set TAPEBACK_YOUR_NAME=Ann since
+  When I process a call with her
+  Then my side is Ann, she is Speaker 2, and tapeback says how to give her another name
+  When I run tapeback voices learn NOTE "Speaker 2=Ann Smith"
+  Then her samples are Ann Smith's, and the next note says so
 
 Scenario: The call is named after the person
   Given the recording is called Ann, and so is somebody in it

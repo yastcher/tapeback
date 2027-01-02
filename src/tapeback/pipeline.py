@@ -214,7 +214,7 @@ def process_stereo_file(
                     monitor_segments, found = drop_echo(
                         monitor_segments, found, _louder(mic_raw, monitor_raw, raw_sr), on_status
                     )
-                    names = _known_speakers(found, on_status, room=room)
+                    names = _known_speakers(found, settings, on_status, room=room)
                     names, info["why_unnamed"] = name_only_voice(names, found, settings)
                     monitor_segments = assign_speakers(monitor_segments, found, names=names)
             if room:
@@ -279,9 +279,10 @@ def _go_on_without_speakers(
 
 
 def _known_speakers(
-    diarization: Diarization, on_status: StatusCallback, *, room: bool = False
+    diarization: Diarization, settings: Settings, on_status: StatusCallback, *, room: bool = False
 ) -> dict[str, str]:
-    """The speakers whose voices are in the voice profiles, by name.
+    """The speakers whose voices are in the voice profiles, by name. Under the user's own name
+    somebody else would be the user.
 
     Reported by label and similarity, never by name: the run record keeps status lines
     as they are, and is meant to be shareable.
@@ -302,6 +303,13 @@ def _known_speakers(
             for label in sorted(closest)
         )
         on_status(f"Voice profiles: {heard}")
+    mine = settings.your_name.casefold()
+    for label in [label for label, name in names.items() if name.casefold() == mine]:
+        del names[label]
+        on_status(
+            f"{label} is known by your own name, and stays a Speaker N here. To give them another: "
+            'tapeback voices learn NOTE "Speaker N=NAME"'
+        )
     return names
 
 

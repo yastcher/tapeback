@@ -13,6 +13,7 @@ import pytest
 from tapeback import pipeline
 from tapeback.cli import cli
 from tapeback.models import Diarization, DiarizationSegment, VoiceProfile, VoiceSample
+from tapeback.settings import Settings
 from tapeback.voice_profiles import profiles_path, save_profiles
 from tests.fake_pyannote import pyannote_output
 from tests.fixtures import mock_whisper_by_channel, requires_pyannote
@@ -122,7 +123,9 @@ def test_the_pipeline_reports_matches_without_names():
     status: list[str] = []
 
     names = pipeline._known_speakers(
-        Diarization(turns, {"SPEAKER_00": A, "SPEAKER_01": B}, "nemotron"), status.append
+        Diarization(turns, {"SPEAKER_00": A, "SPEAKER_01": B}, "nemotron"),
+        Settings(),
+        status.append,
     )
 
     assert names == {"SPEAKER_00": "Ann"}
@@ -135,7 +138,7 @@ def test_the_pipeline_goes_on_without_profiles_it_cannot_use():
     status: list[str] = []
 
     names = pipeline._known_speakers(
-        Diarization(turns, {"SPEAKER_00": A}, "nemotron"), status.append
+        Diarization(turns, {"SPEAKER_00": A}, "nemotron"), Settings(), status.append
     )
 
     assert names == {}
@@ -150,7 +153,7 @@ def test_without_profiles_the_pipeline_says_nothing():
     status: list[str] = []
 
     names = pipeline._known_speakers(
-        Diarization(turns, {"SPEAKER_00": A}, "nemotron"), status.append
+        Diarization(turns, {"SPEAKER_00": A}, "nemotron"), Settings(), status.append
     )
 
     assert (names, status) == ({}, [])
@@ -162,6 +165,6 @@ def test_a_call_without_voices_reports_nothing():
     turns = _turns("SPEAKER_00")
     status: list[str] = []
 
-    names = pipeline._known_speakers(Diarization(turns, {}, "nemotron"), status.append)
+    names = pipeline._known_speakers(Diarization(turns, {}, "nemotron"), Settings(), status.append)
 
     assert (names, status) == ({}, [])

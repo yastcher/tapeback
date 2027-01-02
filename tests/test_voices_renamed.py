@@ -216,6 +216,30 @@ def test_the_one_known_can_make_room_for_another_ann(runner, vault_env, note, kn
     assert known() == {"Ann Smith": ["Ann", "Ann"], "Ann": ["Boris"]}
 
 
+@pytest.mark.parametrize("mine", ["Ann", "ann"])
+def test_somebody_of_my_own_name_is_not_me(  # noqa: PLR0913 -- the fixtures
+    runner, vault_env, note, know, known, call, monkeypatch, mine
+):
+    """Scenario: a person is known by my own name."""
+    know(Ann=["Ann"])
+    monkeypatch.setenv("TAPEBACK_YOUR_NAME", mine)
+
+    output = call().output
+
+    assert who_speaks(vault_env) == [mine, "Speaker 1", "Speaker 2"]
+    assert (
+        "SPEAKER_01 is known by your own name, and stays a Speaker N here. To give them another: "
+        'tapeback voices learn NOTE "Speaker N=NAME"\n'
+    ) in output
+
+    learn(runner, note, "Speaker 2=Ann Smith")
+
+    assert known() == {"Ann Smith": ["Ann", "Ann"]}
+    note.unlink()
+    call()
+    assert who_speaks(vault_env) == [mine, "Speaker 1", "Ann Smith"]
+
+
 def test_a_note_says_how_to_write_its_summary_anew(runner, note, call):
     """Scenario: there is a summary."""
     call()
