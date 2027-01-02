@@ -144,7 +144,7 @@ def test_process_stereo_dual_channel(runner, tmp_path, monkeypatch, vault_env):
 
 def test_status_command(runner, vault_env):
     """status command: shows 'Not recording' or session info."""
-    with patch("tapeback.cli.get_settings") as mock_settings:
+    with patch("tapeback.cli_status.get_settings") as mock_settings:
         mock_settings.return_value = Settings(vault_path=vault_env)
 
         # Not recording
@@ -497,7 +497,7 @@ def test_summarize_command_empty_transcript(runner, tmp_path, monkeypatch, vault
 def test_status_command_with_pactl(runner, vault_env):
     """status command: shows audio sources when pactl is available."""
     with (
-        patch("tapeback.cli.get_settings") as mock_settings,
+        patch("tapeback.cli_status.get_settings") as mock_settings,
         patch("tapeback.recorder.Recorder.get_session_info", return_value=None),
         patch("shutil.which", return_value="/usr/bin/pactl"),
         patch("subprocess.run") as mock_run,
