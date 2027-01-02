@@ -367,10 +367,11 @@ the recording. A check made before a stage cannot see a clamp that latches durin
   digitally silent. `tapeback start` warns in the terminal (`_monitor_watch.py`: the app
   and the command that moves it, or silence alone after a longer wait), the note says so,
   and diarization is skipped; the tray runs no watch, and has only its tooltip and icon to
-  say it with. Needs a decision: those, or a desktop notification. Also needs a decision:
-  whether to record the meeting app's own stream or every output's monitor (the latter
-  also takes music and notifications). Same class as §12: one side lost, the user not
-  told.
+  say it with. Planned 2027-01-02: a desktop notification that stays until it is closed,
+  since a desktop may hide a usual one during a full-screen call, and that gives way to
+  "hears them again" once the sound is back. Needs a decision: whether to record the
+  meeting app's own stream or every output's monitor (the latter also takes music and
+  notifications). Same class as §12: one side lost, the user not told.
 
 ## 15. Found 2026-11-21, surveying diarization on real notes
 
