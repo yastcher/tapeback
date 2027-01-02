@@ -14,7 +14,7 @@ from tapeback._interrupts import ends_as_asked, interrupts_held
 from tapeback._lazy import speech_model_lacks
 from tapeback._monitor_watch import MonitorWatch
 from tapeback._recorder_watch import RecorderWatch
-from tapeback._speaker_name import other_name_problem
+from tapeback._speaker_name import one_way, other_name_problem
 from tapeback._stt_models import (
     ENGINE_MODELS,
     WHISPER_LANGUAGES,
@@ -117,7 +117,7 @@ def _settings_with(other_name: str | None, model: str | None = None) -> Settings
     if other_name is not None:
         if problem := other_name_problem(other_name, settings.your_name):
             raise click.BadParameter(f"{problem}.", param_hint="--with")
-        settings.other_name = other_name
+        settings.other_name = one_way(other_name)
     return settings
 
 

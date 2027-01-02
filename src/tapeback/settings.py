@@ -12,7 +12,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict, SettingsError
 
 from tapeback import const
 from tapeback._errors import TapebackError
-from tapeback._speaker_name import other_name_problem, speaker_name_problem
+from tapeback._speaker_name import one_way, other_name_problem, speaker_name_problem
 from tapeback._stt_caps import OPENAI_MODEL_GPT_TRANSCRIBE, openai_capabilities_for
 from tapeback._stt_models import model_for, why_not
 from tapeback.glossary import DEFAULT_HOTWORDS
@@ -341,6 +341,11 @@ class Settings(BaseSettings):
         """`~` is the home directory, as in a shell: README's quick start writes the vault
         that way, and neither a .env file nor pydantic expands it."""
         return value.expanduser() if value is not None else None
+
+    @field_validator("your_name", "other_name")
+    @classmethod
+    def _write_one_way(cls, value: str) -> str:
+        return one_way(value)
 
     @field_validator("your_name")
     @classmethod

@@ -2,6 +2,7 @@
 voice profile's and the one given in advance."""
 
 import re
+import unicodedata
 from collections.abc import Iterable
 
 from tapeback import const
@@ -12,6 +13,17 @@ _NUMBERED_LABEL = re.compile(
 _ROOM_LABEL = re.compile(
     re.escape(const.SPEAKER_ROOM_LABEL_FMT).replace(r"\{\}", r"\d+"), re.IGNORECASE
 )
+
+
+# They change how the letters beside them look, in Hindi and in Persian for two.
+_JOINERS = "\u200c\u200d"
+
+
+def one_way(name: str) -> str:
+    """A name as it is kept: two that look alike are one name, whether an accent came as a letter of
+    its own, or a space as one that does not break, or with them a mark nobody sees."""
+    seen = (c for c in name if c in _JOINERS or unicodedata.category(c) != "Cf")
+    return re.sub(r"(?<=\S)\s+(?=\S)", " ", unicodedata.normalize("NFC", "".join(seen)))
 
 
 def is_room_label(name: str) -> bool:

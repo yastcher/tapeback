@@ -12,7 +12,7 @@ from collections.abc import Container, Iterable, Mapping
 from dataclasses import dataclass, replace
 
 from tapeback import const
-from tapeback._speaker_name import is_numbered_label, is_room_label
+from tapeback._speaker_name import is_numbered_label, is_room_label, one_way
 from tapeback.formatter import (
     FRONT_MATTER,
     SPEAKER_LINE,
@@ -210,7 +210,7 @@ def names_that_hold(
         for label in held
         if label in voices
         and any(
-            held.get(other, other) == held[label]
+            _same(held.get(other, other), held[label])
             and closeness(voices[label], [voice]) < UNLIKE_SIMILARITY
             for other, voice in voices.items()
             if other != label
@@ -349,8 +349,9 @@ def _shared_out(
 
 
 def _same(name: str, other: str) -> bool:
-    """One person: the profiles take a name in other letters for the same one."""
-    return name.casefold() == other.casefold()
+    """One person: the profiles take a name in other letters for the same one. A label may have been
+    written by hand, in any way."""
+    return one_way(name).casefold() == one_way(other).casefold()
 
 
 def _why_not(voice: VoiceSample, name: str, kept: list[_Kept]) -> Refusal | None:

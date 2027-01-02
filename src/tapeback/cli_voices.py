@@ -7,7 +7,7 @@ CLI stays light (`tests/test_architecture.py`).
 from __future__ import annotations
 
 import shlex
-from collections.abc import Container, Iterable
+from collections.abc import Iterable
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -15,7 +15,7 @@ import click
 
 from tapeback import const
 from tapeback._lazy import engine_lacks
-from tapeback._speaker_name import is_room_label, speaker_name_problem
+from tapeback._speaker_name import is_room_label, one_way, speaker_name_problem
 from tapeback.formatter import SPEAKER_LINE, summary_of
 from tapeback.settings import get_settings
 
@@ -59,6 +59,7 @@ def forget(name: str) -> None:
     from tapeback.voice_profiles import forget as split_off
     from tapeback.voice_profiles import profiles_to_change, save_profiles
 
+    name = one_way(name)
     with profiles_to_change() as known:
         kept, gone = split_off(known, name)
         if not gone:
@@ -176,7 +177,7 @@ def _names(labels: Iterable[str], typed: dict[str, str], own: list[str]) -> dict
     met: dict[str, str] = {}
     names: dict[str, str] = {}
     for label in labels:
-        name = typed.get(label, label)
+        name = typed.get(label) or one_way(label)
         if is_room_label(name) or speaker_name_problem(name, reserved=own):
             continue
         first = met.setdefault(name.casefold(), name)
@@ -189,12 +190,14 @@ def _names(labels: Iterable[str], typed: dict[str, str], own: list[str]) -> dict
     return names
 
 
-def _renames(pairs: tuple[str, ...], labels: Container[str], own: list[str]) -> dict[str, str]:
+def _renames(pairs: tuple[str, ...], labels: Iterable[str], own: list[str]) -> dict[str, str]:
     """'LABEL=NAME' pairs, checked: the label speaks in the note, the name can stand as a
     speaker, and neither is the user's own side, which is not diarized."""
+    there = {one_way(label): label for label in labels}
     renames: dict[str, str] = {}
     for pair in pairs:
-        label, sep, name = (part.strip() for part in pair.partition("="))
+        typed, sep, name = (one_way(part.strip()) for part in pair.partition("="))
+        label = there.get(typed, typed)
         if not sep or not label or not name:
             raise click.ClickException(f"{pair!r} is not LABEL=NAME, as 'Speaker 2=Anna'.")
         if is_room_label(label):
@@ -204,7 +207,7 @@ def _renames(pairs: tuple[str, ...], labels: Container[str], own: list[str]) -> 
                 f"{label!r} is your side of the call, which is not learned: set "
                 "TAPEBACK_YOUR_NAME instead."
             )
-        if label not in labels:
+        if typed not in there:
             raise click.ClickException(f"{label!r} speaks nowhere in the note.")
         problem = speaker_name_problem(name, reserved=own)
         if is_room_label(name):

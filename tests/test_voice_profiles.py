@@ -218,6 +218,36 @@ def test_two_speakers_may_take_one_name():
     assert names == {"SPEAKER_00": "Ann", "SPEAKER_01": "Ann"}
 
 
+@pytest.mark.parametrize(("nudge", "people"), [(0, 1), (1, 2)], ids=["at", "above"])
+def test_who_was_two_by_a_capital_is_one_if_the_voices_are_alike(monkeypatch, nudge, people):
+    """0.12.0 told Ann from ann, and then named neither: each was as near as the other."""
+    edge = _cosine(A, NEAR_A)
+    monkeypatch.setattr(
+        voice_profiles, "PERSON_SIMILARITY", np.nextafter(edge, 2) if nudge else edge
+    )
+    known = [_profile("Ann", A), _profile("Boris", B), _profile("ann", NEAR_A)]
+    save_profiles(known)
+
+    ann, boris, *other = load_profiles()
+
+    assert (boris, len(other)) == (known[1], people - 1)
+    assert [s.vector for s in ann.samples] == ([A, NEAR_A] if people == 1 else [A])
+
+
+def test_one_stray_sample_does_not_make_two_people_one():
+    """A slip in 0.12.0 had put a voice of Ann's under ann, who is somebody else."""
+    known = [_profile("Ann", A), _profile("ann", B, NEAR_A)]
+    save_profiles(known)
+
+    assert load_profiles() == known
+
+
+def test_a_name_kept_by_an_earlier_version_is_read_one_way():
+    save_profiles([_profile("Jose\u0301", A)])
+
+    assert [profile.name for profile in load_profiles()] == ["Jos\u00e9"]
+
+
 def test_a_full_disk_leaves_the_profiles_as_they_were():
     save_profiles([_profile("Ann", A)])
     limits = resource.getrlimit(resource.RLIMIT_FSIZE)

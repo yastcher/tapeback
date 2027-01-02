@@ -18,6 +18,7 @@ import contextlib
 import json
 import os
 from collections.abc import Iterable, Iterator, Mapping
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -25,7 +26,7 @@ import numpy as np
 from tapeback import const
 from tapeback._errors import TapebackError
 from tapeback._session import locked
-from tapeback._speaker_name import speaker_name_problem
+from tapeback._speaker_name import one_way, speaker_name_problem
 from tapeback.models import DiarizationSegment, VoiceProfile, VoiceSample
 from tapeback.recorder import ensure_private_dir
 from tapeback.speaker_merge import unit
@@ -82,7 +83,7 @@ def load_profiles(path: Path | None = None) -> list[VoiceProfile]:
         profiles = [
             VoiceProfile(
                 id=str(entry["id"]),
-                name=str(entry["name"]),
+                name=one_way(str(entry["name"])),
                 samples=tuple(
                     VoiceSample(
                         vector=tuple(float(x) for x in sample["vector"]),
@@ -101,7 +102,23 @@ def load_profiles(path: Path | None = None) -> list[VoiceProfile]:
         raise ProfileError(f"{path} holds voices of {model}, not of {const.VOICE_MODEL}")
     if len({len(sample.vector) for profile in profiles for sample in profile.samples}) > 1:
         raise ProfileError(f"{path} holds voices of different lengths")
-    return profiles
+    return _each_once(profiles)
+
+
+def _each_once(profiles: list[VoiceProfile]) -> list[VoiceProfile]:
+    """0.12.0 told Ann from ann. With voices alike they are one person, and two with others."""
+    people: list[VoiceProfile] = []
+    for profile in profiles:
+        for i, one in enumerate(people):
+            hers = [sample.vector for sample in one.samples]
+            if one.name.casefold() == profile.name.casefold() and all(
+                closeness(sample.vector, hers) >= PERSON_SIMILARITY for sample in profile.samples
+            ):
+                people[i] = replace(one, samples=(*one.samples, *profile.samples))
+                break
+        else:
+            people.append(profile)
+    return people
 
 
 def save_profiles(profiles: Iterable[VoiceProfile], path: Path | None = None) -> Path:

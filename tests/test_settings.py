@@ -199,6 +199,27 @@ def test_you_go_by_you_unless_you_set_a_name():
     assert Settings().your_name == "You"
 
 
+def test_a_name_is_kept_one_way_however_its_letters_came():
+    """An accent on its own, as in a file's name on a Mac, and a space that does not break."""
+    settings = Settings(your_name="Andre\u0301", other_name="Jose\u0301\u00a0Pe\u0301rez")
+
+    assert (settings.your_name, settings.other_name) == ("Andr\u00e9", "Jos\u00e9 P\u00e9rez")
+
+
+@pytest.mark.parametrize(
+    ("typed", "kept"),
+    [
+        ("\u200bAnn\u00ad", "Ann"),
+        ("\u2068Ann\u2069 Smith", "Ann Smith"),
+        ("\u0915\u094d\u200d\u0937", "\u0915\u094d\u200d\u0937"),
+        ("\u0646\u06cc\u200c\u06a9\u0627", "\u0646\u06cc\u200c\u06a9\u0627"),
+    ],
+    ids=["nobody sees them", "from a chat", "a joiner in Hindi", "a joiner in Persian"],
+)
+def test_a_letter_nobody_sees_makes_no_other_name(typed, kept):
+    assert Settings(other_name=typed).other_name == kept
+
+
 @pytest.mark.parametrize("name", ["Other", "Speaker 2", "Mira:", "Mi*ra", "", " Mira"])
 def test_your_name_cannot_read_as_a_label_tapeback_uses(name):
     with pytest.raises(ValidationError, match="cannot stand for you in a note"):
