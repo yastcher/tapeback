@@ -227,10 +227,13 @@ class TrayApp:
             self._menu.replace_items(self._current_menu_items())
 
     def _done(self, shown: _Shown) -> None:
-        """Called from the loop thread once a worker is done with it: idle, unless it is the next
-        one that is shown by now."""
-        if self._shown is shown:
-            self._show(None)
+        """Called from the loop thread once a worker is done with it: idle, unless its Stop has not
+        ended the recording, or it is the next one that is shown by now."""
+        if self._shown is not shown:
+            return
+        shown.stopping = None
+        goes_on = shown.recorder is not None and shown.recorder.is_unfinished()
+        self._show(shown if goes_on else None)
 
     def _done_threadsafe(self, shown: _Shown) -> None:
         """Schedule it from a worker thread."""

@@ -1,5 +1,8 @@
 """System tray tests — state transitions and menu/SNI updates."""
 
+import errno
+import json
+import os
 import threading
 import time
 from datetime import UTC, datetime, timedelta
@@ -248,6 +251,7 @@ def test_a_recording_that_is_being_processed_is_not_taken_for_one_stopped_elsewh
 
 def test_do_stop_and_process_success_returns_to_idle(tray_app):
     shown, loop = _showing(tray_app, stopping=MagicMock()), _turning_loop(tray_app)
+    shown.recorder.is_unfinished.return_value = False
     with patch("tapeback.tray.stop_and_process", return_value=Path("/vault/meetings/x.md")):
         tray_app._do_stop_and_process(shown)
     loop.call_soon_threadsafe.assert_called_once()
@@ -269,10 +273,53 @@ def test_a_stop_with_nothing_to_note_says_so_in_a_line(tray_app, caplog, nothing
 
 def test_do_stop_and_process_failure_returns_to_idle(tray_app):
     shown, loop = _showing(tray_app, stopping=MagicMock()), _turning_loop(tray_app)
+    shown.recorder.is_unfinished.return_value = False
     with patch("tapeback.tray.stop_and_process", side_effect=RuntimeError("transcription failed")):
         tray_app._do_stop_and_process(shown)
     loop.call_soon_threadsafe.assert_called_once()
     assert tray_app._state == TrayState.IDLE
+
+
+@pytest.mark.parametrize("why", ["a full disk", "another stop is at it"])
+def test_a_stop_that_has_not_ended_the_recording_leaves_it_shown(
+    tray_app, fake_parecord, monkeypatch, why
+):
+    """The tray was idle while the microphone was recorded on, and its Quit left it so: the other
+    stop may be given up with Ctrl+C."""
+    words = []
+    tray_app._loop = SimpleNamespace(call_soon_threadsafe=lambda do, *of: words.append((do, of)))
+
+    def the_tray_hears_of_it():
+        assert wait_until(lambda: bool(words))
+        then, args = words.pop()
+        then(*args)
+
+    tray_app._recorder = Recorder()
+    monkeypatch.setattr("tapeback.tray.stop_and_process", lambda mine, *_, **__: mine.stop())
+    tray_app._on_start()
+    tray_app._shown.begun()
+    session_file = tray_app._recorder.session_file
+    in_progress = session_file.read_text()
+
+    with monkeypatch.context() as broken:
+        if why == "a full disk":
+            full = OSError(errno.ENOSPC, "No space left on device")
+            broken.setattr(_session, "write_session", MagicMock(side_effect=full))
+        else:
+            claimed = {**json.loads(in_progress), "stopping": os.getppid()}
+            session_file.write_text(json.dumps(claimed))
+        tray_app._on_stop()
+        the_tray_hears_of_it()
+    assert tray_app._state == TrayState.RECORDING
+    tray_app._sni.set_icon.assert_called_with("media-record-symbolic")
+    name = json.loads(in_progress)["session_name"]
+    tray_app._sni.set_tooltip.assert_called_with("tapeback", f"Recording ({name})")
+
+    session_file.write_text(in_progress)
+    tray_app._on_stop()
+    the_tray_hears_of_it()
+    assert tray_app._state == TrayState.IDLE
+    assert not tray_app._recorder.is_unfinished()
 
 
 # --- Quit ---
