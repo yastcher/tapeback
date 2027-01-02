@@ -197,6 +197,7 @@ only_mutate = [
 # What the tests read besides tests/: the gate and release scripts, packaging, README.
 also_copy = [
     ".claude/hooks",
+    ".env.example",
     ".github",
     "AGENTS.md",
     "CHANGELOG.md",

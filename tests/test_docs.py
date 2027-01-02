@@ -2,15 +2,19 @@
 
 Prose can only be reread, but names can be checked. A provider, package or setting
 README does not name fails here in its own PR, and so does a name README keeps after
-the code dropped it."""
+the code dropped it. And what the settings template offers is tried."""
 
+import io
 import re
 from pathlib import Path
 from typing import get_args
 
+import pytest
+from dotenv import dotenv_values
+
 from tapeback import _llm, cli_setup
 from tapeback._stt_models import ENGINE_MODELS, PARAKEET, WHISPER_SETTINGS
-from tapeback.settings import LLMProvider, Settings, env_name
+from tapeback.settings import LLMProvider, Settings, env_name, get_settings
 from tests.fixtures import REPO_ROOT
 
 README = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
@@ -137,3 +141,21 @@ def test_the_settings_whisper_alone_takes_have_a_table_of_their_own():
     table = README.split("How Whisper decodes. ")[1].split("\n\n")[1]
 
     assert set(re.findall(r"^\| `(\w+)`", table, re.M)) == {env_name(f) for f in WHISPER_SETTINGS}
+
+
+TEMPLATE = [
+    line.removeprefix("# ")
+    for line in (REPO_ROOT / ".env.example").read_text().splitlines()
+    if re.match(r"(# )?TAPEBACK_\w+=", line)
+]
+
+
+@pytest.mark.default_model
+@pytest.mark.filterwarnings("ignore:TAPEBACK_WHISPER_MODEL is deprecated")
+@pytest.mark.parametrize("line", TEMPLATE, ids=lambda line: line.split("=")[0])
+def test_a_line_of_the_template_works_as_it_stands(line, monkeypatch):
+    """Two of them were empty, and uncommented stopped every command."""
+    for name, value in dotenv_values(stream=io.StringIO(line)).items():
+        monkeypatch.setenv(name, value or "")
+
+    get_settings()
