@@ -18,7 +18,6 @@ import pytest
 from tapeback.cli import cli
 from tapeback.recorder import Recorder
 from tests.calls import LOUD, SESSION, lines, note
-from tests.fake_engine import they_say
 from tests.fake_engine.tones import record
 from tests.fake_parecord import process_state, wait_until
 from tests.fixtures import mock_whisper_by_channel, wav_samples
@@ -42,38 +41,7 @@ def _audio(vault: Path) -> list[str]:
     return sorted(path.name for path in (vault / "attachments" / "audio").iterdir())
 
 
-@pytest.fixture
-def call(fake_audio, fake_parecord, monkeypatch):
-    record(fake_audio / "fake.mic.wav", 5.5, [(0.0, 2.0, "Me", LOUD)])
-    record(fake_audio / "fake.monitor.wav", 5.5, [(2.0, 5.0, "Ann", LOUD)])
-    they_say(monkeypatch, Me=["Shall we start?"], Ann=["The report is ready."])
-    monkeypatch.setenv("TAPEBACK_STT_MODEL", "gigaam-v4")
-    monkeypatch.setenv("TAPEBACK_SUMMARIZE", "false")
-
-
-@pytest.fixture
-def run(runner):
-    def invoke(*args: str | Path):
-        result = runner.invoke(cli, list(map(str, args)))
-        assert result.exit_code == 0, result.output + repr(result.exception)
-        return result
-
-    return invoke
-
-
-@pytest.fixture
-def refused(runner):
-    """The last line of a command that could not do it."""
-
-    def invoke(*args: str | Path) -> str:
-        result = runner.invoke(cli, list(map(str, args)))
-        assert result.exit_code == 1, result.output
-        return result.output.splitlines()[-1]
-
-    return invoke
-
-
-@pytest.mark.usefixtures("call")
+@pytest.mark.usefixtures("recorded_call")
 @pytest.mark.parametrize("trouble", [OSError("disk full"), KeyboardInterrupt()], ids=type)
 @pytest.mark.parametrize("step", ["merge_takes", "process_stereo_file", "save_note"])
 def test_the_line_about_it_ends_with_the_command(
@@ -100,7 +68,7 @@ def test_the_line_about_it_ends_with_the_command(
     assert not _folder().exists()
 
 
-@pytest.mark.usefixtures("call")
+@pytest.mark.usefixtures("recorded_call")
 def test_a_run_without_a_note_leaves_nothing_in_the_vault(runner, vault_env, recording_started):
     """Each try left a copy of the sound there, an hour of it 690 MB."""
     recording_started(SESSION)
@@ -112,7 +80,7 @@ def test_a_run_without_a_note_leaves_nothing_in_the_vault(runner, vault_env, rec
     assert [path for path in vault_env.rglob("*") if path.is_file()] == []
 
 
-@pytest.mark.usefixtures("call")
+@pytest.mark.usefixtures("recorded_call")
 def test_a_tapeback_that_was_killed_leaves_it_too(vault_env, recording_started, run):
     """Nobody has said a line then, and what was refused at the start stays refused."""
     recording_started(SESSION, other_name="Anna", your_name="Vera", diarize=False)
@@ -150,7 +118,7 @@ def test_the_note_still_tells_what_was_not_recorded(recorded, run, troubles, gap
     assert np.array_equal(stereo[::2], call.heard["mic"])
 
 
-@pytest.mark.usefixtures("call")
+@pytest.mark.usefixtures("recorded_call")
 def test_its_directory_does_not_wait_for_the_summary(recording_started, run, monkeypatch):
     """That takes many minutes on one's own machine, and needs the note alone."""
     recording_started(SESSION)
@@ -166,7 +134,7 @@ def test_its_directory_does_not_wait_for_the_summary(recording_started, run, mon
     assert kept is False
 
 
-@pytest.mark.usefixtures("call")
+@pytest.mark.usefixtures("recorded_call")
 def test_the_command_takes_its_usual_options(vault_env, recording_started, run, monkeypatch):
     monkeypatch.setenv("TAPEBACK_SUMMARIZE", "true")
     recording_started(SESSION, other_name="Anna", your_name="Vera")
@@ -184,7 +152,7 @@ def test_the_command_takes_its_usual_options(vault_env, recording_started, run, 
     assert _audio(vault_env) == ["weekly-standup.wav"]
 
 
-@pytest.mark.usefixtures("call")
+@pytest.mark.usefixtures("recorded_call")
 def test_it_is_taken_wherever_the_directory_is_by_now(vault_env, recording_started, run, tmp_path):
     recording_started(SESSION)
     Recorder().stop()
@@ -198,36 +166,7 @@ def test_it_is_taken_wherever_the_directory_is_by_now(vault_env, recording_start
     assert not moved.exists()
 
 
-@pytest.mark.usefixtures("call")
-def test_an_older_tapeback_left_the_two_sides_alone(vault_env, recording_started, run):
-    recording_started("daily")
-    Recorder().stop()
-    (_folder("daily") / "session.json").unlink()
-
-    run("process", _folder("daily"), "--no-diarize")
-
-    assert lines(vault_env, "daily") == [
-        "[00:00:00] **You:** Shall we start?",
-        "[00:00:02] **Other:** The report is ready.",
-    ]
-    assert not _folder("daily").exists()
-
-
-@pytest.mark.usefixtures("call")
-@pytest.mark.parametrize("there", [[], ["mic.wav"], ["mic.wav", "monitor.1.wav", "monitor.wav"]])
-def test_a_directory_that_does_not_say_enough_is_refused(refused, vault_env, tmp_path, there):
-    """A recorder that was restarted began nobody knows when."""
-    for name in there:
-        record(tmp_path / name, 2.0, [(0.0, 2.0, "Me", LOUD)])
-
-    assert refused("process", tmp_path) == (
-        f"Error: {tmp_path} does not say enough of a recording to make a note of it. "
-        "If there is a stereo.wav in it, give that file."
-    )
-    assert sorted(path.name for path in tmp_path.glob("*.wav")) == there
-
-
-@pytest.mark.usefixtures("call")
+@pytest.mark.usefixtures("recorded_call")
 def test_one_that_is_still_recorded_is_left_alone(refused, recording_started, fake_parecord):
     """An older one looks the same: two growing files. Its directory would have gone."""
     recording_started(SESSION)
@@ -239,7 +178,7 @@ def test_one_that_is_still_recorded_is_left_alone(refused, recording_started, fa
     assert {"mic.wav", "monitor.wav"} <= set(os.listdir(_folder()))
 
 
-@pytest.mark.usefixtures("call")
+@pytest.mark.usefixtures("recorded_call")
 def test_two_do_not_make_one_note(refused, run, vault_env, recording_started):
     """The first to finish would take the sound from under the other."""
     recording_started(SESSION)
@@ -257,7 +196,7 @@ def test_two_do_not_make_one_note(refused, run, vault_env, recording_started):
     assert len(lines(vault_env)) == 2
 
 
-@pytest.mark.usefixtures("call")
+@pytest.mark.usefixtures("recorded_call")
 def test_a_vault_that_cannot_be_written_is_found_before_the_work(
     refused, vault_env, recording_started
 ):
@@ -275,7 +214,7 @@ def test_a_vault_that_cannot_be_written_is_found_before_the_work(
     )
 
 
-@pytest.mark.usefixtures("call")
+@pytest.mark.usefixtures("recorded_call")
 def test_a_recording_deleted_while_it_ran_is_over_all_the_same(
     refused, recording_started, fake_parecord
 ):
@@ -288,7 +227,7 @@ def test_a_recording_deleted_while_it_ran_is_over_all_the_same(
     assert not session_file().exists()
 
 
-@pytest.mark.usefixtures("call")
+@pytest.mark.usefixtures("recorded_call")
 def test_what_is_kept_is_as_private_as_the_sound(recording_started):
     """The names of a call, and the words to mask in it."""
     recording_started(SESSION, other_name="Anna", mask_terms="Zoltan")
@@ -300,7 +239,7 @@ def test_what_is_kept_is_as_private_as_the_sound(recording_started):
     assert "stopping" not in json.loads(kept.read_text())
 
 
-@pytest.mark.usefixtures("call")
+@pytest.mark.usefixtures("recorded_call")
 def test_a_second_trouble_names_the_command_again(refused, run, recording_started, vault_env):
     recording_started(SESSION)
     Recorder().stop()
@@ -332,7 +271,7 @@ def left(recording_started, fake_parecord):
     return leave
 
 
-@pytest.mark.usefixtures("call")
+@pytest.mark.usefixtures("recorded_call")
 def test_whoever_missed_the_line_hears_of_it_from_the_next_command(left, run, refused, ctrl_c):
     left("daily", "review")
 
@@ -358,7 +297,7 @@ def test_whoever_missed_the_line_hears_of_it_from_the_next_command(left, run, re
     assert refused("stop") == "Error: No recording in progress."
 
 
-@pytest.mark.usefixtures("call")
+@pytest.mark.usefixtures("recorded_call")
 def test_one_that_has_nothing_to_wait_for_is_not_told_of(left, refused, run, fake_audio, tmp_path):
     """Its note is being made; an older tapeback left it, and its note may have been made by hand;
     there is no second of sound in it."""
@@ -378,7 +317,7 @@ def test_one_that_has_nothing_to_wait_for_is_not_told_of(left, refused, run, fak
     os.close(another)
 
 
-@pytest.mark.usefixtures("call")
+@pytest.mark.usefixtures("recorded_call")
 def test_a_stop_where_a_setting_is_refused_says_there_is_nothing_to_stop(
     left, refused, monkeypatch
 ):

@@ -33,6 +33,7 @@ os.environ["PATH"] = f"{Path(__file__).parent / 'no_sound_server'}{os.pathsep}{o
 
 pytest_plugins = [
     "tests.fixtures",
+    "tests.kept_recordings",
 ]
 
 
