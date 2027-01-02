@@ -663,25 +663,9 @@ all, where today it records the other side.
 
 The sound is copied with the note: `2027-01-02-what-a-stop-leaves.md`.
 
-## 37. Found 2026-12-31: `voices learn` renames the note first and then looks for the voices by the new names
+## 37. Found 2026-12-31: `voices learn` renamed the note first and then looked for the voices by the new names. Fixed 2027-01-02
 
-The labels of a note tell its speakers apart, the names typed for them may not. The command rewrites
-the text before it finds whose voice is whose, so what it needed is gone:
-
-- A known person renamed, `"Anna=Anya"`, leaves one voice in two profiles. Neither is clearly the closer
-  one (ADR-021 asks for 0.15 over the next), and later notes name nobody.
-- Another Ann beside the one known, `"Speaker 1=Ann"`: her voice is refused, as it should be, but the
-  note already says Ann for both, and the advice to give her another name cannot be followed.
-- Two names swapped, `"Boris=Anna" "Anna=Boris"`, are replaced one after the other: both lines say
-  Boris, and who said what cannot be told any more.
-- The front matter is rewritten too: a call named after the person loses the link to its recording.
-
-All but the second are in 0.12.0. Proposed: find each label's voice in the note as it stands, check
-every pair of a voice and the name typed against the profiles and against the other pairs, then rename
-in one pass, the transcript and the summary but not the front matter, and only what holds. **Decision
-to be made:** what a known voice typed under another name does. Moving the profile to the new name,
-with the samples that are like this voice, takes one command and keeps the samples; refusing sends the
-person to `voices forget`, which drops them.
+What becomes of each name typed: [2027-01-02-whose-voice-a-name-is.md](2027-01-02-whose-voice-a-name-is.md).
 
 ## 38. Found 2026-12-31: the note of a named recording does not say when it was
 

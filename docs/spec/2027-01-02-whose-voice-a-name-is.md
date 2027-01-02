@@ -1,0 +1,103 @@
+# Whose voice a name typed for a speaker is
+
+Status: done 2027-01-02. Decision: [ADR-021](../adr/ADR-021-known-voices-are-named-from-local-voice-profiles.md).
+
+## The problem
+
+`tapeback voices learn NOTE "Speaker 1=Anna"` put the names into the note and then looked for the
+voices by the new names. The labels of a note tell its speakers apart, and the names typed for them may
+not, so what it needed was gone:
+
+- A known person renamed, `"Anna=Anya"`, left one voice in two profiles. Neither is clearly the closer
+  one, and later notes named nobody. So did a mistyped name put right.
+- Another Anna beside the one known, `"Speaker 1=Anna"`: her voice was refused, but the note said Anna for
+  both, and nothing could tell them apart any more.
+- Two names swapped, `"Boris=Anna" "Anna=Boris"`, were replaced one after the other: both lines said
+  Boris.
+- The front matter was rewritten too: a call named after the person lost the link to its recording.
+
+## What changes
+
+- The voice of each label is found in the note as it stands. Then every label gets its name at once.
+- On the lines of the transcript only who speaks is renamed, and not what they say. In the summary the
+  label goes wherever it stands whole. The front matter, the title and the command that runs the
+  recording again name the recording, and stay.
+- A name is not put into the note when another voice there goes by it already, and the two are nothing
+  alike (under 0.5). Neither of two such labels typed one name gets it.
+- A profile is changed by what the person could see. They saw "Anna" and typed Anya: when the voice is
+  hers (0.8 to one of her samples), her samples go to Anya, but for those nothing like this voice
+  (under 0.5). Those are of somebody else, as is a stray sample that once gave a stranger her name: it
+  goes, and hers stay.
+- They saw "Speaker 1" and typed Boris, and the voice is the one known as Anna: nothing is learned, and
+  tapeback says whom it knows by that voice. A mixed-up number would hand Anna's voice to Boris in
+  every later note. The note says Boris all the same: a mistake there is in one place, and can be seen.
+- What was learned from this very recording goes to the name typed now, whoever had it: a name mistyped
+  or two mixed up are put right by the same command. The sample is told by the recording and the voice.
+  Two engines number the speakers of one recording differently.
+- Only the names asked for take samples from others: the pairs typed, or, when there are none, every
+  name in the note.
+
+## Who gets what
+
+The voice is compared with the profiles after what this command moves between them has moved.
+
+- `"Speaker 1=Anna"`, nobody is like the voice: Anna is learned.
+- `"Speaker 1=Anna"`, like the Anna known, or not unlike her: she gains a sample.
+- `"Speaker 1=Anna"`, nothing like the Anna known: not learned. The note says Anna, unless the Anna known
+  speaks there too.
+- `"Speaker 1=Boris"`, the voice known as Anna: not learned. The note says Boris.
+- `"Anna=Anya"`, the voice known as Anna: Anya takes her samples that are like it, and gains this one.
+- `"Anna=Anya"`, not surely the voice known as Anna: Anya is learned, and Anna keeps her samples. Was it
+  one person, a later note says Anna, and the same command there moves them.
+- `"Anna=Anya"`, and Anya is known by another voice: not learned, nothing moves.
+
+## Acceptance
+
+```gherkin
+Scenario: A known person goes by another name
+  Given the profiles know Ann, and the note names her by her voice
+  When I run tapeback voices learn NOTE "Ann=Ann Smith"
+  Then her samples are Ann Smith's, with one of this call, and nobody is known as Ann
+  And the next note says Ann Smith
+
+Scenario: A stranger is called Ann
+  Given a sample in Ann's profile is not hers, and the note calls Boris Ann by it
+  When I run tapeback voices learn NOTE "Ann=Boris"
+  Then that sample is Boris's, and Ann keeps her own
+
+Scenario: Two names are mixed up
+  Given I named Ann Boris and Boris Ann, and both voices were learned
+  When I run tapeback voices learn NOTE "Ann=Boris" "Boris=Ann"
+  Then each line of the note and each voice has the right name
+
+Scenario: A name is mistyped
+  Given I named Speaker 1 Bori, and the voice was learned
+  When I run tapeback voices learn NOTE "Bori=Boris", or write Boris into the note and learn it again
+  Then Boris has the voice, and nobody is known as Bori
+
+Scenario: A number is mixed up
+  Given the profiles know Ann, and Speaker 2 of an older note is she
+  When I run tapeback voices learn NOTE "Speaker 2=Boris"
+  Then no voice is learned, and tapeback says it is the one known as Ann, and how to go on
+  And the note says Boris
+
+Scenario: Another Ann is in the call
+  Given the note names Ann by her voice, and Speaker 1 is somebody else
+  When I run tapeback voices learn NOTE "Speaker 1=Ann"
+  Then Speaker 1 stays in the note, and tapeback says that another voice there goes by Ann
+
+Scenario: The call is named after the person
+  Given the recording is called Ann, and so is somebody in it
+  When I run tapeback voices learn NOTE "Ann=Ann Smith"
+  Then the lines say Ann Smith
+  And the link to the recording, the command that runs it again and what was said are as they were
+
+Scenario: There is a summary
+  When I rename a person in a note that has one
+  Then the name is put into the summary too
+  And tapeback says how to write it anew: it knows the name only in the form it was typed in
+```
+
+Tests: `tests/test_voices_renamed.py`; the bounds, `tests/test_voice_lessons.py` and
+`tests/test_voice_learning.py`; what happens to the note and the profiles meanwhile,
+`tests/test_voices_meanwhile.py`.
