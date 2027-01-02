@@ -1,9 +1,11 @@
-"""Words heard in both channels of a call, and which of them each was said in.
+"""Words of the other side that the microphone heard out of the loudspeakers.
 
-The other side comes out of the loudspeakers into the user's microphone, and the user's voice comes
-back from somebody's loudspeakers there. What came over is told by its sound: it is the other
-channel's, later by a delay that holds through the call. Two people who say the same words, at once
-or in answer, each make a sound of their own, and a copy may well be the louder one (ADR-025).
+They are told by their sound: it is the call's, later by a delay that holds through the call. Two
+people who say the same words, at once or in answer, each make a sound of their own, and a copy may
+well be the louder one (ADR-025).
+
+The user's own voice comes back into the call from somebody's loudspeakers, too, and there nothing
+is left out: what the microphone has before the call may as well be said by somebody beside it.
 """
 
 import re
@@ -21,22 +23,22 @@ COMPARED_RATE = 8000
 PREEMPHASIS = 0.95
 # ...and at the frequencies that have this part of the average strength.
 SILENT = 0.01
-# How much later the microphone may be than the call, in seconds, from and to. Near are the
-# loudspeakers: a headset took 4 to 34 ms, Bluetooth takes ten times as long, and the two sides of a
-# file may stand some apart. Far is the network, which brings the user's voice back into the call.
-NEAR = (-0.2, 1.0)
-FAR = (-2.5, -0.2)
+# How much later the microphone may be than the call, in seconds, from and to: a headset took 4 to
+# 34 ms, Bluetooth takes ten times as long, and the two sides of a file may stand some apart.
+LATER = (-0.2, 1.0)
 # Two microphones on one table are as far apart as this. Earlier than that the microphone has the
 # user's own voice first, in a program that lets them hear themselves...
 ONE_TABLE = 0.003
 # ...or the file has its sides apart. Loudspeakers play all that the other side says: then this
 # much of it stands in the microphone.
 NEARLY_ALL = 0.92
-# The delay holds within this from the loudspeakers, and over the network within as much either way.
+# The delay holds within this, and a copy is looked for within as much either way.
 STEADY_SECONDS = 0.02
-JITTER_BUFFER_SECONDS = 0.06
-# Two devices count their samples by clocks of their own, some parts in a million apart.
+LOOKED_FOR_SECONDS = 0.06
+# Two devices count their samples by clocks of their own, some parts in a million apart, and in an
+# hour the delay may come to this.
 CLOCKS_APART = 200
+IN_AN_HOUR = (-2.5, 1.0)
 # Each of so many phrases, or the first seconds of it, names the delay it hears, and most of those
 # around it name the true one. With no copy there they name any, and none does harm: what came over
 # is told by its sound.
@@ -68,39 +70,23 @@ class Channel:
 
 def drop_crosstalk(
     mic: Channel, monitor: Channel, sample_rate: int, on_status: Callable[[str], None]
-) -> tuple[list[Segment], list[Segment]]:
-    """Both sides of a call, each without the words said on the other one."""
+) -> list[Segment]:
+    """The user's side of a call, without what the microphone heard out of the loudspeakers."""
     mine, theirs = mic.phrases, monitor.phrases
     if not mine or not theirs:
-        return mine, theirs
+        return mine
     here, there = _Sound(mic.sound, sample_rate), _Sound(monitor.sound, sample_rate)
     pace = _pace(here, there, theirs)
-    played = _followed(here, there, theirs, NEAR, pace, STEADY_SECONDS)
-    own = _followed(there, here, mine, _back(NEAR), -pace, STEADY_SECONDS)
-    apart = played.share >= max(NEARLY_ALL, own.share)
-    mine, copied = _said_here(mine, here, theirs, there, replace(played, apart=apart))
+    played = _followed(here, there, theirs, LATER, pace)
+    own = _followed(there, here, mine, (-LATER[1], -LATER[0]), -pace)
+    played = replace(played, apart=played.share >= max(NEARLY_ALL, own.share))
+    left, copied = _without(mine, _copies(mine, here, theirs, there, played))
     if copied:
         on_status(
-            f"Left out {copied} of {_count(mic.phrases)} words of your side: the other side, "
+            f"Left out {copied} of {_count(mine)} words of your side: the other side, "
             "heard from your loudspeakers."
         )
-    early = _followed(here, there, theirs, FAR, pace, 2 * JITTER_BUFFER_SECONDS)
-    echo = _followed(there, here, mic.phrases, _back(FAR), -pace, 2 * JITTER_BUFFER_SECONDS)
-    if early.share >= min(NEARLY_ALL, echo.share):
-        return mine, theirs  # the loudspeakers, in a file whose microphone stands early
-    # With what is left of the first side, so that no word can go from both.
-    theirs, copied = _said_here(theirs, there, mine, here, echo)
-    if copied:
-        on_status(
-            f"Left out {copied} of {_count(monitor.phrases)} words of the other side: your own "
-            "voice, back from their loudspeakers."
-        )
-    return mine, theirs
-
-
-def _back(way: tuple[float, float]) -> tuple[float, float]:
-    """The same delays, asked about the other channel."""
-    return -way[1], -way[0]
+    return left
 
 
 class _Sound:
@@ -142,7 +128,7 @@ class _Delay:
     def between(self, sample: int, rate: float) -> tuple[int, int] | None:
         """How much later a copy of what is said there may be, from and to; None when what stands
         here came first."""
-        later, jitter = self.steady(sample), JITTER_BUFFER_SECONDS * rate
+        later, jitter = self.steady(sample), LOOKED_FOR_SECONDS * rate
         earliest, latest = (seconds * rate for seconds in self.way)
         if later >= -ONE_TABLE * rate:
             earliest = max(earliest, -ONE_TABLE * rate)
@@ -155,37 +141,28 @@ class _Delay:
         )
 
 
-def _said_here(
+def _copies(
     phrases: list[Segment], here: _Sound, others: list[Segment], there: _Sound, delay: _Delay
-) -> tuple[list[Segment], int]:
-    """The phrases of one channel without the words that came over from the other, and how many
-    words those were."""
+) -> list[list[bool]]:
+    """Which words of each phrase of one channel are the other's: it has the same word there, and
+    its sound is in this one."""
     said_there: defaultdict[str, list[float]] = defaultdict(list)
     for word in sorted(_words(others), key=lambda word: word.start):
         later = delay.steady(int(word.start * here.rate)) / here.rate + delay.pace * word.start
         said_there[_letters(word)].append(word.start + later)
     said_there.pop("", None)  # a mark on its own is no word
-    left: list[Segment] = []
-    copied = 0
+    over = []
     for phrase in phrases:
         words = phrase.words or []
         same = [_stands_near(word, said_there[_letters(word)]) for word in words]
-        if any(same):
-            came_over = _came_over(same, _shares(words, here, there, delay))
-            copied += sum(came_over)
-            left += _without(phrase, came_over)
-        else:
-            left.append(phrase)
-    return left, copied
+        asked = sum(same) >= max(1, min(COPIED_WORDS, (len(words) + 1) // 2))
+        shares = _shares(words, here, there, delay) if asked else [0.0] * len(words)
+        over.append(_came_over(same, shares))
+    return over
 
 
 def _followed(
-    here: _Sound,
-    there: _Sound,
-    said: list[Segment],
-    way: tuple[float, float],
-    pace: float,
-    within: float,
+    here: _Sound, there: _Sound, said: list[Segment], way: tuple[float, float], pace: float
 ) -> _Delay:
     """How much later the sound of `there` is in `here`, asked where somebody speaks there."""
     asked = _pieces(said)
@@ -195,11 +172,11 @@ def _followed(
     for n, (phrase, vote) in enumerate(zip(asked, votes, strict=True)):
         around = votes[max(0, n - PIECES_AROUND) : n + PIECES_AROUND + 1]
         # Its own counts twice: of two that are as good, a piece knows better about itself.
-        agreed, many = _most(np.append(around, vote), within * here.rate)
+        agreed, many = _most(np.append(around, vote), STEADY_SECONDS * here.rate)
         others = many - 2
         later.append(agreed)
         seconds += phrase.end - phrase.start
-        if others > 0 and abs(vote - agreed) <= within * here.rate / 2:
+        if others > 0 and abs(vote - agreed) <= STEADY_SECONDS * here.rate / 2:
             backed += phrase.end - phrase.start
     at = np.array([int(phrase.start * here.rate) for phrase in asked])
     return _Delay(at, np.array(later), pace, backed / seconds if seconds else 0.0, way)
@@ -209,7 +186,7 @@ def _pace(here: _Sound, there: _Sound, said: list[Segment]) -> float:
     """How much every sample of the call adds to the delay; nothing unless twice as many phrases
     agree on a delay that grows as on one that does not."""
     asked = _pieces(said)
-    votes = _votes(here, there, asked, (FAR[0], NEAR[1]), 0.0)
+    votes = _votes(here, there, asked, IN_AN_HOUR, 0.0)
     at = np.array([phrase.start * here.rate for phrase in asked])
     paces = np.arange(-CLOCKS_APART, CLOCKS_APART + 1) * 1e-6
     agreed = [_most(votes - pace * at, STEADY_SECONDS * here.rate)[1] for pace in paces]
@@ -315,14 +292,16 @@ def _came_over(same: list[bool], shares: list[float]) -> list[bool]:
     return came_over if copied >= COPIED_WORDS else [False] * len(came_over)
 
 
-def _without(phrase: Segment, gone: list[bool]) -> Iterator[Segment]:
-    """What is left of a phrase, if anything is."""
-    if not any(gone):
-        yield phrase
-        return
-    words = [word for word, out in zip(phrase.words or (), gone, strict=True) if not out]
-    if words:
-        yield phrase.cut_to(words)
+def _without(phrases: list[Segment], over: list[list[bool]]) -> tuple[list[Segment], int]:
+    """What is left of the phrases, and how many words are not."""
+    left = []
+    for phrase, gone in zip(phrases, over, strict=True):
+        words = [word for word, out in zip(phrase.words or (), gone, strict=True) if not out]
+        if not any(gone):
+            left.append(phrase)
+        elif words:
+            left.append(phrase.cut_to(words))
+    return left, sum(map(sum, over))
 
 
 def _stands_near(word: Word, starts: list[float]) -> bool:

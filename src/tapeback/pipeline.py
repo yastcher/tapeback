@@ -196,10 +196,9 @@ def process_stereo_file(
     monitor_segments, monitor_silent = filter_monitor_segments(
         monitor_segments, monitor_raw, raw_sr, monitor_16k, on_status, given=given
     )
-    mic_segments, monitor_segments = drop_crosstalk(
+    mic_segments = drop_crosstalk(
         Channel(mic_segments, mic_raw), Channel(monitor_segments, monitor_raw), raw_sr, on_status
     )
-
     want_diarize = diarize and settings.diarize and not info.get("interrupted")
     room = want_diarize and settings.diarize_mic and bool(mic_segments)
     in_room = Diarization([], {}, settings.diarize_engine)

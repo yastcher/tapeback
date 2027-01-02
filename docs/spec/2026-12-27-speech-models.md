@@ -98,14 +98,10 @@ the call that left 66 to 90% of the other side's words under the user, and twice
 Told by its sound a copy is hard to miss. The other side is in the microphone of all 18 calls, though
 all were in a headset: 50 times quieter, and later by 4 to 34 ms, the same to a tenth of a millisecond
 through a call. The user's voice is in the other channel of one. The rule takes nothing from any of
-them, 90 thousand words, and nothing at 176 delays made wrong on purpose. Mixed into three calls, 150 s
-of each, and heard by GigaAM:
-
-- a loudspeaker 0.4 to 1.5 m from the microphone in a simulated room, 0.3 to 2 times as loud as the
-  call: 0 to 2 of 144–293 words of theirs stay under the user, 0 to 2 of the user's own are lost;
-- the user's voice back through Opus twice, 4 and 12 times quieter, its delay jumping by 20 ms: 10 to
-  28 of 112–152 words stay, none of the other side's is lost. Where the user said six phrases in all,
-  the echo's 3 and 11 words stay.
+them, 90 thousand words, and nothing at 176 delays made wrong on purpose. With a loudspeaker 0.4 to
+1.5 m from the microphone in a simulated room, 0.3 to 2 times as loud as the call, mixed into three
+calls, 150 s of each, and heard by GigaAM, 0 to 2 of 144–293 words of theirs stay under the user, and
+0 to 2 of the user's own are lost.
 
 Where the sides of a file do not stand as they sounded, a delay does not tell who spoke (2027-01-02).
 The microphone's side moved in the same 21 pieces, copies left of 2347 and words of the other side
@@ -116,20 +112,22 @@ lost of 2904, with the rule of 2026-12-28 and now:
 | 0.05 s | 763, now 6 | 0 |
 | 0.1 s | 1837, now 6 | 0 |
 | 0.15 s | 2346, now 6 | 785, now 0 |
-| 0.5 s | 2347 | 1535, now 0 |
-| 1.3 s | 2347 | 1517, now 0 |
+| 0.5 s | 2347, now 2347 | 1535, now 0 |
+| 1.3 s | 2347, now 2347 | 1517, now 0 |
+
+Farther than the sides of a new recording can stand, 0.2 s, the microphone may as well have the user's
+own voice first, and nothing is left out.
 
 The same pieces one after another for an hour, the microphone's clock 100 parts in a million slower:
-4734 of 34848 words of theirs lost and 23655 of 27096 copies left, now 0 and 96, as with one clock. Of
-an echo 720 to 816 of 6672 copies stay with the clocks apart, and 744 with one. By time, 97 to 100% of
-what the other side said stood in the microphone beside loudspeakers, and 54 to 65% in the calls with
-an echo; counted by phrases the two were 91 to 100% and 62 to 80%. On 20 recorded calls, 25
-transcripts, nothing is taken.
+4734 of 34848 words of theirs lost and 23655 of 27096 copies left, now 0 and 96, as with one clock. By
+time, 97 to 100% of what the other side said stood in the microphone beside loudspeakers, and 54 to 65%
+in calls with the user's echo; counted by phrases the two were 91 to 100% and 62 to 80%. On 20 recorded
+calls, 25 transcripts, nothing is taken.
 
 The real echo, 11 times quieter than the voice and 1.0 to 1.1 s late, a program there has half
 suppressed. GigaAM and Whisper wrote no more of the user's words after it than anywhere else; the
 some 30 others GigaAM made of its eight minutes went with the label the diarizer gave them (ADR-023).
-It takes 5 to 10 seconds for a call of an hour and a half.
+It takes 2 to 9 seconds for a call, on a machine busy with other work.
 
 **The mic gate** silenced the microphone under the level of silence and under 0.3 of the other side's.
 GigaAM hears no more of the other side with the second bar at 0.13 and without the first, and more of
@@ -357,8 +355,8 @@ Scenario: The other side comes out of my loudspeakers
 
 Scenario: The two sides of the file do not stand as they sounded
   Given the other side comes out of my loudspeakers, and the microphone's side begins early
-  Then up to 0.2 s their words are in the note once, under them
-  And farther than that, as in an older recording, no word of theirs is lost
+  Then their words are in the note once, under them
+  And farther than 0.2 s, as in an older recording, they stay under me as well, and none is lost
 
 Scenario: My microphone has a clock of its own
   Given a USB microphone, loudspeakers and a long call
@@ -373,7 +371,13 @@ Scenario: I answer before the loudspeakers are silent
 
 Scenario: My voice comes back from the other side
   Given the call has my phrases again, half a second late, with diarization or without
-  Then they are in the note once, under me, and nobody else has said them
+  Then all I said is in the note under me, with a microphone set low as well
+  And what came back stands there once more, under the other side (BACKLOG §42)
+
+Scenario: A colleague in my room is in the same call
+  Given she is in it from her own laptop, and my microphone hears her before the network brings her
+  Then all she says stands in the note under her, however near she sits
+  And what my microphone heard of it stands under You as well (BACKLOG §42)
 
 Scenario: We say goodbye together
   Then "bye, bye" is in the note under each of us

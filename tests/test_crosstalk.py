@@ -20,6 +20,8 @@ pytestmark = [
     pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg required"),
 ]
 NUMBERS = "I will start with the numbers of the last quarter."
+# What the other channel never has: a voice is known by some seconds of it.
+ALONE = "Good so tell us what we can do about it here today."
 DIARIZED_OR_NOT = pytest.mark.parametrize(
     ("options", "ann"), [([], "Speaker 1"), (["--no-diarize"], "Other")], ids=["speakers", "none"]
 )
@@ -94,26 +96,40 @@ def test_a_faint_leak_out_of_the_loudspeakers_does_not_reach_the_model(
 
 
 @DIARIZED_OR_NOT
-@pytest.mark.parametrize("loud", [0.005, 0.12], ids=["faint", "over the microphone"])
-def test_your_voice_back_from_the_other_side_is_not_somebody_else(  # noqa: PLR0913 -- the fixtures
+@pytest.mark.parametrize("loud", [0.05, 0.3], ids=["at the next desk", "beside me"])
+def test_somebody_in_my_room_who_is_in_the_call_keeps_her_words(  # noqa: PLR0913 -- the fixtures
     runner, vault_env, tmp_path, monkeypatch, options, ann, loud
 ):
-    """Scenario: my voice comes back from the other side."""
-    they_say(monkeypatch, Me=[NUMBERS, "Shall I?"], Ann=["Good, go on please."])
-    mine = [(0.0, 8.0, "Me", 0.06), (13.0, 14.0, "Me", 0.06)]
-    theirs = [(0.5, 8.5, "Me", loud), (9.0, 10.6, "Ann", 0.1), (13.5, 14.5, "Me", loud)]
+    """Scenario: a colleague in my room is in the same call. My microphone has her before the
+    network brings her, as it has me before my echo: her words stay hers, and mine mine."""
+    they_say(monkeypatch, Me=[ALONE], Ann=[NUMBERS])
+    heard = [(0.1, 8.1, "Ann", loud), (9.0, 17.0, "Me", 0.3)]
+    audio = record(tmp_path / "call.wav", 18.0, heard, [(0.5, 8.5, "Ann", 0.2)])
 
-    said = process(runner, record(tmp_path / "call.wav", 16.0, mine, theirs), *options)
+    process(runner, audio, *options)
 
     assert lines(vault_env) == [
         f"[00:00:00] **You:** {NUMBERS}",
-        f"[00:00:09] **{ann}:** Good, go on please.",
-        "[00:00:13] **You:** Shall I?",
+        f"[00:00:00] **{ann}:** {NUMBERS}",
+        f"[00:00:09] **You:** {ALONE}",
     ]
-    assert (
-        "Left out 12 of 16 words of the other side: your own voice, back from their loudspeakers."
-        in said.splitlines()
-    )
+
+
+@DIARIZED_OR_NOT
+def test_your_voice_back_from_the_other_side_takes_nothing_from_you(
+    runner, vault_env, tmp_path, monkeypatch, options, ann
+):
+    """Scenario: my voice comes back from somebody's loudspeakers, louder than my microphone."""
+    they_say(monkeypatch, Me=[NUMBERS, ALONE], Ann=["Good, go on please."])
+    mine = [(0.0, 8.0, "Me", 0.06), (17.0, 25.0, "Me", 0.06)]
+    theirs = [(0.5, 8.5, "Me", 0.12), (9.0, 10.6, "Ann", 0.1)]
+
+    process(runner, record(tmp_path / "call.wav", 26.0, mine, theirs), *options)
+
+    assert [line for line in lines(vault_env) if "**You:**" in line] == [
+        f"[00:00:00] **You:** {NUMBERS}",
+        f"[00:00:17] **You:** {ALONE}",
+    ]
 
 
 def test_a_word_two_people_say_at_once_is_said_by_both(runner, vault_env, tmp_path, monkeypatch):
@@ -161,22 +177,6 @@ def test_an_answer_in_one_breath_with_what_leaked_stays(runner, vault_env, tmp_p
     assert lines(vault_env) == [
         "[00:00:01] **Speaker 1:** Then we go there on Friday",
         "[00:00:04] **You:** yes I agree.",
-    ]
-
-
-def test_their_answer_in_one_breath_with_your_echo_stays(runner, vault_env, tmp_path, monkeypatch):
-    asks, says = ["Shall we go there on Friday", "All right."], ["no on Monday.", "Goodbye."]
-    they_say(monkeypatch, Me=asks, Ann=says)
-    mine = [(1.0, 4.0, "Me", 0.3), (8.0, 9.0, "Me", 0.3)]
-    theirs = [(1.5, 4.5, "Me", 0.05), (4.6, 5.8, "Ann", 0.2), (8.5, 9.5, "Me", 0.05)]
-
-    process(runner, record(tmp_path / "call.wav", 14, mine, [*theirs, (12.0, 13.0, "Ann", 0.2)]))
-
-    assert lines(vault_env) == [
-        "[00:00:01] **You:** Shall we go there on Friday",
-        "[00:00:04] **Speaker 1:** no on Monday.",
-        "[00:00:08] **You:** All right.",
-        "[00:00:12] **Speaker 1:** Goodbye.",
     ]
 
 

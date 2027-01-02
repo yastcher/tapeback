@@ -550,8 +550,8 @@ the vault byte for byte.
 ## 27. Found 2026-12-27: the silence filter judges the other side word by word
 
 `channel.filter_silent_segments` drops a silent word out of a segment that is loud as a whole. On the
-microphone that takes out the other side heard through it. The user's echo on the other side is told
-by its sound (ADR-025), so there the check can only catch what Whisper invented; on recorded calls it
+microphone that takes out the other side heard through it, which is told by its sound as well (ADR-025).
+On the other side the check can only catch what Whisper invented; on recorded calls it
 dropped 0.6% of the words there, and Whisper was sure of four in five of these: it had timed them into
 a pause. Whole segments of a cloud model are kept or dropped whole, and the words of GigaAM and Parakeet
 are not judged so since 2026-12-28 (spec of 2026-12-27, decision 11). Open: do the same for local
@@ -722,16 +722,27 @@ ways, and both may be taken: an ffmpeg for each side, which would halve it, and 
 the lines other stages have. To measure first: whether two at once are faster on a laptop whose processor
 is held back by heat.
 
-## 42. Found 2027-01-02: an echo stays in a call where nobody else speaks, or the user says one phrase
+## 42. To build: the user's echo, told from a colleague in the same room
 
-ADR-025 keeps it on purpose. When nearly all there is on the other side is the user's own voice, the
-file may as well be one whose microphone stands early, with loudspeakers, and the words taken out would
-be the other person's. And one phrase has no other to confirm its delay. Then every word of the user
-stands in the note twice, the second time under a Speaker 1, or under the name given with `--with`.
+What the user says comes back from somebody's loudspeakers, and stands in the note twice: under them, and
+under a speaker of the other side who does not exist. What a colleague at the next desk says, in the call
+from a laptop of her own, stands there twice too: the call has her, and the user's microphone had her
+before. Both channels have the same words, the microphone first, and one of the two copies is to go: the
+call's in the first case, in the second the microphone's or none. 0.12.0 left both.
 
-In a recording of tapeback's own the two sides stand together within 0.2 s, so a copy that comes later
-than that is an echo, whoever speaks. Owed, if a real call shows it: ask who spoke only in a file from
-elsewhere and in an older recording (`_crosstalk.drop_crosstalk`, `early`), which the caller knows.
+Told for a whole call at once it does not work, and each way put somebody's words under another name
+(2027-01-02): by the delay; by how much of each side stands in the other; by loudness, for two devices are
+set as they are; by the voice of everything both have, when there is an echo and a colleague in one call, or
+two people at the microphone.
+
+Measured on ten recorded calls, with Opus and simulated rooms: a phrase of 2 to 6 s is 0.57 to 0.92 like the
+rest of what its speaker says at the same microphone, and somebody else's there -0.06 to 0.43 (the 5th and
+the 95th of a hundred), so the voice can be asked about each phrase by itself. Which copy is made of the
+other tells an echo from somebody far from the microphone, and not from somebody beside it.
+
+What was left to do: how much of the user's own voice has to be there to compare with when everything they
+say comes back; a colleague beside a user who says nothing in the whole call; and words that stand in both
+channels at once break the note into lines of a word each.
 
 ## 43. Found 2027-01-02: `voices learn` takes the user for one of the others when they have put their own name into the note
 
