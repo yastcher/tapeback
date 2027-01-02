@@ -95,9 +95,11 @@ def test_a_recorder_whose_program_is_still_loading_is_stopped(fake_parecord, mon
     assert wait_until(lambda: len(fake_parecord()) == 3)
     command = Path("/proc/self/cmdline").read_bytes() if it_has == "that of its parent" else b""
     read = Path.read_bytes
-    monkeypatch.setattr(Path, "read_bytes", lambda p: command if p.name == "cmdline" else read(p))
 
-    Recorder().stop()
+    # No longer than the stop: what this test leaves recording is told by its command line too.
+    with monkeypatch.context() as loading:
+        loading.setattr(Path, "read_bytes", lambda p: command if p.name == "cmdline" else read(p))
+        Recorder().stop()
 
     assert [process_state(call.pid) for call in fake_parecord()] == [None, None, None]
 
