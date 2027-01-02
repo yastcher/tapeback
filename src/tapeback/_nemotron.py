@@ -7,7 +7,6 @@ labels that are one person.
 
 import wave
 from collections.abc import Callable
-from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -44,14 +43,23 @@ def diarize(settings: Settings, audio_path: Path, report: Callable[[str], None])
     model = pinned_file(MODEL, report)
     turns = _turns(model, audio_path, settings, report)
     try:
-        voices = _voice.voices_of(audio_path, turns, report)
+        return _by_voice(audio_path, turns, report)
     except Exception as exc:
         # The turns are good without them, whatever the Hub or onnxruntime died of.
         why = (str(exc).strip() or type(exc).__name__).splitlines()[0]
         report(f"Warning: speakers are not compared by voice: {why}.")
-        voices = {}
-    found = Diarization(turns, voices, "nemotron")
-    return replace(found, segments=join_same_voices(found))
+        return Diarization(turns, {}, "nemotron")
+
+
+def _by_voice(
+    audio_path: Path, turns: list[DiarizationSegment], report: Callable[[str], None]
+) -> Diarization:
+    found = Diarization(turns, _voice.voices_of(audio_path, turns, report), "nemotron")
+    people = join_same_voices(found)
+    if people == turns:
+        return found
+    # Somebody had two labels: their voice is made of what they said under both.
+    return Diarization(people, _voice.voices_of(audio_path, people, report), "nemotron")
 
 
 def _turns(

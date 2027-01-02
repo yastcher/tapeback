@@ -13,6 +13,7 @@ import pytest
 
 from tapeback._models import ModelUnavailable
 from tapeback.cli import cli
+from tapeback.speaker_merge import unit
 from tapeback.voice_profiles import load_profiles, profiles_path
 from tests.calls import (
     LONG_CALL,
@@ -27,6 +28,7 @@ from tests.calls import (
     two_long_speeches,
     voice,
 )
+from tests.fake_engine import FakeVoiceModel
 from tests.fake_engine.tones import record
 from tests.fake_hub import hub
 
@@ -223,6 +225,35 @@ def test_one_person_under_two_labels_is_one_speaker(
         "[00:00:00] **Speaker 1:** Numbers.",
         "[00:00:20] **Speaker 1:** Plans.",
     ]
+
+
+def test_a_voice_is_made_of_all_a_person_said_under_both_labels(
+    runner, vault_env, nemotron, tmp_path, monkeypatch
+):
+    """Eight seconds before the engine gave Ann another label and eight after it: neither half is
+    enough to remember her by."""
+    monkeypatch.setenv("FAKE_ENGINE", "two labels")
+    pieces = []
+
+    class VoiceModel(FakeVoiceModel):
+        def run(self, _outputs, inputs):
+            answer = super().run(_outputs, inputs)
+            pieces.append(unit(answer[0][0]))
+            return answer
+
+    monkeypatch.setattr("tapeback._voice.onnxruntime.InferenceSession", VoiceModel)
+    hers = [(10.0, 18.0, "Ann", LOUD), (22.0, 30.0, "Ann", LOUD)]
+    audio = record(tmp_path / "call.wav", 30.5, [(0.0, 2.0, "Me", LOUD)], hers)
+    process(runner, audio, [MINE], [said((10.0, 18.0, "Numbers.")), said((22.0, 30.0, "Plans."))])
+    note = vault_env / "meetings" / f"{SESSION}.md"
+
+    learned = runner.invoke(cli, ["voices", "learn", str(note), "Speaker 1=Ann"])
+
+    assert learned.exit_code == 0, learned.output + repr(learned.exception)
+    before, after = np.mean(pieces[-4:-2], axis=0), np.mean(pieces[-2:], axis=0)
+    assert unit(before) @ unit(after) < 0.95  # or one half would pass for both
+    (ann,) = load_profiles()
+    assert ann.samples[0].vector == pytest.approx(unit(before + after))
 
 
 @pytest.mark.parametrize(

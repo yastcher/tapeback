@@ -25,8 +25,8 @@ was no worse anywhere (`docs/spec/2026-12-26-nemotron-diarization.md`).
   takes 15 seconds of such speech, and never a voice that somebody else's lines hold longer:
   a quiet person can pass for the user's echo there, where no words tell one from the other.
 - Each engine has its own rules after it. For Nemotron: two labels with one voice (cosine
-  0.8) are one person; a word inside two turns at once goes to whoever began first; and an
-  echo is left out. An echo is a label that, where it sounds alone, has under a word in two
+  0.8) are one person, whose voice is then made of what they said under both; a word inside two
+  turns at once goes to whoever began first; and an echo is left out. An echo is a label that, where it sounds alone, has under a word in two
   seconds while the other channel is at least four times louder. Its words go with
   it, but for those somebody else's turn holds too and those louder than the other channel:
   they are answers given over it. The clearest echo is set aside first and the others are
