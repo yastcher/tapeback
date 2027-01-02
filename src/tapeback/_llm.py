@@ -76,9 +76,12 @@ NO_PACKAGE = "summaries need their package: tapeback-llm, or tapeback[llm] with 
 
 
 def lacks_package(settings: Settings) -> str | None:
-    """What has to be installed before the provider can be asked, for a person to read."""
-    cloud = PROVIDERS.get(settings.llm_provider)
-    return None if find_spec(cloud.sdk if cloud else "openai") else NO_PACKAGE
+    """What has to be installed before a summary can be made, for a person to read: nothing when
+    some provider with a key can be asked."""
+    asked = [name for name, _, _ in provider_chain(settings)] or [settings.llm_provider]
+    clouds = (PROVIDERS.get(name) for name in asked)
+    here = (find_spec(cloud.sdk if cloud else "openai") for cloud in clouds)
+    return None if any(here) else NO_PACKAGE
 
 
 def endpoint_url(settings: Settings) -> str:

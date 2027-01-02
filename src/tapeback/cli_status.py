@@ -78,7 +78,7 @@ def status() -> None:
     if settings.stt_backend == "local":
         click.echo(f"Device: {settings.device}")
     click.echo(f"Language: {settings.language}")
-    lack = lacks_package(settings)
+    lack = settings.summarize and lacks_package(settings)
     click.echo(f"LLM: {_llm(settings)}{f'; {lack}' if lack else ''}")
     click.echo(f"Diarization: {_speakers(settings)}")
 

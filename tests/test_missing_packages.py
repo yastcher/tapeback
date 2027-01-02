@@ -47,14 +47,57 @@ def test_a_missing_package_for_summaries_is_named(runner, monkeypatch, provider,
 
 
 @pytest.mark.usefixtures("real_env_files")
-def test_without_a_summary_nothing_is_missing(runner, monkeypatch):
+@pytest.mark.parametrize("command", ["setup", "status"])
+def test_without_a_summary_nothing_is_missing(runner, monkeypatch, command):
     monkeypatch.setenv("TAPEBACK_SUMMARIZE", "false")
     not_installed(monkeypatch, "anthropic")
 
-    result = runner.invoke(cli, ["setup"])
+    result = runner.invoke(cli, [command])
 
     assert result.exit_code == 0, result.output
     assert "Hint:" not in result.output
+    assert FOR_SUMMARIES not in result.output
+
+
+@pytest.mark.usefixtures("real_env_files")
+@pytest.mark.parametrize("command", ["setup", "status"])
+@pytest.mark.parametrize("lacks", ["anthropic", "openai"])
+def test_nor_where_another_provider_can_be_asked(runner, monkeypatch, command, lacks):
+    """A key for Gemini alone: with `tapeback[stt]` its package is there, and Anthropic's is not."""
+    monkeypatch.delenv("TAPEBACK_LLM_API_KEY")
+    monkeypatch.setenv("GEMINI_API_KEY", "fake-key")
+    not_installed(monkeypatch, lacks)
+
+    result = runner.invoke(cli, [command])
+
+    assert result.exit_code == 0, result.output
+    assert (FOR_SUMMARIES in result.output) is (lacks == "openai")
+
+
+def test_the_second_provider_with_a_key_needs_its_package_too(runner, monkeypatch):
+    """The first has a key and no package, and nobody can be asked."""
+    monkeypatch.setenv("TAPEBACK_LLM_PROVIDER", "anthropic")
+    monkeypatch.setenv("GEMINI_API_KEY", "fake-key")
+    not_installed(monkeypatch, "anthropic")
+    not_installed(monkeypatch, "openai")
+
+    assert FOR_SUMMARIES in runner.invoke(cli, ["status"]).output
+
+
+def test_setup_asks_its_questions_where_the_package_of_a_cloud_is_missing(
+    runner, real_env_files, monkeypatch
+):
+    """No answer about a speech model would bring it."""
+    monkeypatch.setattr("tapeback.cli_setup._stdin_is_terminal", lambda: True)
+    monkeypatch.setenv("TAPEBACK_STT_BACKEND", "openai")
+    monkeypatch.setenv("TAPEBACK_STT_API_KEY", "fake-key")
+    not_installed(monkeypatch, "openai")
+
+    result = runner.invoke(cli, ["setup"], input="n\n")
+
+    assert result.exit_code == 0, result.output
+    assert real_env_files[0].read_text() == "TAPEBACK_SUMMARIZE=false\n"
+    assert f"Hint: {FOR_THE_CLOUD}.\n" in result.output
 
 
 @pytest.mark.parametrize("provider", ["anthropic", "gemini", "openai_compatible"])

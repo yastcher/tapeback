@@ -47,7 +47,8 @@ def _settings_and_what_is_wrong(
     can mend them: they come with the first one that knows their language, and with the refusal."""
     try:
         settings = get_settings(stt_model=model)
-        if asking and (problem := speech_model_lacks(settings, ask_the_hub=False)):
+        local = settings.stt_backend == "local"  # no answer brings the package of a cloud
+        if asking and local and (problem := speech_model_lacks(settings, ask_the_hub=False)):
             raise SettingsRefused(problem)
         return settings, None
     except SettingsRefused as refusal:
