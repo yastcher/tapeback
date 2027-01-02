@@ -59,6 +59,7 @@ def _run_ffmpeg(args: list[str], *, timeout: float, what: str) -> None:
     try:
         result = subprocess.run(
             args,
+            stdin=subprocess.DEVNULL,
             capture_output=True,
             check=False,
             timeout=timeout,

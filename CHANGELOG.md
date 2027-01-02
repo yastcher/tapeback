@@ -32,6 +32,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - When a recording cannot be processed, or the vault cannot be written, the line about it ends with the command that makes its note later, with the options the recording was started with.
 
 ### Fixed
+- **A letter typed in the terminal could cut a note short.** While a long call is being prepared, ffmpeg read what you typed, and a "q" ended it there: the note had the first minutes and not a word about the rest. In a shell loop over a list of files it ate the list.
 - **A quiet microphone no longer costs you your words.** What you said under a fixed level was taken for silence, and so was what you said while the other side was three times louder. GigaAM and Parakeet hear it now; with Whisper it is as before.
 - **Short replies stay in the note.** Everything said in under a second was left out as noise, so "Agreed?" stood there and "Yes." did not, nor a "No." with a pause after it. Now only a hum ("mm-hmm"), however long, and a word Whisper was unsure of are left out. A reply that is a number stays, too.
 - **A terminal whose recording was stopped elsewhere could take over the next one.** When the next recording began right after the stop, Ctrl+C in the old terminal ended it, and a live transcript set to upload could send its sound. A `tapeback stop` pressed twice could end it too. Each now keeps to the recording it began or was asked to stop.

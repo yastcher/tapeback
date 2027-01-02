@@ -35,7 +35,8 @@ def _ffmpeg(doing: str, args: list[str], files: dict[Path, str]) -> None:
         raise TapebackError("ffmpeg not found. Install: sudo apt install ffmpeg")
     command = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", *args]
     try:
-        subprocess.run(command, capture_output=True, check=True)
+        # What is typed in the terminal it takes for commands, and "q" for the end of the file.
+        subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, check=True)
     except subprocess.CalledProcessError as exc:
         stderr = exc.stderr or b""
         for path, called in files.items():
