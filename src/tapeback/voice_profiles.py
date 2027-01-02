@@ -14,12 +14,13 @@ the model that made them, which the file records; pyannote's pipeline embeds wit
 model, so a file that names it holds the same voices (ADR-023).
 """
 
+import contextlib
 import json
 import os
 import re
 import uuid
 from collections import defaultdict
-from collections.abc import Container, Iterable, Mapping
+from collections.abc import Container, Iterable, Iterator, Mapping
 from dataclasses import replace
 from pathlib import Path
 
@@ -27,6 +28,7 @@ import numpy as np
 
 from tapeback import const
 from tapeback._errors import TapebackError
+from tapeback._session import locked
 from tapeback._speaker_name import is_room_label, speaker_name_problem
 from tapeback.formatter import SPEAKER_LINE
 from tapeback.models import Diarization, DiarizationSegment, VoiceProfile, VoiceSample
@@ -71,6 +73,15 @@ def profiles_path() -> Path:
     xdg = os.environ.get("XDG_DATA_HOME")
     base = Path(xdg) if xdg and Path(xdg).is_absolute() else Path.home() / ".local" / "share"
     return base / "tapeback" / "voices" / PROFILES_FILE
+
+
+@contextlib.contextmanager
+def profiles_to_change() -> Iterator[list[VoiceProfile]]:
+    """The profiles as they are now. No other command changes them until the block ends."""
+    folder = profiles_path().parent
+    ensure_private_dir(folder)
+    with locked(folder / "lock"):
+        yield load_profiles()
 
 
 def load_profiles(path: Path | None = None) -> list[VoiceProfile]:

@@ -50,12 +50,13 @@ def list_people() -> None:
 def forget(name: str) -> None:
     """Forget a person's voice: their profile is deleted from this machine."""
     from tapeback.voice_profiles import forget as split_off
-    from tapeback.voice_profiles import load_profiles, save_profiles
+    from tapeback.voice_profiles import profiles_to_change, save_profiles
 
-    kept, gone = split_off(load_profiles(), name)
-    if not gone:
-        raise click.ClickException(f"No voice profile is named {name!r}.")
-    save_profiles(kept)
+    with profiles_to_change() as known:
+        kept, gone = split_off(known, name)
+        if not gone:
+            raise click.ClickException(f"No voice profile is named {name!r}.")
+        save_profiles(kept)
     click.echo(f"Forgot {name}.")
 
 
@@ -72,12 +73,13 @@ def learn(note: Path, renames: tuple[str, ...]) -> None:
     from tapeback.diarizer import SpeakersUnknown
     from tapeback.models import VoiceSample
     from tapeback.pipeline import voices_of_recording
-    from tapeback.vault import read_note, replace_note
+    from tapeback.vault import read_note, rewrite_note
     from tapeback.voice_profiles import (
         add_samples,
         load_profiles,
         note_recording,
         note_speakers,
+        profiles_to_change,
         rename_speakers,
         save_profiles,
         voices_to_learn,
@@ -86,14 +88,15 @@ def learn(note: Path, renames: tuple[str, ...]) -> None:
     settings = get_settings()
     own = [const.SPEAKER_YOU, settings.your_name]
     markdown = read_note(note)
-    renamed = rename_speakers(markdown, _renames(renames, markdown, own))
+    typed = _renames(renames, markdown, own)
+    renamed = rename_speakers(markdown, typed)
     names = _names(note_speakers(renamed, math.inf), own)
     recording = note_recording(markdown)
     if recording is None or not (settings.vault_path / recording).is_file():
         raise click.ClickException(f"{note} names no recording in {settings.vault_path}.")
     if lack := engine_lacks(settings):
         raise click.ClickException(f"Learning a voice diarizes the recording: {lack}.")
-    profiles = load_profiles()
+    load_profiles()  # a file that cannot be used is refused now, and not after the minutes of work
 
     try:
         there, echoes = voices_of_recording(settings.vault_path / recording, settings, _status)
@@ -105,13 +108,15 @@ def learn(note: Path, renames: tuple[str, ...]) -> None:
         for name, label in found.items()
     }
     if samples:
-        save_profiles(add_samples(profiles, samples))
-    if renamed != markdown:
-        replace_note(note, renamed, settings)
+        with profiles_to_change() as known:
+            save_profiles(add_samples(known, samples))
+    there_still = not typed or rewrite_note(note, lambda now: rename_speakers(now, typed))
     for name in sorted(found):
         click.echo(f"Learned {name}'s voice.")
     for name, why in sorted(missed.items()):
         click.echo(f"Not learned, {name}: {why}.", err=True)
+    if not there_still:
+        raise click.ClickException(f"{note} is not there any more: no name was put into it.")
     if not found:
         raise click.ClickException("No voice learned.")
 

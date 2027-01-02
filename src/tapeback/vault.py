@@ -3,6 +3,7 @@
 import errno
 import os
 import shutil
+from collections.abc import Callable
 from pathlib import Path
 
 from tapeback._errors import TapebackError
@@ -34,10 +35,17 @@ def _ensure_within_vault(path: Path, vault_path: Path) -> None:
 
 
 def _atomic_write(path: Path, content: str) -> None:
-    """Write file atomically via temp + rename so readers never see a partial file."""
+    """Write file atomically via temp + rename so readers never see a partial file. One that was
+    there stays as private as it was."""
     tmp_path = path.with_suffix(path.suffix + ".tmp")
-    tmp_path.write_text(content, encoding="utf-8")
-    os.replace(tmp_path, path)
+    try:
+        tmp_path.write_text(content, encoding="utf-8")
+        if path.exists():
+            shutil.copymode(path, tmp_path)
+        os.replace(tmp_path, path)
+    except BaseException:  # a full disk, Ctrl+C
+        tmp_path.unlink(missing_ok=True)
+        raise
 
 
 def read_note(path: Path) -> str:
@@ -116,10 +124,15 @@ def save_markdown_to_vault(
     return md_dest
 
 
-def replace_note(path: Path, markdown: str, settings: Settings) -> None:
-    """Write a note over itself, whole: a reader sees the old note or the new one."""
-    _ensure_within_vault(path, settings.vault_path)
-    _atomic_write(path, markdown)
+def rewrite_note(path: Path, change: Callable[[str], str]) -> bool:
+    """Change a note as it is now, whole: in the minutes since it was read somebody may have worked
+    on it, or moved it. False when it is not there: none is made anew. It may lie outside the
+    vault, for the person names it, and a link stays a link."""
+    path = path.resolve()
+    if not path.is_file():
+        return False
+    _atomic_write(path, change(read_note(path)))
+    return True
 
 
 def save_live_markdown(markdown: str, settings: Settings, session_name: str) -> Path:
