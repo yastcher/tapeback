@@ -492,13 +492,6 @@ Nemotron loads the card for half a minute an hour and does the hour in three on 
 
 ## 21. Found 2027-01-01, reviewing the fixes for 0.12.0
 
-- **A full disk can leave a recorder running.** When `session.json` cannot be written and the
-  audio goes to another disk (`TAPEBACK_SESSIONS_DIR`), a stop fails at its claim, in the tray
-  too, and both recorders go on, the microphone's included; a recorder restarted then runs outside
-  the session, one more at each attempt (`Recorder.stop`, `Recorder.restart`). A start that fails
-  there leaves both running with no session to stop them by, and one that cannot spawn the
-  second recorder leaves the first, as in 0.12.0 (`Recorder.start`). Owed: end the recorders
-  whatever becomes of the claim, and those no session could be told of.
 - **A model named only where the recording starts is not the one a stop in the same place
   uses.** With `TAPEBACK_LLM_PROVIDER=local` on both sides and `TAPEBACK_LLM_LOCAL_MODEL` on the
   start's alone, the stop downloads the default model; 0.12.0 did the same. So with the speech:

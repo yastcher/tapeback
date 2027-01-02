@@ -6,6 +6,7 @@ another person near 0.2.
 """
 
 import json
+import resource
 import stat
 from pathlib import Path
 
@@ -215,6 +216,21 @@ def test_two_speakers_may_take_one_name():
     )
 
     assert names == {"SPEAKER_00": "Ann", "SPEAKER_01": "Ann"}
+
+
+def test_a_full_disk_leaves_the_profiles_as_they_were():
+    save_profiles([_profile("Ann", A)])
+    limits = resource.getrlimit(resource.RLIMIT_FSIZE)
+    resource.setrlimit(resource.RLIMIT_FSIZE, (100, limits[1]))
+    try:
+        with pytest.raises(ProfileError) as refused:
+            save_profiles([_profile("Ann", A), _profile("Boris", B)])
+    finally:
+        resource.setrlimit(resource.RLIMIT_FSIZE, limits)
+
+    assert str(refused.value) == f"{profiles_path()} cannot be written: File too large"
+    assert load_profiles() == [_profile("Ann", A)]
+    assert [path.name for path in profiles_path().parent.iterdir()] == ["profiles.json"]
 
 
 def test_two_profiles_of_one_name_are_one_person():

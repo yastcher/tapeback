@@ -344,7 +344,11 @@ class Recorder:
         self._state_dir.mkdir(parents=True, exist_ok=True)
         session: SessionData | None = None
         try:
-            with interrupts_held(), _session.locked(self._lock_file):
+            with (
+                interrupts_held(),
+                _session.locked(self._lock_file),
+                _session.recorders_for_a_session() as spawn,
+            ):
                 # Another one may have started while this one looked for the devices.
                 self._refuse_while_recording()
                 directory = _new_session_dir(settings, session_name)
@@ -352,9 +356,7 @@ class Recorder:
                 takes: dict[_session.Channel, list[_session.Take]] = {}
                 for channel in _session.CHANNELS:
                     wav = _session.take_path(directory, channel, 0)
-                    pid = _session.spawn_take(settings.sample_rate, devices[channel], wav)
-                    born = _session.born(pid)
-                    takes[channel] = [{"path": str(wav), "pid": pid, "born": born, "start": 0.0}]
+                    takes[channel] = [spawn(settings.sample_rate, devices[channel], wav, 0.0)]
                 session = {
                     "session_name": session_name,
                     "started_at": started.isoformat(),
@@ -392,14 +394,13 @@ class Recorder:
         with _session.locked(self._lock_file):
             session = self.session_to_stop()
             session["stopping"] = os.getpid()
-            _session.write_session(self._session_file, session)
+            with contextlib.suppress(OSError):  # a full disk does not keep the microphone on
+                _session.write_session(self._session_file, session)
 
         stopped, epoch = self.ticks(), time.time()
         recorders = [take for channel in session["takes"].values() for take in channel]
         live = [recorder["pid"] for recorder in recorders if _session.recorder_runs(recorder)]
-        for pid in live:
-            _session.terminate_process(pid)
-        _session.wait_and_kill(live)
+        _session.end(live)
         for recorder in recorders:
             # One that died earlier may be our zombie, which does not run.
             _session.reap(recorder["pid"], os.WNOHANG)
@@ -432,20 +433,19 @@ class Recorder:
     def restart(self, channel: _session.Channel) -> _session.Take | None:
         """Start a new recorder for `channel`, recording into its next take; None once a
         stop has claimed the session (ADR-022). Raises OSError when it cannot start."""
-        with interrupts_held(), _session.locked(self._lock_file):
+        with (
+            interrupts_held(),
+            _session.locked(self._lock_file),
+            _session.recorders_for_a_session() as spawn,
+        ):
             session = self.get_session_info()
             if session is None:
                 return None
             takes = session["takes"][channel]
             directory = Path(takes[0]["path"]).parent
             wav = _session.take_path(directory, channel, len(takes))
-            pid = _session.spawn_take(session["rate"], session["devices"][channel], wav)
-            take: _session.Take = {
-                "path": str(wav),
-                "pid": pid,
-                "born": _session.born(pid),
-                "start": self.ticks() - session["ticks"],
-            }
+            start = self.ticks() - session["ticks"]
+            take = spawn(session["rate"], session["devices"][channel], wav, start)
             takes.append(take)
             _session.write_session(self._session_file, session)
         return take

@@ -130,11 +130,15 @@ def save_profiles(profiles: Iterable[VoiceProfile], path: Path | None = None) ->
     ensure_private_dir(path.parent)
     partial = path.with_name(path.name + ".partial")
     partial.unlink(missing_ok=True)  # left by a write that did not finish
-    fd = os.open(partial, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    # ASCII JSON, non-ASCII names escaped: the file reads the same under any locale.
-    with os.fdopen(fd, "wb") as out:
-        out.write(json.dumps(data).encode())
-    partial.replace(path)
+    try:
+        fd = os.open(partial, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        # ASCII JSON, non-ASCII names escaped: the file reads the same under any locale.
+        with os.fdopen(fd, "wb") as out:
+            out.write(json.dumps(data).encode())
+        partial.replace(path)
+    except OSError as error:  # a full disk
+        partial.unlink(missing_ok=True)
+        raise ProfileError(f"{path} cannot be written: {error.strerror}") from error
     return path
 
 

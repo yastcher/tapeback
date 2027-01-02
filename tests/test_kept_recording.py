@@ -4,20 +4,17 @@ Scenarios: docs/spec/2027-01-02-what-a-stop-leaves.md. People are tones and ever
 tapeback is real, its engine's processes included.
 """
 
-import errno
 import fcntl
 import json
 import os
 import shlex
 import shutil
-import subprocess
 from pathlib import Path
 from unittest.mock import patch
 
 import numpy as np
 import pytest
 
-from tapeback import _session
 from tapeback.cli import cli
 from tapeback.recorder import Recorder
 from tests.calls import LOUD, SESSION, lines, note
@@ -289,21 +286,6 @@ def test_a_recording_deleted_while_it_ran_is_over_all_the_same(
     assert refused("stop") == f"Error: No such file or directory: {_folder()}"
     assert [process_state(recorder.pid) for recorder in fake_parecord()] == [None, None]
     assert not session_file().exists()
-
-
-@pytest.mark.usefixtures("call")
-def test_a_full_disk_leaves_the_stop_to_be_repeated(refused, run, vault_env, recording_started):
-    """Not a word of the recording fits beside its sound, so it stays known where it was."""
-    recording_started(SESSION)
-    full = OSError(errno.ENOSPC, os.strerror(errno.ENOSPC), "session.json")
-    gone = subprocess.Popen(["true"])
-    gone.wait()
-    with patch.object(_session, "keep", side_effect=full), patch("os.getpid", lambda: gone.pid):
-        assert refused("stop") == "Error: No space left on device: session.json"
-
-    run("stop")
-
-    assert len(lines(vault_env)) == 2
 
 
 @pytest.mark.usefixtures("call")

@@ -11,7 +11,7 @@ import os
 import shlex
 import signal
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Literal, NotRequired, TypedDict
 
@@ -118,8 +118,15 @@ def keep(session: SessionData) -> None:
     deleted it while it was recorded still needs the stop."""
     kept = session.copy()
     kept.pop("stopping", None)
-    with contextlib.suppress(FileNotFoundError):
+    try:
         write_session(directory(session) / const.FILE_SESSION, kept)
+    except FileNotFoundError:
+        return
+    except OSError as error:
+        raise TapebackError(
+            f"The recording has ended, but there is no note: {error.strerror}: {error.filename}. "
+            "Once that is mended, `tapeback stop` makes it."
+        ) from error
 
 
 def kept_in(folder: Path) -> SessionData | None:
@@ -231,6 +238,27 @@ def spawn_take(sample_rate: int, device: str, wav: Path) -> int:
     return spawn_recorder(command, log_path(wav))
 
 
+type Spawn = Callable[[int, str, Path, float], Take]
+
+
+@contextlib.contextmanager
+def recorders_for_a_session() -> Iterator[Spawn]:
+    """Starts recorders, and ends them when the block fails before a session names them: no stop
+    would find them, and the microphone would go on being recorded."""
+    spawned: list[int] = []
+
+    def spawn(rate: int, device: str, wav: Path, start: float) -> Take:
+        pid = spawn_take(rate, device, wav)
+        spawned.append(pid)
+        return {"path": str(wav), "pid": pid, "born": born(pid), "start": start}
+
+    try:
+        yield spawn
+    except BaseException:
+        end(spawned)
+        raise
+
+
 def process_running(pid: int) -> bool:
     """Whether a recorder process is still running.
 
@@ -330,8 +358,11 @@ def write_session(session_file: Path, session: SessionData) -> None:
     """Replace session.json whole: a reader never sees half of it (ADR-022)."""
     partial = session_file.with_name(f".{session_file.name}.partial")
     fd = os.open(partial, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w") as f:
-        f.write(json.dumps(session, indent=2))
+    try:
+        with os.fdopen(fd, "w") as f:
+            f.write(json.dumps(session, indent=2))
+    except OSError as error:  # a full disk, which does not say where
+        raise OSError(error.errno, error.strerror, str(session_file)) from error
     os.replace(partial, session_file)
 
 
@@ -352,6 +383,13 @@ def recorder_runs(take: Take) -> bool:
 def claimed(session: SessionData) -> bool:
     claimant = session.get("stopping")
     return claimant is not None and process_running(claimant)
+
+
+def end(pids: list[int]) -> None:
+    """SIGTERM, then SIGKILL after 5 s."""
+    for pid in pids:
+        terminate_process(pid)
+    wait_and_kill(pids)
 
 
 def terminate_process(pid: int) -> None:

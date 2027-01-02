@@ -76,6 +76,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `tapeback setup` and `tapeback status` say when the package for summaries is missing, and call it as the AUR and the `.deb` do. It used to come out after the call, with a command for pip. A transcription in the cloud without its package is refused before the call, too.
 - The words of past calls, which make a second run quick, are readable by you alone: `~/.local/share/tapeback/resume` was open to every user of the machine.
 - A note you have given a title of your own is summarized like any other. It was refused, as one without a transcript.
+- **A full disk ends in a line that says what to do.** A stop with no space for its own small file ended in a page of Python's traceback. With the recordings on another disk (`TAPEBACK_SESSIONS_DIR`) both sides went on being recorded, the microphone included, and after a refused `tapeback start` nothing but a kill by hand ended that. Now they end, and the note is made by the next `tapeback stop`, once there is space.
 
 ## [0.12.0] — 2026-12-23
 
