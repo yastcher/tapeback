@@ -120,7 +120,7 @@ class IsolatedWhisper:
         self._settings = settings
         # The one asked for. The worker resolves the real one: doing it here as well would
         # wait out the thermal clamp twice.
-        self.device = settings.device
+        self.device: str = settings.device
         self._workers = Workers()
 
     def describe(self) -> str:

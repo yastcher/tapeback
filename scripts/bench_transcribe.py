@@ -33,6 +33,7 @@ import time
 from dataclasses import asdict, dataclass, field
 from itertools import product
 from pathlib import Path
+from typing import get_args
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
@@ -51,7 +52,7 @@ from tapeback._quality import (
 from tapeback._stt_models import ENGINE_MODELS
 from tapeback.audio import convert_to_mono16k
 from tapeback.formatter import WORD_LOW_CONFIDENCE
-from tapeback.settings import Settings
+from tapeback.settings import Device, Settings
 from tapeback.transcriber import Transcriber
 
 
@@ -232,7 +233,9 @@ class GridSettings(Settings):
         return (init_settings,)
 
 
-def grid_settings(model: str, compute: str, device: str, language: str, hotwords: str) -> Settings:
+def grid_settings(
+    model: str, compute: str, device: Device, language: str, hotwords: str
+) -> Settings:
     """The settings of one grid point. No resume cache: a repeated grid would time a
     cache hit, and the first run would write into the developer's cache."""
     return GridSettings(
@@ -265,7 +268,7 @@ def main() -> int:
     parser.add_argument("--compute-types", default="float16")
     parser.add_argument("--hotwords-modes", default="off")
     parser.add_argument("--hotwords", default="", help="glossary used when mode is 'on'")
-    parser.add_argument("--device", default="cuda")
+    parser.add_argument("--device", default="cuda", choices=get_args(Device.__value__))
     parser.add_argument("--language", default="ru")
     parser.add_argument("--output-dir", type=Path, default=Path("reports/bench"))
     parser.add_argument(

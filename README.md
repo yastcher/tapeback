@@ -685,7 +685,7 @@ setting may start with `~`, your home directory.
 | `TAPEBACK_STT_HEARTBEAT_SECONDS` | `15` | While an upload is in flight, emit a status line this often so a long API wait does not look hung |
 | `TAPEBACK_STT_FFMPEG_TIMEOUT` | `120` | Wall-clock timeout for ffmpeg encode/slice used to prepare remote uploads |
 | `TAPEBACK_LANGUAGE` | `auto` | The language of your calls: a code such as `ru`, `en` or `de`, or `auto`. It picks the model when `TAPEBACK_STT_MODEL` is not set; a model that was set and does not know the language is refused. With `auto`, GigaAM tells Russian from English, Whisper finds the language itself, and with Parakeet the note says `unknown` |
-| `TAPEBACK_DEVICE` | `cuda` | `cuda` (the graphics card, which GigaAM, Parakeet and the diarizer reach through Vulkan) or `cpu`. Local backend only |
+| `TAPEBACK_DEVICE` | `cuda` | `cuda`, `gpu`, `vulkan` and `auto` all mean the graphics card when it can be used: GigaAM, Parakeet and the diarizer reach it through Vulkan, Whisper through CUDA. `cpu` leaves it alone. Local backend only |
 | `TAPEBACK_GPU_TELEMETRY` | `true` | Sample GPU clocks/temperature during transcription and diarization and print a one-line summary per stage. Observation only — tapeback never changes clock or power caps. No-op without `nvidia-smi` or on `cpu` |
 | `TAPEBACK_RESUME_CACHE` | `true` | Reuse a channel already transcribed from the same audio with the same output-affecting settings, so an interrupted run does not redo finished work. Changing the model, glossary, language or any decoding setting invalidates it |
 | `TAPEBACK_RESUME_CACHE_DIR` | *(XDG)* | Where reusable channel results go. Default `~/.local/share/tapeback/resume` |

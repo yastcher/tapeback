@@ -3,7 +3,7 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from tapeback.settings import Settings
+from tapeback.settings import Settings, SettingsRefused, get_settings
 
 
 def test_settings_from_env(monkeypatch, vault_env):
@@ -157,6 +157,30 @@ def test_live_min_chunk_gt_interval_allowed_when_live_disabled(tmp_vault):
     """The chunk/interval check only applies when live transcription is enabled."""
     s = Settings(vault_path=tmp_vault, live=False, live_interval=10, live_min_chunk=30.0)
     assert s.live is False
+
+
+@pytest.mark.parametrize(
+    ("word", "device"),
+    [
+        *((word, "cuda") for word in ("cuda", "CUDA", "vulkan", "gpu", "auto", "")),
+        *((word, "cpu") for word in ("cpu", " CPU ")),
+    ],
+)
+def test_the_card_goes_by_the_names_people_give_it(monkeypatch, word, device):
+    """The output says "on vulkan", and files of earlier versions have "auto"."""
+    monkeypatch.setenv("TAPEBACK_DEVICE", word)
+
+    assert get_settings().device == device
+
+
+def test_a_device_there_is_none_of_is_refused(monkeypatch):
+    """It used to mean the processor, and nothing said so."""
+    monkeypatch.setenv("TAPEBACK_DEVICE", "cuda:1")
+
+    with pytest.raises(SettingsRefused) as refused:
+        get_settings()
+
+    assert str(refused.value) == "TAPEBACK_DEVICE: Input should be 'cuda' or 'cpu'"
 
 
 def test_you_go_by_you_unless_you_set_a_name():

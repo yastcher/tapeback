@@ -39,6 +39,9 @@ type LLMProvider = Literal[
 # Remote STT uploads meeting audio off-machine — opt-in only.
 type SttBackend = Literal["local", "openai"]
 
+# "cuda" is the graphics card, whoever made it: the engines reach it through Vulkan (ADR-023).
+type Device = Literal["cuda", "cpu"]
+
 type SummaryTemplate = Literal["default", "standup", "customer-sync", "project-update", "custom"]
 
 # The default only applies to users who already opted in to OpenAI file transcription.
@@ -99,7 +102,7 @@ class Settings(BaseSettings):
 
     # Decoding / device (local backend; remote ignores most of these)
     language: str = "auto"
-    device: str = "cuda"
+    device: Device = "cuda"
     compute_type: str = "auto"  # "int8"/"float16"
     beam_size: int = 4
     # Temperature fallback ladder. Decoding starts at 0.0 (deterministic, best
@@ -324,6 +327,13 @@ class Settings(BaseSettings):
     def _tidy_language(cls, value: str) -> str:
         """Whisper knows its codes in lower case alone, and an empty variable is an unset one."""
         return value.strip().lower() or "auto"
+
+    @field_validator("device", mode="before")
+    @classmethod
+    def _tidy_device(cls, value: object) -> object:
+        """The card by whatever name: the output says "on vulkan", and Whisper alone took "auto"."""
+        word = value.strip().lower() if isinstance(value, str) else value
+        return "cuda" if word in ("gpu", "vulkan", "auto", "") else word
 
     @field_validator("vault_path", "run_log_dir", "resume_cache_dir", "sessions_dir")
     @classmethod
