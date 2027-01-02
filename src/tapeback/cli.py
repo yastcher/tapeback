@@ -9,7 +9,7 @@ import click
 
 from tapeback import _session, const
 from tapeback._errors import TapebackError
-from tapeback._interrupts import ends_cleanly, interrupts_held
+from tapeback._interrupts import ends_as_asked, interrupts_held
 from tapeback._lazy import speech_model_lacks
 from tapeback._monitor_watch import MonitorWatch
 from tapeback._recorder_watch import RecorderWatch
@@ -169,7 +169,7 @@ def cli() -> None:
 @click.option(
     "--no-live", is_flag=True, help="Disable live transcription (overrides TAPEBACK_LIVE)"
 )
-@ends_cleanly()
+@ends_as_asked()
 def start(
     name: str | None,
     other_name: str | None,
@@ -205,6 +205,8 @@ def start(
             return
 
         click.echo("\nStopping...", err=True)
+        then = "The note takes a few minutes. Ctrl+C again ends it now, with what is ready."
+        click.echo(then, err=True)
         from tapeback._stopped import stop_and_process
 
         stop_and_process(
@@ -283,7 +285,7 @@ def _end_early(directory: Path, recorder: Recorder | None = None) -> None:
 
 
 @cli.command()
-@ends_cleanly()
+@ends_as_asked()
 def stop() -> None:
     """Stop recording from another terminal.
 
@@ -333,7 +335,7 @@ def _settings_of_the_note(recorder: Recorder) -> Settings:
 @click.option("--diarize-mic", is_flag=True, help="Tell microphone speakers apart in stereo WAVs")
 @click.option("--no-diarize", is_flag=True, help="Skip speaker diarization")
 @click.option("--no-summarize", is_flag=True, help="Skip LLM summarization")
-@ends_cleanly()
+@ends_as_asked()
 def process(  # noqa: PLR0913 -- click passes every option as an argument
     audio_file: str,
     name: str | None,

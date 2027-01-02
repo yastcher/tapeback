@@ -372,6 +372,7 @@ class Recorder:
                 "Recording already in progress. Run 'tapeback stop' to finish it first."
             )
 
+    @interrupts_held()
     def stop(self) -> SessionData:
         """Claim the session, stop its recorders (SIGTERM, then SIGKILL after 5 s), leave what is
         known of it with its sound and remove session.json: the only place that does (ADR-022).

@@ -16,6 +16,7 @@ from unittest.mock import Mock
 
 import pytest
 
+from tapeback import _interrupts
 from tapeback import cli as cli_module
 from tapeback.cli import cli
 from tapeback.models import Segment
@@ -191,6 +192,7 @@ def test_ctrl_c_again_does_not_wait_for_a_model_that_cannot_be_ended(  # noqa: P
 ):
     """Whisper in the process of its own caller ends with its phrase, and that may take minutes. It
     goes on in the background, and nothing may come of it."""
+    monkeypatch.setattr(_interrupts, "ONE_PRESS_SECONDS", 0.0)
     finished = vault_env / "meetings" / f"{SESSION}.md"
     its_end = {
         "the recording has stopped": lambda: not session_file().exists(),

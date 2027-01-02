@@ -40,6 +40,8 @@ def save_note(
     if why := why_unnamed(note, settings, str(info.get("why_unnamed", ""))):
         on_status(why)
     on_status(f"Saved: {path}")
+    if meta.partial:
+        on_status("{}. To try again, {}.".format(*meta.run_again[0]))
     return path
 
 
@@ -63,6 +65,8 @@ def _mendable(
     again = f"run `{command_again(recording, settings, '--model', model)}` in the vault"
     if info.get("held"):
         again += ", with the settings the recording started with"
+    if info.get("partial"):
+        yield "Interrupted: this transcript covers only a part of the recording", again
     if foreign:
         yield (
             f"{READS_FOREIGN}. {PARAKEET.title} knows {PARAKEET.knows}; Whisper knows "

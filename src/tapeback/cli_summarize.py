@@ -5,7 +5,7 @@ from typing import get_args
 
 import click
 
-from tapeback._interrupts import ends_cleanly
+from tapeback._interrupts import ends_as_asked
 from tapeback.settings import LLMProvider, SummaryTemplate, get_settings
 from tapeback.summarizer import (
     extract_transcript_from_markdown,
@@ -42,7 +42,7 @@ from tapeback.vault import read_note
     is_flag=True,
     help="Print what would be sent to the provider and exit, without sending it",
 )
-@ends_cleanly()
+@ends_as_asked()
 def summarize(
     file: str,
     provider: str | None,

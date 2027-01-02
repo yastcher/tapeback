@@ -127,6 +127,7 @@ class OpenAITranscriber:
                 "language_probability": 0.0,
                 "duration": _wav_duration(audio_path),
                 "partial": True,
+                "interrupted": True,
             }
             return [], info
 
@@ -180,7 +181,8 @@ class OpenAITranscriber:
         monitor_speech = sum(s.end - s.start for s in monitor_segments)
         info = mic_info if mic_info and mic_speech >= monitor_speech else monitor_info
         info = dict(info)
-        info["partial"] = bool(monitor_info.get("partial") or mic_info.get("partial"))
+        for cut in ("partial", "interrupted"):
+            info[cut] = bool(monitor_info.get(cut) or mic_info.get(cut))
         return mic_segments, monitor_segments, info
 
     def _resume_key(self, audio_path: Path, stage: str) -> _resume.ResumeKey | None:

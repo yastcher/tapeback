@@ -218,7 +218,7 @@ class TranscriptMeta:
     stt_model: str
     # True when transcription was interrupted and the note covers only part of the
     # recording. A partial transcript that looks complete is worse than none, because
-    # nothing prompts a re-run.
+    # nothing prompts a re-run: `run_again` tells the reader of it.
     partial: bool = False
     # True when the system audio held no sound for the whole recording: the note then
     # carries the user's side only, which nothing else in it would say.
@@ -275,8 +275,6 @@ def format_markdown(segments: list[Segment], meta: TranscriptMeta) -> str:
         "  - transcript",
     ]
     if meta.partial:
-        # Both machine- and human-visible: a partial transcript that looks complete is
-        # worse than no transcript, because nothing prompts you to re-run it.
         lines.append("  - partial")
         lines.append("partial: true")
     if meta.room_speakers:
@@ -289,12 +287,6 @@ def format_markdown(segments: list[Segment], meta: TranscriptMeta) -> str:
         f"**Duration:** {duration_human} | **Language:** {meta.language}",
         "",
     ]
-    if meta.partial:
-        lines.append(
-            "> [!warning] Interrupted — this transcript covers only part of the "
-            "recording. Re-run to complete it."
-        )
-        lines.append("")
     if meta.monitor_silent and not _never_recorded("monitor", meta):
         lines.append(
             "> [!warning] The system audio was silent for the whole recording, so only your "

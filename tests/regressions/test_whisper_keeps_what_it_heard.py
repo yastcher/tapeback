@@ -93,10 +93,10 @@ def test_ctrl_c_as_a_phrase_comes_in_keeps_it(runner, vault_env, three_phrases, 
 
 
 @pytest.mark.parametrize("model", ["tiny", "gpt-transcribe"])
-def test_ctrl_c_before_a_word_is_heard_still_gives_a_note(
+def test_ctrl_c_before_a_word_is_heard_gives_no_note(
     runner, vault_env, tmp_path, monkeypatch, model
 ):
-    """How long the recording is nobody has said by then, and which language it is."""
+    """An empty one says nothing, and then the recording's directory would go."""
     monkeypatch.setenv("TAPEBACK_STT_MODEL", model)
     stopped = Mock(side_effect=KeyboardInterrupt)
     if model == "gpt-transcribe":
@@ -110,11 +110,9 @@ def test_ctrl_c_before_a_word_is_heard_still_gives_a_note(
 
     result = runner.invoke(cli, ["process", str(two_people(tmp_path)), *RUN])
 
-    assert result.exit_code == 0, result.output + repr(result.exception)
+    assert (result.exit_code, result.output.splitlines()[-1]) == (1, "Aborted!")
     stopped.assert_called_once()
-    assert lines(vault_env) == []
-    assert "\npartial: true\n" in note(vault_env)
-    assert "**Duration:** 8s | **Language:** unknown" in note(vault_env)
+    assert list((vault_env / "meetings").iterdir()) == []
 
 
 def test_a_process_that_died_leaves_its_phrases_and_the_other_channel(

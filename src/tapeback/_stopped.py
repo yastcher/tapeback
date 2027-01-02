@@ -13,6 +13,7 @@ from typing import NoReturn
 
 from tapeback import _session, const
 from tapeback._errors import TapebackError
+from tapeback._interrupts import interrupts_held, interrupts_let_in
 from tapeback._note import save_note
 from tapeback._runlog import run_log
 from tapeback._takes import merge_takes
@@ -87,12 +88,13 @@ def make_note(
         _session.worked_on_alone(directory),
         _or_the_command_for_it(directory),
         run_log(name, settings, on_status) as report,
+        interrupts_held(),
     ):
         if held:
             report(held)
         make_folders(settings)
         report("Merging audio channels...")
-        with stage_timer("merge", report):
+        with interrupts_let_in(), stage_timer("merge", report):
             stereo_path, gaps = merge_takes(session, directory, settings.sample_rate)
 
         transcript = process_stereo_file(
@@ -106,7 +108,7 @@ def make_note(
         remove_live_markdown(settings, directory.name)  # whichever process has written it
         shutil.rmtree(directory, ignore_errors=True)
 
-        add_summary(md_path, settings, report)
+        add_summary(md_path, settings, transcript[1], report)
     return md_path
 
 

@@ -9,6 +9,7 @@ from typing import Any, Protocol
 
 from tapeback import _resume, const
 from tapeback._engine import EngineFailed
+from tapeback._interrupts import interrupts_let_in
 from tapeback._isolated import IsolatedWhisper, WorkerFailed
 from tapeback._models import ModelUnavailable
 from tapeback._stt_models import ENGINE_MODELS, no_whisper_in
@@ -85,9 +86,10 @@ class Transcriber:
                 on_status(f"Reusing the '{stage}' result from an earlier run.")
                 return cached
 
-        segments, info = self._model.transcribe(
-            audio_path, stage=stage, on_status=on_status, language_override=language_override
-        )
+        with interrupts_let_in():
+            segments, info = self._model.transcribe(
+                audio_path, stage=stage, on_status=on_status, language_override=language_override
+            )
         if "duration" not in info:  # stopped before the model said a thing about the channel
             with wave.open(str(audio_path), "rb") as wav:
                 info |= {"language": "unknown", "duration": wav.getnframes() / wav.getframerate()}
@@ -153,8 +155,8 @@ class Transcriber:
             # make the user interrupt twice; the monitor's work is already kept.
             on_status("Skipping the mic channel — transcription was interrupted.")
         else:
-            self._pace(on_status)
             try:
+                self._pace(on_status)
                 with stage_timer("transcribe mic", on_status):
                     mic_segments, mic_info = self.transcribe(
                         mic_16k,
@@ -162,6 +164,8 @@ class Transcriber:
                         on_status=on_status,
                         language_override=mic_language,
                     )
+            except KeyboardInterrupt:  # between the two, or before a word of this one
+                mic_info = {"partial": True, "interrupted": True}
             except (EngineFailed, WorkerFailed) as exc:
                 if not monitor_info.get("partial"):
                     raise  # the next run finds the whole monitor in the cache
@@ -186,7 +190,8 @@ class Transcriber:
         # Partiality belongs to the run, not to whichever channel happened to be
         # picked for its language — a transcript missing one channel is partial.
         info = dict(info)
-        info["partial"] = bool(monitor_info.get("partial") or mic_info.get("partial"))
+        for cut in ("partial", "interrupted"):
+            info[cut] = bool(monitor_info.get(cut) or mic_info.get(cut))
         info["speech"] = sum(float(one.get("speech", 0.0)) for one in (mic_info, monitor_info))
 
         return mic_segments, monitor_segments, info
@@ -202,4 +207,5 @@ class Transcriber:
         if pause <= 0 or self._model.device != "cuda":
             return
         on_status(f"Pausing {pause:.0f}s to let the GPU cool...")
-        time.sleep(pause)
+        with interrupts_let_in():
+            time.sleep(pause)

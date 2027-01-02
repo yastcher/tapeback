@@ -839,8 +839,13 @@ a transcript looks wrong and you need to know which configuration produced it, o
 run died and the terminal is long gone. Credentials are never recorded — the stored
 settings are an explicit allow-list. Disable with `TAPEBACK_RUN_LOG=false`.
 
+**Ctrl+C again, while the note is being made, ends the work now, with what is ready.** If some words
+have been heard, the note has them, and names the command that hears the rest; the speakers and the
+summary are not waited for. Before the first word there is no note, and the recording is kept. A
+second press within two seconds is the same press as the first.
+
 A recording that got no note stays in `~/.local/state/tapeback/sessions/<name>/`, and the line
-about the failure ends with the command that makes its note:
+about it ends with the command that makes one:
 
 ```bash
 tapeback process ~/.local/state/tapeback/sessions/<name>

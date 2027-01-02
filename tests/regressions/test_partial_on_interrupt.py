@@ -130,8 +130,29 @@ def test_ctrl_c_while_transcribing_ends_in_a_note_marked_partial(
     assert result.exit_code == 0, result.output + repr(result.exception)
     note = (vault_env / "meetings" / "call.md").read_text()
     assert "partial: true" in note.splitlines()
-    assert "> [!warning] Interrupted — this transcript covers only part of the" in note
+    line = (
+        "Interrupted: this transcript covers only a part of the recording. To try again, run "
+        "`tapeback process attachments/audio/call.wav --model large-v3-turbo --no-diarize "
+        "--no-summarize` in the vault."
+    )
+    assert f"> [!warning] {line}\n" in note
+    assert result.output.splitlines()[-1] == line
     assert "реплика 1" in note
+
+
+@pytest.mark.usefixtures("cpu_only", "nemotron")
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg required")
+def test_nobody_waits_for_the_speakers_of_a_part(runner, vault_env, tmp_path):
+    audio = tmp_path / "call.wav"
+    create_mono_wav(audio, duration=20.0)
+
+    with patch("tapeback._whisper.WhisperModel") as model:
+        model.return_value.transcribe.return_value = (_interrupting_segments(2), _info())
+        result = runner.invoke(cli, ["process", str(audio), "--no-summarize"])
+
+    assert result.exit_code == 0, result.output + repr(result.exception)
+    assert "Diarizing speakers..." not in result.output
+    assert "реплика 1" in (vault_env / "meetings" / "call.md").read_text()
 
 
 def test_partial_transcript_is_marked_in_the_note():
@@ -146,6 +167,7 @@ def test_partial_transcript_is_marked_in_the_note():
             language="ru",
             stt_model="gigaam-v4",
             partial=True,
+            run_again=(("Interrupted: this is a part of it", "run `tapeback process x.wav`"),),
         ),
     )
 
@@ -168,8 +190,8 @@ def test_partial_transcript_is_marked_in_the_note():
         "\n"
         "**Duration:** 30m 0s | **Language:** ru\n"
         "\n"
-        "> [!warning] Interrupted — this transcript covers only part of the recording. "
-        "Re-run to complete it.\n"
+        "> [!warning] Interrupted: this is a part of it. To try again, run "
+        "`tapeback process x.wav`.\n"
         "\n"
         "---\n"
         "\n"

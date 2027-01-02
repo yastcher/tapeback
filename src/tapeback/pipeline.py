@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import contextlib
+import shlex
 import tempfile
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import replace
 from functools import partial
 from pathlib import Path
@@ -15,6 +16,7 @@ from tapeback import const
 from tapeback._crosstalk import Channel, drop_crosstalk
 from tapeback._foreign import doubt_language
 from tapeback._gpu import free_gpu_memory, sample_gpu
+from tapeback._interrupts import interrupts_held, interrupts_let_in
 from tapeback._lazy import TranscriberLike, engine_ignores, engine_lacks, load_transcriber
 from tapeback._note import save_note
 from tapeback._other_side import label_the_rest, name_only_voice
@@ -83,7 +85,11 @@ def process_file(
     validate_session_name(name)
     settings = without(settings, diarize=diarize, summarize=do_summarize)
 
-    with _working_folder() as tmp_dir, run_log(name, settings, on_status) as report:
+    with (
+        _working_folder() as tmp_dir,
+        run_log(name, settings, on_status) as report,
+        interrupts_held(),
+    ):
         make_folders(settings)
         if is_stereo(audio_path):
             report("Stereo file detected, using dual-channel pipeline...")
@@ -99,7 +105,7 @@ def process_file(
         report(f"Audio saved: {audio_dest}")
         md_path = save_note(name, audio_dest, transcript, settings, report)
 
-        add_summary(md_path, settings, report)
+        add_summary(md_path, settings, transcript[1], report)
 
     return md_path
 
@@ -130,7 +136,7 @@ def _hear[Heard](
     """What the speech model makes of the recording. Its memory is given back even when it
     raised, so that a failure here does not starve the diarizer that runs next."""
     on_status("Transcribing (this may take a few minutes)...")
-    with stage_timer("load model", on_status):
+    with interrupts_let_in(), stage_timer("load model", on_status):
         transcriber = load_transcriber(settings)
     on_status(transcriber.describe())
     try:
@@ -139,6 +145,12 @@ def _hear[Heard](
     finally:
         del transcriber
         free_gpu_memory()
+
+
+def _unless_stopped_before_a_word(info: Mapping[str, object], *heard: list[Segment]) -> None:
+    """A note without one says nothing: the recording waits for another run."""
+    if info.get("interrupted") and not any(heard):
+        raise KeyboardInterrupt
 
 
 def process_stereo_file(
@@ -150,24 +162,26 @@ def process_stereo_file(
     on_status: StatusCallback = no_status,
 ) -> tuple[list[Segment], dict[str, str | float]]:
     """Process a stereo WAV with optional, independent room-speaker labels."""
-    with stage_timer("load channels", on_status):
-        mic_raw, monitor_raw, raw_sr = load_stereo_channels(stereo_path)
-
-    on_status("Splitting channels...")
-    with stage_timer("split", on_status):
-        mic_16k, monitor_16k = split_channels_16k(stereo_path, output_dir)
-
     given = given_to(settings.stt_backend, settings.stt_model)
-    if settings.gate_mic_silence:
-        # Silence the mic where the user only listens, so Whisper doesn't loop on it.
-        with stage_timer("gate mic", on_status):
-            gate_wav_inactive(mic_16k, mic_raw, monitor_raw, raw_sr, given=given)
+    with interrupts_let_in():
+        with stage_timer("load channels", on_status):
+            mic_raw, monitor_raw, raw_sr = load_stereo_channels(stereo_path)
+
+        on_status("Splitting channels...")
+        with stage_timer("split", on_status):
+            mic_16k, monitor_16k = split_channels_16k(stereo_path, output_dir)
+
+        if settings.gate_mic_silence:
+            # Silence the mic where the user only listens, so Whisper doesn't loop on it.
+            with stage_timer("gate mic", on_status):
+                gate_wav_inactive(mic_16k, mic_raw, monitor_raw, raw_sr, given=given)
 
     mic_segments, monitor_segments, info = _hear(
         settings,
         on_status,
         lambda model: model.transcribe_stereo(mic_16k, monitor_16k, on_status=on_status),
     )
+    _unless_stopped_before_a_word(info, mic_segments, monitor_segments)
     doubt_language(settings, [mic_segments, monitor_segments], info, on_status)
     mic_segments = filter_mic_channel(
         mic_segments,
@@ -184,7 +198,7 @@ def process_stereo_file(
         Channel(mic_segments, mic_raw), Channel(monitor_segments, monitor_raw), raw_sr, on_status
     )
 
-    want_diarize = diarize and settings.diarize
+    want_diarize = diarize and settings.diarize and not info.get("interrupted")
     room = want_diarize and settings.diarize_mic and bool(mic_segments)
     in_room = Diarization([], {}, settings.diarize_engine)
     who = "speakers"
@@ -208,7 +222,7 @@ def process_stereo_file(
                     mic_segments, in_room = drop_echo(
                         mic_segments, in_room, _louder(monitor_raw, mic_raw, raw_sr), on_status
                     )
-    except SpeakersUnknown as exc:
+    except (SpeakersUnknown, KeyboardInterrupt) as exc:
         _go_on_without_speakers(who, exc, info, on_status)
     if room:
         mic_segments = assign_speakers(mic_segments, in_room, room=True)
@@ -248,9 +262,15 @@ def _can_diarize(settings: Settings, on_status: StatusCallback) -> bool:
 
 
 def _go_on_without_speakers(
-    who: str, why: SpeakersUnknown, info: dict[str, str | float], on_status: StatusCallback
+    who: str,
+    why: SpeakersUnknown | KeyboardInterrupt,
+    info: dict[str, str | float],
+    on_status: StatusCallback,
 ) -> None:
     """The transcript is worth its note without speakers; both say why there are none."""
+    if isinstance(why, KeyboardInterrupt):
+        info["interrupted"] = True
+        why = SpeakersUnknown("stopped with Ctrl+C")
     on_status(f"Warning: {who} are not told apart: {why}.")
     info["speakers_unknown"] = f"The {who} are not told apart: {why}"
 
@@ -305,13 +325,14 @@ def process_mono_file(
     Returns (segments, info), diarized when diarization ran.
     """
     on_status("Converting audio...")
-    with stage_timer("convert", on_status):
+    with interrupts_let_in(), stage_timer("convert", on_status):
         mono_16k_path = convert_to_mono16k(audio_path, output_dir)
 
     with stage_timer("transcribe", on_status):
         segments, info = _hear(
             settings, on_status, lambda model: model.transcribe(mono_16k_path, on_status=on_status)
         )
+    _unless_stopped_before_a_word(info, segments)
     doubt_language(settings, [segments], info, on_status)
 
     try:
@@ -320,10 +341,10 @@ def process_mono_file(
             settings,
             mono_16k_path,
             _get_stereo_source(audio_path),
-            diarize=diarize,
+            diarize=diarize and not info.get("interrupted"),
             on_status=on_status,
         )
-    except SpeakersUnknown as exc:
+    except (SpeakersUnknown, KeyboardInterrupt) as exc:
         _go_on_without_speakers("speakers", exc, info, on_status)
     return _with_your_name(segments, settings), info
 
@@ -374,22 +395,32 @@ def _diarize(settings: Settings, audio_path: Path, on_status: StatusCallback) ->
     pyannote's pipeline is garbage as soon as its run returns, but torch's caching allocator
     keeps its memory until asked. A long-lived process, the tray, would sit on it, and the
     next recording's Whisper would find too little VRAM and fall back to the CPU.
-
-    Ctrl+C here ends the diarization, not the note: its words are there by then.
     """
     try:
-        with sample_gpu(on_status, enabled=_gpu_telemetry_enabled(settings)):
+        with (
+            interrupts_let_in(),
+            sample_gpu(on_status, enabled=_gpu_telemetry_enabled(settings)),
+        ):
             return find_speakers(settings, audio_path, on_status)
-    except KeyboardInterrupt as pressed:
-        raise SpeakersUnknown("stopped with Ctrl+C") from pressed
     finally:
         free_gpu_memory()
 
 
-def add_summary(md_path: Path, settings: Settings, on_status: StatusCallback) -> None:
-    """Run summarization if available."""
-    if not settings.summarize:
-        return
-    on_status("Summarizing...")
-    with stage_timer("summarize", on_status):
-        maybe_summarize(md_path, settings)
+def add_summary(
+    md_path: Path, settings: Settings, info: Mapping[str, object], on_status: StatusCallback
+) -> None:
+    """Unless Ctrl+C has come: the note is there, and the person waits for nothing more."""
+    if not info.get("interrupted"):
+        try:
+            with interrupts_let_in():
+                if settings.summarize:
+                    on_status("Summarizing...")
+                    with stage_timer("summarize", on_status):
+                        maybe_summarize(md_path, settings)
+            return
+        except KeyboardInterrupt:
+            pass
+    if settings.summarize and not info.get("partial"):
+        command = shlex.join(["tapeback", "summarize", str(md_path)])
+        where = ", with the settings the recording started with" if info.get("held") else ""
+        on_status(f"No summary: stopped with Ctrl+C. To add it, run `{command}`{where}.")
