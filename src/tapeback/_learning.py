@@ -38,8 +38,9 @@ LEARN_MAJORITY = 0.5
 # of scraps once gave a stranger a known person's name.
 LEARN_SECONDS = 15.0
 SOMEBODY_ELSE = "somebody else speaks in their lines too, and has none of their own"
-# The note's recording, as formatter writes it: `audio: "[[attachments/audio/x.wav]]"`.
+# The note's recording and its length, as formatter writes them.
 _AUDIO_FIELD = re.compile(r'^audio: "\[\[(.+)\]\]"$', re.MULTILINE)
+_DURATION_FIELD = re.compile(r'^duration: "(\d+):(\d\d):(\d\d)"$', re.MULTILINE)
 
 type Lines = list[tuple[float, float]]
 
@@ -48,6 +49,12 @@ def note_recording(markdown: str) -> str | None:
     """The recording a note points to, relative to the vault; None when it names none."""
     match = _AUDIO_FIELD.search(markdown)
     return match[1] if match else None
+
+
+def note_duration(markdown: str) -> int | None:
+    """How long the recording of a note was, in whole seconds."""
+    match = _DURATION_FIELD.search(markdown)
+    return int(match[1]) * 3600 + int(match[2]) * 60 + int(match[3]) if match else None
 
 
 def note_speakers(markdown: str, end: float) -> dict[str, Lines]:

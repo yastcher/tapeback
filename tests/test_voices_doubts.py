@@ -5,6 +5,7 @@ Rules: docs/spec/2027-01-02-whose-voice-a-name-is.md. People are tones, as in te
 
 import shutil
 from pathlib import Path
+from unittest.mock import patch
 
 import numpy as np
 import pytest
@@ -13,6 +14,7 @@ from tapeback.cli import cli
 from tapeback.voice_profiles import load_profiles
 from tests.calls import LOUD, MINE, SESSION, process, said, voice
 from tests.fake_engine.tones import record
+from tests.fixtures import mock_whisper_by_channel
 
 pytestmark = [
     pytest.mark.usefixtures("cpu_only", "nemotron"),
@@ -58,6 +60,36 @@ def two_notes(runner, vault_env, nemotron, tmp_path):
     process(runner, record(tmp_path / "call.wav", 56.5, ME, theirs), [MINE], [first, *rest])
     kept = vault_env / "attachments" / "audio" / f"{SESSION}.wav"
     process(runner, kept, [MINE], rest, "--model", "small")
+
+
+def _standup(runner, tmp_path, first: str, second: str, seconds: float) -> None:
+    half = (seconds - 2) / 2
+    theirs = [(2.0, 2 + half, first, LOUD), (2 + half, seconds, second, LOUD)]
+    audio = record(tmp_path / f"{first}.wav", seconds + 0.5, ME, theirs)
+    words = [said((2.0, 2 + half, "Here.")), said((2 + half, seconds, "And here."))]
+    with patch(
+        "tapeback._whisper.WhisperModel", return_value=mock_whisper_by_channel([MINE], words)
+    ):
+        result = runner.invoke(cli, ["process", str(audio), "--name", "standup"])
+    assert result.exit_code == 0, result.output
+
+
+def test_a_note_does_not_learn_from_the_recording_that_has_taken_its_name(
+    runner, vault_env, tmp_path, learn
+):
+    recording = vault_env / "attachments" / "audio" / "standup.wav"
+    _standup(runner, tmp_path, "Ann", "Boris", seconds=38.0)
+    recording.unlink()
+    _standup(runner, tmp_path, "Boris", "Ann", seconds=41.0)
+
+    output = learn("standup", "Speaker 1=Ann", learns=False)
+
+    assert output == (
+        f"Error: {recording} is another recording: it lasts 0:00:41, and the one this note was "
+        "made of 0:00:38.\n"
+    )
+    learn("standup_1", "Speaker 1=Boris")
+    assert known(tmp_path) == {"Boris": ["Boris"]}
 
 
 COMPOSED, IN_PARTS = "Jos\u00e9 P\u00e9rez", "Jose\u0301\u00a0Pe\u0301rez"  # one name to the eye

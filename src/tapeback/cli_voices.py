@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import shlex
 from collections.abc import Iterable
+from datetime import timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -21,6 +22,9 @@ from tapeback.settings import get_settings
 
 if TYPE_CHECKING:
     from tapeback._learning import Heard, Lesson, Refusal
+
+# A note says the length of its recording in whole seconds.
+SAME_LENGTH_SECONDS = 2.0
 
 
 def _status(msg: str) -> None:
@@ -95,6 +99,7 @@ def learn(note: Path, renames: tuple[str, ...]) -> None:
     recording = settings.vault_path / (named or "")
     if not recording.is_file():
         raise click.ClickException(f"{note} names no recording in {settings.vault_path}.")
+    _refuse_another_recording(recording, markdown)
     if lack := engine_lacks(settings):
         raise click.ClickException(f"Learning a voice diarizes the recording: {lack}.")
     load_profiles()  # a file that cannot be used is refused now, and not after the minutes of work
@@ -121,6 +126,20 @@ def learn(note: Path, renames: tuple[str, ...]) -> None:
         raise click.ClickException(f"{note} is not there any more: no name was put into it.")
     if not learned:
         raise click.ClickException("No voice learned.")
+
+
+def _refuse_another_recording(recording: Path, markdown: str) -> None:
+    """The recording of a note may be deleted, and the next one of its name lies in its place."""
+    from tapeback._learning import note_duration
+    from tapeback.audio import seconds_of
+
+    lasts, lasted = seconds_of(recording), note_duration(markdown)
+    if lasts is None or lasted is None or abs(lasts - lasted) <= SAME_LENGTH_SECONDS:
+        return
+    raise click.ClickException(
+        f"{recording} is another recording: it lasts {timedelta(seconds=int(lasts))}, and the one "
+        f"this note was made of {timedelta(seconds=lasted)}."
+    )
 
 
 def _tell(

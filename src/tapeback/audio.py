@@ -141,14 +141,28 @@ def split_channels_16k(stereo_wav: Path, output_dir: Path) -> tuple[Path, Path]:
 
 
 def get_channel_count(audio_path: Path) -> int:
-    """Return the number of channels in a WAV file, one of numbers with a fraction too, which the
-    wave module does not open. Raises ValueError for any other file."""
+    """Return the number of channels in a WAV file. Raises ValueError for any other file."""
+    return int.from_bytes(_wav_format(audio_path)[2:4], "little")
+
+
+def seconds_of(audio_path: Path) -> float | None:
+    """How long a WAV file is, by its size; None for any other file."""
+    try:
+        bytes_per_second = int.from_bytes(_wav_format(audio_path)[8:12], "little")
+    except ValueError:
+        return None
+    return audio_path.stat().st_size / bytes_per_second if bytes_per_second else None
+
+
+def _wav_format(audio_path: Path) -> bytes:
+    """What a WAV file says of its sound, one of numbers with a fraction too, which the wave module
+    does not open."""
     with audio_path.open("rb") as file:
         head = file.read(_WAV_HEAD_BYTES)
     about = head.find(b"fmt ")
     if head[:4] != b"RIFF" or about < 0:
         raise ValueError(f"{audio_path.name} is not a WAV file")
-    return int.from_bytes(head[about + 10 : about + 12], "little")
+    return head[about + 8 :]
 
 
 def in_16_bits(stereo_wav: Path, folder: Path) -> Path:
