@@ -114,7 +114,10 @@ def test_a_recorder_that_died_before_it_was_noted_does_not_run(tmp_path):
     os.waitpid(dead, 0)
 
 
-@pytest.mark.parametrize("noted_by", ["this tapeback", "it before a reboot", "an older one"])
+@pytest.mark.parametrize(
+    "noted_by",
+    ["this tapeback", "it before a reboot", "an older one", "one without the boot, before it"],
+)
 def test_stop_leaves_alone_a_process_that_took_a_dead_recorders_pid(
     tmp_path, monkeypatch, noted_by
 ):
@@ -138,6 +141,8 @@ def test_stop_leaves_alone_a_process_that_took_a_dead_recorders_pid(
                     Path, "read_text", lambda p: "before" if p.name == "boot_id" else read(p)
                 )
                 session["takes"]["mic"][0]["born"] = born(stranger)
+        if noted_by == "one without the boot, before it":
+            session["takes"]["mic"][0]["born"] = (born(stranger) or "").rpartition(":")[2]
         recorder.session_file.write_text(json.dumps(session))
     try:
         recorder.stop()

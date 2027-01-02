@@ -20,6 +20,7 @@ import pytest
 from tapeback import _gpu, _llama_server
 from tapeback._llama_server import model_path
 from tapeback._models import PinnedModel
+from tapeback._session import born
 from tapeback.cli import cli
 from tapeback.recorder import default_state_dir
 from tapeback.settings import Settings
@@ -310,16 +311,29 @@ def test_a_server_left_by_a_crashed_run_is_stopped_before_the_next_one(
     assert len(fake_llama_server.starts()) == 2
 
 
-def test_a_pid_file_naming_another_process_is_left_alone(tmp_vault, fake_llama_server):
+@pytest.mark.parametrize(
+    ("whose", "noted"),
+    [
+        ("the user's", "at another time"),
+        ("the user's", "by 0.12.0, before a reboot"),
+        ("root's", "by 0.12.0, before a reboot"),
+    ],
+)
+def test_a_pid_file_naming_another_process_is_left_alone(
+    tmp_vault, fake_llama_server, whose, noted
+):
+    """The server it named is long gone. 0.12.0 noted no boot, and another one may have given a
+    process the same PID at the same time."""
     bystander = subprocess.Popen(["sleep", "30"])
+    pid = bystander.pid if whose == "the user's" else 1
     home = default_state_dir() / "llama-server"
     home.mkdir(parents=True, mode=0o700)
-    # The same PID, another start time: the server it named is long gone.
-    (home / "pid").write_text(f"{bystander.pid} 1\n")
+    started = "1" if noted == "at another time" else (born(pid) or "").rpartition(":")[2]
+    (home / "pid").write_text(f"{pid} {started}\n")
     try:
         summarize(TRANSCRIPT, _settings(tmp_vault, fake_llama_server))
 
-        assert process_state(bystander.pid) == "S"
+        assert process_state(pid) == "S"
     finally:
         bystander.kill()
         bystander.wait()
