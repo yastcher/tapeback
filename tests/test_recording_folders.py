@@ -162,10 +162,13 @@ def test_ctrl_c_names_the_command_wherever_the_folder_is(
 
 @pytest.mark.usefixtures("recorded_call")
 def test_only_what_tapeback_has_put_into_the_folder_goes_with_it(run, recording_started):
-    """TAPEBACK_SESSIONS_DIR may be where somebody keeps more than recordings."""
+    """TAPEBACK_SESSIONS_DIR may be where somebody keeps more than recordings. And a terminal killed
+    with its live note leaves the piece it was hearing."""
     recording_started(SESSION)
     (_folder() / "photos").mkdir()
     (_folder() / "stereo.wav.txt").write_text("mine")
+    for side in ("mic", "monitor"):
+        (_folder() / f"chunk_{side}.4242.wav").write_bytes(b"a minute of the call")
 
     run("stop")
 

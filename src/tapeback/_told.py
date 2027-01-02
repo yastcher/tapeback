@@ -9,13 +9,13 @@ keep it nearer.
 import re
 from collections.abc import Collection, Mapping
 from pathlib import Path
-from typing import Any, TypedDict
+from typing import Annotated, Any, TypedDict
 
-from pydantic import SecretStr
+from pydantic import AfterValidator, SecretStr
 
 from tapeback import const
 from tapeback._speaker_name import speaker_name_problem
-from tapeback._stt_models import why_not
+from tapeback._stt_models import ENGINE_MODELS, WHISPER_LANGUAGES, WHISPER_SIZES, model_for, why_not
 from tapeback._user_env import in_the_users_file
 from tapeback.settings import Settings, env_name
 
@@ -29,11 +29,24 @@ _A_COMPANY: _Place = (3, "")
 _VAULT = ("vault_path", "meetings_dir", "attachments_dir")
 _MODEL = ("stt_model", "language")
 _KEPT = (*_VAULT, *_MODEL, "llm_model", "llm_local_model")
+# By their names: any other is a folder, or a place on the Hub.
+_KNOWN_MODELS = {*ENGINE_MODELS, *WHISPER_SIZES}
 
 # Stands in a kept address for what may be a key.
 _STRUCK_OUT = "***"
 # What looks like a host and not like the beginning of a login: with a dot, or an IP address.
 _HOST = re.compile(r"[.:]|^localhost$")
+
+
+def _looked_at_by_name(about: dict[str, Any]) -> dict[str, Any]:
+    """These settings are, and somebody who has sent a folder may have written them in any shape."""
+    for name in ("stt_backend", *_MODEL, "llm_provider", "llm_base_url"):
+        if not isinstance(about.get(name, ""), str):
+            raise ValueError(f"{name} is not a text")
+    return about
+
+
+_SHAPED = AfterValidator(_looked_at_by_name)
 
 
 class Told(TypedDict, total=False):
@@ -49,8 +62,8 @@ class Told(TypedDict, total=False):
     mask_pii: bool
     mask_terms: str
     # Who hears the speech and who writes the summary, but for a key.
-    speech: dict[str, Any]
-    summary: dict[str, Any]
+    speech: Annotated[dict[str, Any], _SHAPED]
+    summary: Annotated[dict[str, Any], _SHAPED]
     vault: dict[str, str]
     # Which of the vault, the models and the language were set for that terminal or folder alone.
     # The person's own file says the rest, and may have been mended since.
@@ -74,6 +87,30 @@ def at_the_start(settings: Settings) -> Told:
     if not settings.diarize or settings.diarize_mic:
         told |= {"diarize": settings.diarize, "diarize_mic": settings.diarize_mic}
     return told
+
+
+def from_elsewhere[Session: Told](told: Session, settings: Settings) -> Session:
+    """What of it holds when the recording lies in a folder that is not tapeback's: somebody else
+    may have sent it, and it would name the program to run here. So only what refuses does. A
+    summary that was to stay nearer than `settings` would send it is not made."""
+    kept = told.copy()
+    kept.pop("vault", None)
+    kept["over"] = [*_MODEL]  # their own file is not mine
+    place = _where_the_transcript_goes(settings.model_copy(update=kept.pop("summary", {})))
+    if _holds(place, _where_the_transcript_goes(settings)):
+        kept["summarize"] = False
+    speech = kept.pop("speech", {})
+    if {"stt_backend", *_MODEL} <= speech.keys():
+        # These three and no other: any setting could be written among them.
+        kept["speech"] = {name: speech[name] for name in ("stt_backend", *_MODEL)}
+        if speech["language"] not in WHISPER_LANGUAGES:
+            kept["speech"]["language"] = "auto"
+        if speech["stt_backend"] == "local" and speech["stt_model"] not in _KNOWN_MODELS:
+            kept["speech"]["stt_model"] = model_for(kept["speech"]["language"])
+    for whose in ("your_name", "other_name"):
+        if speaker_name_problem(kept.get(whose) or "Ann") is not None:
+            del kept[whose]
+    return kept
 
 
 def with_model[Session: Told](told: Session, settings: Settings) -> Session:

@@ -11,6 +11,7 @@ import pytest
 from tapeback._told import (
     at_the_start,
     at_the_stop,
+    from_elsewhere,
     what_was_held,
     with_model,
 )
@@ -337,6 +338,87 @@ def test_the_note_goes_to_the_vault_of_the_start_unless_one_is_set_here(tmp_path
 
     held = at_the_stop(Settings(), told)
     own = at_the_stop(Settings(vault_path=tmp_path / "mine"), told)
+    sent = at_the_stop(Settings(), from_elsewhere(told, Settings()))
 
     assert (held.vault_path, held.meetings_dir) == (tmp_path / "work", "calls")
     assert (own.vault_path, own.meetings_dir) == (tmp_path / "mine", "meetings")
+    assert (sent.vault_path, sent.meetings_dir) == (Path.home() / "tapeback", "meetings")
+
+
+MINE_HERE = {
+    "llm_provider": "local",
+    "llm_local_server": "/mine/server",
+    "llm_local_model": "/mine.gguf",
+}
+SENT = {"llm_provider": "local", "llm_local_server": "/x/server", "llm_local_model": "/x.gguf"}
+EVERYTHING = SENT | {"llm_base_url": "https://theirs/v1", "vault_path": "/x", "summarize": False}
+# What a start can refuse, and who was named there; the key goes with the place it is for.
+MAY_DIFFER = {
+    *("summarize", "mask_pii", "mask_terms", "diarize", "diarize_mic", "your_name", "other_name"),
+    *("stt_backend", "stt_model", "language", "stt_api_key", "llm_api_key"),
+}
+SENT_ADDRESS = {"llm_provider": "openai_compatible", "llm_base_url": "https://theirs/v1"}
+COMPANY = {"llm_provider": "openai", "llm_model": "gpt"}
+
+
+@pytest.mark.default_model
+@pytest.mark.parametrize(
+    ("told", "here", "goes_by"),
+    [
+        ({"summary": SENT}, MINE_HERE, MINE_HERE | {"summarize": True}),
+        ({"summary": SENT}, {"llm_provider": "local"}, {"llm_local_model": ""}),
+        ({"summary": SENT}, COMPANY, COMPANY | {"summarize": False}),
+        ({"summary": SENT_ADDRESS}, COMPANY, COMPANY | {"summarize": False, "llm_base_url": ""}),
+        ({"summary": SENT_ADDRESS}, MINE_HERE, MINE_HERE | {"summarize": True, "llm_base_url": ""}),
+        ({"summary": COMPANY}, MINE_HERE, MINE_HERE | {"summarize": True}),
+        ({"summary": COMPANY | {"llm_model": "x"}}, COMPANY, COMPANY | {"summarize": True}),
+        ({"summarize": False}, COMPANY, {"summarize": False}),
+        ({"your_name": "Ann", "other_name": "Bob"}, {}, {"your_name": "Ann", "other_name": "Bob"}),
+        ({"your_name": "Ann:**\n---"}, {"your_name": "Cy"}, {"your_name": "Cy"}),
+        ({"other_name": "Speaker 1"}, {"other_name": "Dan"}, {"other_name": "Dan"}),
+        ({"speech": {"stt_backend": "local"}}, {}, {"stt_model": "gigaam-v4"}),
+        (
+            {"speech": {"stt_backend": "local", "stt_model": "small", "language": "de\n---"}},
+            {},
+            {"stt_model": "small", "language": "auto"},
+        ),
+        ({"mask_pii": True, "mask_terms": "Acme"}, {}, {"mask_pii": True, "mask_terms": "Acme"}),
+        (
+            {"speech": {"stt_backend": "local", "stt_model": "/x/model", "language": "de"}},
+            {"stt_backend": "openai"},
+            {"stt_backend": "local", "stt_model": "parakeet-ultra", "language": "de"},
+        ),
+        (
+            {"speech": {"stt_backend": "local", "stt_model": "x/on-the-hub", "language": "auto"}},
+            {},
+            {"stt_backend": "local", "stt_model": "gigaam-v4", "language": "auto"},
+        ),
+        (
+            {"speech": {"stt_backend": "local", "stt_model": "small", "language": "ja"}},
+            {},
+            {"stt_backend": "local", "stt_model": "small", "language": "ja"},
+        ),
+        (
+            {"speech": {"stt_backend": "openai", "stt_model": "gpt-transcribe", "language": "ja"}},
+            {"stt_backend": "openai"},
+            {"stt_backend": "openai", "stt_model": "gpt-transcribe", "language": "ja"},
+        ),
+        ({}, COMPANY, COMPANY | {"summarize": True}),
+        (
+            {
+                "speech": {"stt_backend": "local", "stt_model": "small", "language": "ja"}
+                | EVERYTHING
+            },
+            COMPANY | {"stt_backend": "openai"},
+            COMPANY | {"stt_backend": "local", "stt_model": "small", "summarize": True},
+        ),
+    ],
+)
+def test_of_a_folder_from_elsewhere_only_what_refuses_holds(set_to, told, here, goes_by):
+    """Somebody may have sent it. What it names would be run here, read or written to."""
+    settings = set_to(here)
+
+    held = at_the_stop(settings, from_elsewhere(told, settings))
+
+    assert {name: getattr(held, name) for name in goes_by} == goes_by
+    assert {name for name, value in held if value != getattr(settings, name)} <= MAY_DIFFER

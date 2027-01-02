@@ -20,7 +20,7 @@ from tapeback._stt_models import (
     WHISPER_LANGUAGES,
     WHISPER_SIZES,
 )
-from tapeback._told import at_the_stop, with_model
+from tapeback._told import at_the_stop, from_elsewhere, with_model
 from tapeback.cli_setup import setup
 from tapeback.cli_status import status
 from tapeback.cli_summarize import summarize
@@ -409,7 +409,15 @@ def _process_recording(
     from tapeback._stopped import is_tapebacks, make_note, recording_in
 
     session = recording_in(directory)
+    # Asked first: it may also say where tapeback's own folders are.
+    if Path.cwd().is_relative_to(directory) and Path(".env").exists():
+        raise click.ClickException(
+            f"The .env of {Path.cwd()} counts as yours while you are in it: run the command "
+            "from a folder of your own."
+        )
     theirs = not is_tapebacks(directory, settings)
+    if theirs:
+        session = from_elsewhere(session, settings)
     if model:
         session = with_model(session, settings)
     if name:

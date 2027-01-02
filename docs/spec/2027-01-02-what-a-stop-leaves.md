@@ -68,6 +68,13 @@ Scenario: A directory an older tapeback left
   Given a directory with `mic.wav` and `monitor.wav`, and nothing said about the recording
   Then its note is made, under the directory's name
 
+Scenario: A directory that somebody has sent
+  Given its `session.json` names a program for the summary, a model's file, an address and a vault
+  When `tapeback process` is given it
+  Then none of them is used, and the note is in my vault
+  And what was refused there is refused here: no summary is sent farther than it was to go
+  And the directory is as it was
+
 Scenario: The recording still runs, or its note is being made
   When `tapeback process` is given its directory
   Then it is refused in a line, and nothing in the directory is touched
@@ -109,7 +116,8 @@ Scenario: The terminal is closed while a note is made, or tapeback is killed
   and the directory stays after the note.
 - **The directory goes as soon as the note is written,** before the summary, which needs the note alone.
   Only tapeback's own: any folder with `mic.wav` and `monitor.wav` in it can be processed, one of the
-  vault's or of somebody's papers too, and there nothing is written and nothing deleted. And of tapeback's own
+  vault's or of somebody's papers too, and there nothing is written and nothing deleted. Nor is anything
+  run or read that its `session.json` names: somebody may have sent it (ADR-010). And of tapeback's own
   only the files it makes go: `TAPEBACK_SESSIONS_DIR` may be where somebody keeps more.
 - **The sound is copied to the vault with the note, not before the transcription.** A run that ends
   without a note leaves nothing there; it used to leave a copy each time (`call_1.wav`). The folders of

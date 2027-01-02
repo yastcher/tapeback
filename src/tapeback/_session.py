@@ -16,6 +16,8 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Literal, NotRequired, TypedDict
 
+from pydantic import TypeAdapter
+
 from tapeback import const
 from tapeback._errors import TapebackError
 from tapeback._told import Told
@@ -33,7 +35,8 @@ Channel = Literal["monitor", "mic"]
 CHANNELS: tuple[Channel, ...] = ("monitor", "mic")
 # The files of a recording: its takes with their logs, and what the work on them leaves there.
 _OURS = re.compile(
-    r"(?:monitor|mic)(?:\.\d+|\.timeline|_16k)?\.(?:wav|log)|stereo\.wav|\.?session\.json(?:\.partial)?"
+    r"(?:monitor|mic)(?:\.\d+|\.timeline|_16k)?\.(?:wav|log)|chunk_(?:monitor|mic)\.\d+\.wav"
+    r"|stereo\.wav|\.?session\.json(?:\.partial)?"
 )
 _FIRST_TAKE: dict[Channel, str] = {"monitor": const.FILE_MONITOR, "mic": const.FILE_MIC}
 
@@ -138,9 +141,13 @@ def keep(session: SessionData) -> None:
 
 def kept_in(folder: Path) -> SessionData | None:
     """The recording in this directory, as its stop knew it, wherever the directory is by now;
-    None when there is none."""
-    session = read_session(folder / const.FILE_SESSION) or _left_by_an_older_version(folder)
-    if session is None:
+    None when there is none. Somebody may have sent the directory, with anything in the file."""
+    try:
+        session = read_session(folder / const.FILE_SESSION) or _left_by_an_older_version(folder)
+        session = TypeAdapter(SessionData | None).validate_python(session)
+    except (KeyError, ValueError, RecursionError):
+        return None
+    if session is None or not all(session["takes"].get(channel) for channel in CHANNELS):
         return None
     for take in (take for row in session["takes"].values() for take in row):
         take["path"] = str(folder / Path(take["path"]).name)

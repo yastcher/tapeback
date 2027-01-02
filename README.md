@@ -876,7 +876,10 @@ vault set for the start's terminal or folder alone holds too, unless this one se
 file is read anew, so what you have mended there counts. The directory goes once the note is there, unless
 there is something in it that tapeback has not put there.
 
-One that lies anywhere else, moved by you, is left as it is.
+One that lies anywhere else, moved by you or sent by somebody, is left as it is. Of what its start was
+told only the names and what was refused or masked hold there: the vault, the programs, the models' files
+and the address of an API are yours. Where its summary was to stay nearer than yours would go, none is made.
+Inside such a folder the command is refused while there is a `.env` in it, which would count as yours.
 
 A recording of the same name meanwhile records into `<name>_1/` beside it. Next to the sound lie
 `monitor.log` and `mic.log`: what each `parecord` said while it recorded, a missing or busy device for
