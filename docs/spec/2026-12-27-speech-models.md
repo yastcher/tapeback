@@ -210,7 +210,11 @@ Each is the agent's default unless a name stands by it.
    `handy-computer/parakeet-ultra-gguf`, 706 MiB, CC-BY-4.0, both Q8, pinned by revision and
    checksum (ADR-012). Not taken: Parakeet TDT v3, NVIDIA's own (worse in every measurement above, at
    the same size); GigaAM-Dev, a third party's version tuned to IT terms (no better on the read
-   script); GigaAM Multilingual v2 (three times the size, and Parakeet has the languages).
+   script); GigaAM Multilingual v2 (three times the size, and Parakeet has the languages). Nor Vosk,
+   looked at on Jan 2, 2027: its best model for Russian makes twice GigaAM's errors on the same twenty
+   phrases of FLEURS, 9.0% against 4.4%, and writes without punctuation or capitals, and none of the 29
+   English terms of the read script in Latin letters. In the languages left to Whisper its small models
+   make two to ten times the errors of TinyASR (BACKLOG §40).
 8. **Words are put together from tokens**, for both models by one rule. A word lasts from its first
    letter to its last: Parakeet counts the pause after a comma into the word before it.
    Words make a segment until a pause of half a second or the end of a sentence, so a reply of the

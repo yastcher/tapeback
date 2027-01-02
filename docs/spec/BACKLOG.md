@@ -707,12 +707,11 @@ person to `voices forget`, which drops them.
 
 Twenty phrases of FLEURS, each read by another person, were put into one recording with two seconds of
 silence between them. Of these Whisper large-v3-turbo, as tapeback runs it, left out eight in Hebrew,
-four in English, Persian and Uzbek, three in Turkish, two in Japanese and Armenian, and none in
-Russian, Arabic or Chinese. Our settings are not the cause: with faster-whisper's own Hebrew came out
-the same. Given the phrases one by one it leaves out none, and 5% of the English words are wrong
-instead of 27%. It decodes windows of 30 seconds, and when it ends its text after one phrase, what is
-left of the window goes with it. GigaAM and Parakeet lost nothing of the Russian and the English
-recording.
+four in English and Persian, three in Turkish, two in Japanese, and none in Russian, Arabic or Chinese.
+Our settings are not the cause: with faster-whisper's own Hebrew came out the same. Given the phrases
+one by one it leaves out none, and 5% of the English words are wrong instead of 25%. It decodes windows
+of 30 seconds, and when it ends its text after one phrase, what is left of the window goes with it.
+GigaAM and Parakeet lost nothing of the Russian and the English recording.
 
 Not known: how often it happens on a real call, where the voices are few. In an hour and a half of
 recorded Russian calls it was once. Open, two ways: cut the speech at its pauses for Whisper too, which
@@ -726,18 +725,18 @@ on the recordings of §39, in a hundred words, in a hundred characters for Japan
 
 | | TinyASR | Whisper | Whisper, phrase by phrase |
 |---|---|---|---|
-| Arabic | 6 | 11 | 9 |
-| Persian | 6 | 38 | 22 |
-| Hebrew | 28 | 63 | 37 |
+| Arabic | 6 | 10 | 9 |
+| Persian | 6 | 37 | 23 |
+| Hebrew | 28 | 62 | 38 |
 | Hindi | 10 | 45 | 37 |
-| Turkish | 6 | 23 | 7 |
-| Indonesian | 6 | 11 | 7 |
-| Vietnamese | 5 | 14 | 8 |
-| Korean | 10 | 14 | 12 |
+| Turkish | 6 | 21 | 7 |
+| Indonesian | 6 | 9 | 7 |
+| Vietnamese | 5 | 12 | 8 |
+| Korean | 10 | 13 | 12 |
 | Japanese | 9 | 14 | 4 |
-| Chinese | 8 | 9 | 9 |
+| Chinese | 8 | 8 | 9 |
 | Armenian | 8 | 53 | |
-| Kazakh | 7 | 36 | |
+| Kazakh | 7 | 35 | |
 | Georgian | 15 | unreadable | |
 | Uzbek | 9 | unreadable | |
 | Kyrgyz | 9 | not one of its languages | |
