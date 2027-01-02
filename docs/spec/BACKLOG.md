@@ -701,3 +701,54 @@ person to `voices forget`, which drops them.
   a recording the answer is in the session, `started_at`.
 - Needs a decision for `tapeback process FILE --name standup`: nothing tells when a file was
   recorded for certain. Its name when it is a session's, the file's own time, or no date at all.
+
+## 39. Found 2027-01-02: Whisper leaves out whole phrases of a recording
+
+Twenty phrases of FLEURS, each read by another person, were put into one recording with two seconds of
+silence between them. Of these Whisper large-v3-turbo, as tapeback runs it, left out eight in Hebrew,
+four in English, Persian and Uzbek, three in Turkish, two in Japanese and Armenian, and none in
+Russian, Arabic or Chinese. Our settings are not the cause: with faster-whisper's own Hebrew came out
+the same. Given the phrases one by one it leaves out none, and 5% of the English words are wrong
+instead of 27%. It decodes windows of 30 seconds, and when it ends its text after one phrase, what is
+left of the window goes with it. GigaAM and Parakeet lost nothing of the Russian and the English
+recording.
+
+Not known: how often it happens on a real call, where the voices are few. In an hour and a half of
+recorded Russian calls it was once. Open, two ways: cut the speech at its pauses for Whisper too, which
+took twice as long on the card and is not measured on the CPU; or hear once more, alone, each stretch
+of speech that came back without a word.
+
+## 40. Found 2027-01-02: TinyASR knows most of the languages left to Whisper better
+
+TinyASR (Telegram, December 2026, Apache-2.0) is 38 models of 30 to 38 MB for 75 languages. The errors
+on the recordings of §39, in a hundred words, in a hundred characters for Japanese and Chinese:
+
+| | TinyASR | Whisper | Whisper, phrase by phrase |
+|---|---|---|---|
+| Arabic | 6 | 11 | 9 |
+| Persian | 6 | 38 | 22 |
+| Hebrew | 28 | 63 | 37 |
+| Hindi | 10 | 45 | 37 |
+| Turkish | 6 | 23 | 7 |
+| Indonesian | 6 | 11 | 7 |
+| Vietnamese | 5 | 14 | 8 |
+| Korean | 10 | 14 | 12 |
+| Japanese | 9 | 14 | 4 |
+| Chinese | 8 | 9 | 9 |
+| Armenian | 8 | 53 | |
+| Kazakh | 7 | 36 | |
+| Georgian | 15 | unreadable | |
+| Uzbek | 9 | unreadable | |
+| Kyrgyz | 9 | not one of its languages | |
+
+Twenty phrases a language, 290 to 580 words, so two in a hundred are no difference. An hour of speech
+takes TinyASR a minute and a half on four threads of a laptop's processor, in 160 MB of memory.
+
+Russian and English stay with GigaAM. On the read script (`2026-12-27-speech-models.md`) TinyASR made
+10, 15 and 14 errors in a hundred words against 6, 9 and 6, and wrote 12 of the 29 terms in Latin
+letters against 18 to 24; given the terms as its context, 17 and 18.
+
+Waits for transcribe.cpp, our engine: its pull requests 350 and 351 add TinyASR and are not merged.
+After that the languages it knows go to it, and Whisper keeps the rest. To look at then: it does not
+say how sure it is of a word; the times of its words were not compared with anything; Uzbek comes in
+the new alphabet (ş, ç, ö for sh, ch, oʻ); a time of day went missing in Georgian.
