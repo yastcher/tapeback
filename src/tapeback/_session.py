@@ -142,8 +142,9 @@ def keep(session: SessionData) -> None:
 def kept_in(folder: Path) -> SessionData | None:
     """The recording in this directory, as its stop knew it, wherever the directory is by now;
     None when there is none. Somebody may have sent the directory, with anything in the file."""
+    file = folder / const.FILE_SESSION
     try:
-        session = read_session(folder / const.FILE_SESSION) or _left_by_an_older_version(folder)
+        session = read_session(file) if file.exists() else _left_by_an_older_version(folder)
         session = TypeAdapter(SessionData | None).validate_python(session)
     except (KeyError, ValueError, RecursionError):
         return None

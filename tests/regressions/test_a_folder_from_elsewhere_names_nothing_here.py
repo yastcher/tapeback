@@ -59,6 +59,7 @@ def process(runner, sent):
         {"summary": {"llm_provider": "openai_compatible", "llm_base_url": 5}},
         {"mask_terms": 5},
         b"\xff\xfe{}",
+        b'{"takes": ',
         b"[" * 100_000,
     ],
     ids=lambda said: str(said)[:60],
