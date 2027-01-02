@@ -1050,9 +1050,9 @@ rm -rf ~/.cache/huggingface/
 `apt remove tapeback` alone would leave the extras installed: apt does not remove
 packages installed from files along with the package they depend on.
 
-tapeback's own files stay: settings in `~/.config/tapeback`, run records and voice
-profiles in `~/.local/share/tapeback`, and in `~/.local/state/tapeback` the recordings
-not yet processed.
+tapeback's own files stay: settings in `~/.config/tapeback`; run records, voice profiles and the
+words of the last hundred calls or so, by which a second run is quick, in `~/.local/share/tapeback`;
+and in `~/.local/state/tapeback` the recordings not yet processed.
 
 ## Roadmap
 

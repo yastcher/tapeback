@@ -172,7 +172,10 @@ def store(
     """
     try:
         directory.mkdir(parents=True, exist_ok=True)
+        if directory == default_resume_dir():
+            directory.chmod(0o700)  # an earlier version left it open to every user here
         path = directory / key.filename
+        path.touch(mode=0o600)
         # ASCII JSON, the rest escaped: no locale's encoding can fail to write it.
         path.write_text(json.dumps(_to_payload(segments, info)))
         _prune(directory)

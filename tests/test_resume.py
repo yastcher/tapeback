@@ -3,6 +3,7 @@
 import hashlib
 import os
 import shutil
+import stat
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -307,3 +308,43 @@ def test_default_dir_falls_back_to_home(monkeypatch, tmp_path, xdg):
     monkeypatch.setenv("HOME", str(tmp_path))
 
     assert _resume.default_resume_dir() == tmp_path / ".local/share/tapeback/resume"
+
+
+@pytest.fixture
+def _everybody_may_read():
+    before = os.umask(0o022)
+    yield
+    os.umask(before)
+
+
+def _modes(*paths: Path) -> list[int]:
+    return [stat.S_IMODE(path.stat().st_mode) for path in paths]
+
+
+@pytest.mark.usefixtures("_everybody_may_read")
+@pytest.mark.parametrize("before", [None, 0o755], ids=["a first run", "an earlier version's"])
+def test_the_words_of_a_call_are_the_users_alone(cached_settings, audio, before):
+    """Every note's words are kept here, whoever else uses the machine."""
+    folder = _resume.default_resume_dir()
+    if before:
+        folder.mkdir(parents=True, mode=before)
+    key = _resume.resume_key(audio, cached_settings, "transcribe")
+    assert key is not None
+
+    kept = _resume.store(key, folder, [], {})
+
+    assert kept is not None
+    assert _modes(folder, kept) == [0o700, 0o600]
+
+
+@pytest.mark.usefixtures("_everybody_may_read")
+def test_a_folder_of_the_users_own_choice_stays_as_open_as_it_was(cached_settings, audio):
+    folder = cached_settings.resume_cache_dir
+    folder.mkdir(mode=0o755)
+    key = _resume.resume_key(audio, cached_settings, "transcribe")
+    assert key is not None
+
+    kept = _resume.store(key, folder, [], {})
+
+    assert kept is not None
+    assert _modes(folder, kept) == [0o755, 0o600]
