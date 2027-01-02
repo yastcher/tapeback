@@ -750,3 +750,27 @@ channels at once break the note into lines of a word each.
 person on the other side, hears Anna in their lines, and learns neither, "their lines are the same voice
 as another name's". 0.12.0 did the same. Owed: the microphone is louder in the user's own lines, and
 `pipeline.voices_of_recording` has both channels; or say in the refusal to set the name.
+
+## 44. To look at: a recording of more than six hours
+
+Not verified. A stereo WAV of 48 kHz can say that it holds 4 GB, which is 6.2 hours, and a side of its own
+12.4. What becomes of a longer one, recorded for a whole day or forgotten for a night, nobody has tried: how
+ffmpeg writes its length, and how much of it `wave` then reads. Both sides are read into memory too, 2.2 GB for
+each six hours.
+
+## 45. To decide: a `.env` of the folder tapeback is run in may name a program and an address
+
+ADR-014 reads `./.env` after the user's own file, so in a folder that somebody else has filled, a download or
+a cloned repository, its `.env` can name the llama-server to run (`TAPEBACK_LLM_LOCAL_SERVER`, since 0.10.0)
+and the address a summary goes to. What a folder's `session.json` names is not taken since 2027-01-02
+(ADR-010); this is the same trust by another way, released and documented, so it is the maintainer's to
+change. Proposed: of `./.env` take everything but the program, and say in a line where the address comes from
+when it is not the user's own file (`_user_env.origin` knows).
+
+## 46. Found 2027-01-02: a run over somebody else's folder that is killed leaves the sound in the sessions directory
+
+`tapeback process FOLDER` with a folder that is not tapeback's own works in `sessions/tapeback_xxxxxxxx`, since
+an hour takes 1.6 GB and `/tmp` may lie in memory. Killed with `-9`, or by the system for want of memory, it
+leaves the merged sound and the 16 kHz copies there, readable by the user alone. Nothing lists them and no
+reboot clears them. Owed: a lock on that directory while it is in use, and its removal by the next command
+that finds it unlocked.

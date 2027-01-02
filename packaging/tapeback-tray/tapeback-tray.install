@@ -12,6 +12,8 @@ post_upgrade() {
     post_install
     # Old (<= 0.9.3) installs put pystray + Pillow here; cleanup just in case.
     "$_venv/bin/pip" uninstall -y pystray Pillow 2>/dev/null || true
+    echo "==> If the tray is running, quit it and run 'tapeback tray' again:"
+    echo "    the old one makes no notes any more."
 }
 
 pre_remove() {

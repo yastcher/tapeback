@@ -141,6 +141,7 @@ that comes by default knows only these two. Set your language, and tapeback take
 knows it:
 
 ```bash
+mkdir -p -m 700 ~/.config/tapeback
 echo 'TAPEBACK_LANGUAGE=de' >> ~/.config/tapeback/.env
 ```
 

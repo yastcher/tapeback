@@ -71,8 +71,11 @@ def test_a_cached_model_of_the_wrong_size_is_refused(tmp_path, monkeypatch):
     blob.write_bytes(b"weig")  # an interrupted copy
     hub(monkeypatch, blob, cached=True)
 
-    with pytest.raises(ModelUnavailable, match=r"4 bytes, not the 7 pinned; delete it and retry$"):
+    with pytest.raises(ModelUnavailable) as refused:
         pinned_file(pin, lambda _: None)
+
+    # The cache has links to its files, and to delete a link mends nothing.
+    assert str(refused.value) == f"{blob} has 4 bytes, not the 7 pinned; delete it and retry"
 
 
 def test_a_network_that_swallows_packets_costs_one_request(tmp_path, monkeypatch):
