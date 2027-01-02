@@ -22,6 +22,10 @@ _HOME = _TMP / "home"
 _HOME.mkdir(exist_ok=True)
 os.environ["HOME"] = str(_HOME)
 
+# No test records the developer's microphone, and nor does a thread that outlives a failed one, once
+# its own fake `parecord` is off PATH again.
+os.environ["PATH"] = f"{Path(__file__).parent / 'no_sound_server'}{os.pathsep}{os.environ['PATH']}"
+
 pytest_plugins = [
     "tests.fixtures",
 ]

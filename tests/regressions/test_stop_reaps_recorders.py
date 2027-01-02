@@ -11,6 +11,7 @@ same check would hide a parecord that died mid-meeting from the recorder watch.
 Real processes, not mocks: the bug lives in how the kernel reports them.
 """
 
+import json
 import os
 import signal
 import subprocess
@@ -18,12 +19,25 @@ import sys
 import time
 from pathlib import Path
 
-from tapeback._session import process_running, spawn_recorder, terminate_process, wait_and_kill
+import pytest
+
+from tapeback._session import (
+    Take,
+    born,
+    process_running,
+    recorder_runs,
+    spawn_recorder,
+    terminate_process,
+    wait_and_kill,
+)
 from tapeback.recorder import Recorder
+from tapeback.settings import Settings
+from tests.fake_parecord import wait_until
 from tests.fixtures import create_session_file, process_state
 
-# Bounds a wait for a state the kernel reaches within milliseconds; never asserted on.
-_STATE_WAIT_SECONDS = 2.0
+# Bounds a wait for a state the kernel reaches within milliseconds, on a busy machine within
+# seconds; never asserted on.
+_STATE_WAIT_SECONDS = 30.0
 
 
 def _start_like_recorder(log: Path) -> int:
@@ -71,15 +85,48 @@ def test_stop_reaps_the_recorders_it_started(tmp_path):
     assert [process_state(pid) for pid in pids] == [None, None]
 
 
-def test_stop_leaves_alone_a_process_that_took_a_dead_recorders_pid(tmp_path):
+@pytest.mark.parametrize("it_has", ["that of its parent", "none"])
+def test_a_recorder_whose_program_is_still_loading_is_stopped(fake_parecord, monkeypatch, it_has):
+    """The command line of a new process is its parent's for a moment, and then none until its
+    program is loaded, which takes a busy disk a while. The recorder read as a stranger, and went on
+    recording when the meeting was over."""
+    Recorder().start(Settings())
+    Recorder().restart("mic")
+    assert wait_until(lambda: len(fake_parecord()) == 3)
+    command = Path("/proc/self/cmdline").read_bytes() if it_has == "that of its parent" else b""
+    read = Path.read_bytes
+    monkeypatch.setattr(Path, "read_bytes", lambda p: command if p.name == "cmdline" else read(p))
+
+    Recorder().stop()
+
+    assert [process_state(call.pid) for call in fake_parecord()] == [None, None, None]
+
+
+def test_a_recorder_that_died_before_it_was_noted_does_not_run(tmp_path):
+    dead = _start_like_recorder(tmp_path / "dead.log")
+    os.kill(dead, signal.SIGKILL)
+    _wait_for_state(dead, "Z")
+    noted: Take = {"path": "", "pid": dead, "born": born(dead), "start": 0.0}
+
+    assert recorder_runs(noted) is False
+    os.waitpid(dead, 0)
+
+
+@pytest.mark.parametrize("noted_by", ["this tapeback", "an older one"])
+def test_stop_leaves_alone_a_process_that_took_a_dead_recorders_pid(tmp_path, noted_by):
     """A session outlives its recorders, a reboot included (ADR-022): by the time it is
-    stopped, the pid in session.json may be another program's. Only a process recording
-    into the session's own file is signalled."""
+    stopped, the pid in session.json may be another program's. Only the process the session
+    was recorded with is signalled."""
     recorder_pid = _start_recording_into(tmp_path / "monitor.wav")
     stranger = _start_like_recorder(tmp_path / "stranger.log")
     _wait_for_state(stranger, "S")
     recorder = Recorder(state_dir=tmp_path)
     _session(recorder, tmp_path, recorder_pid, stranger)
+    if noted_by == "this tapeback":
+        session = json.loads(recorder.session_file.read_text())
+        session["takes"]["monitor"][0]["born"] = born(recorder_pid)
+        session["takes"]["mic"][0]["born"] = born(os.getpid())  # of a process that is not it
+        recorder.session_file.write_text(json.dumps(session))
     try:
         recorder.stop()
 
@@ -87,6 +134,22 @@ def test_stop_leaves_alone_a_process_that_took_a_dead_recorders_pid(tmp_path):
     finally:
         os.kill(stranger, signal.SIGKILL)
         os.waitpid(stranger, 0)
+
+
+def test_a_process_whose_name_is_cut_short_in_a_letter_is_one_like_any_other(tmp_path):
+    """The kernel keeps 15 bytes of a name, and any program may have a dead recorder's pid: the
+    stop failed on it, and there was no note for as long as that program ran."""
+    named = "import time; open('/proc/self/comm', 'wb').write('телеграм'.encode()); time.sleep(100)"
+    pid = spawn_recorder([sys.executable, "-c", named], tmp_path / "log")
+    comm = Path(f"/proc/{pid}/comm")
+    try:
+        assert wait_until(lambda: comm.read_bytes() == "телеграм".encode()[:15] + b"\n")
+
+        assert process_running(pid) is True
+        assert int(born(pid) or 0) > 0
+    finally:
+        os.kill(pid, signal.SIGKILL)
+        os.waitpid(pid, 0)
 
 
 def test_a_zombie_left_for_another_process_reads_as_stopped(tmp_path):

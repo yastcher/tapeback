@@ -1,0 +1,4 @@
+#!/bin/sh
+# Found instead of the developer's own by whatever a test starts or leaves behind (tests/conftest.py).
+echo "no test reaches the sound server" >&2
+exit 1

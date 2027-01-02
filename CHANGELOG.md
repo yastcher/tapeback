@@ -11,6 +11,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 <!-- Subsections in order: Security / Added / Changed / Fixed / Removed / Docs. -->
 
 ### Security
+- **A stop from another terminal or the tray could send a meeting where its start would not.** `--no-summarize`, masking, a summary or a transcription on your machine and the address of your own API counted only in the terminal they were set in. A stop elsewhere could send a transcript you had refused to send, or the names you mask, or give a company what was meant for a model on your machine. The recording now keeps them. Restart a tray that was running before the upgrade: it does not know of this.
 - A setting tapeback refuses is named without the others: the error could print an API key or a token whole.
 
 ### Added
@@ -21,6 +22,13 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `tapeback voices learn` does not add a voice to a person it is nothing like: with two people of one name in a profile, both went by it in every later note. A name typed in other letters, `ann` for `Ann`, is the same person, and a note with both is refused.
 
 ### Fixed
+- **A terminal whose recording was stopped elsewhere could take over the next one.** When the next recording began right after the stop, Ctrl+C in the old terminal ended it, and a live transcript set to upload could send its sound. A `tapeback stop` pressed twice could end it too. Each now keeps to the recording it began or was asked to stop.
+- **The tray could say it was idle while the microphone was being recorded.** Two quick clicks on its icon were enough. And when its recording was stopped in a terminal, it went on showing it, and its Stop could end the next one. It now keeps to the recording it shows and goes back to idle once that is over. Quitting it no longer ends a recording that runs in a terminal.
+- **Two `tapeback start` at once both recorded, and a stop ended only one.** After a hotkey pressed twice the other one's recorders went on, the microphone included, until they were killed by hand. The second start is now refused.
+- Stopping a recording moments after its start could leave a recorder running, your microphone's included, for as long as the computer was on.
+- **A recording could erase an earlier one of the same name.** When `daily` gets no note, because its processing failed or was interrupted, its audio stays. The next `tapeback start daily` recorded over it, then removed it. Every recording now has a directory of its own, and the note keeps the name you gave.
+- **A side that was not recorded at all was noticed only at the stop.** The sound server can give a recorder nothing, not even silence. After 10 seconds the terminal now says so, with the command that may bring the sound back, and the note says what was not recorded, up to the stop.
+- **The two sides of a call could stand seconds apart in the note.** A device that woke up late, or a break in its sound, moved all its later words earlier. What each side said now stands where it was heard.
 - **Words went missing from stereo notes, about one in a hundred:** Whisper gives some words no length, and the silence filter took them for silence. "Not on Friday" could become "not Friday". In a mono recording such a word could stand under the next speaker.
 - A phrase Whisper gave without its words is no longer lost when the same person speaks right before or after it.
 - A note links its own recording when the vault already had one of that name; it used to link the other meeting's.

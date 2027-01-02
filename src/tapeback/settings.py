@@ -1,5 +1,8 @@
+import ipaddress
+import os
 from pathlib import Path
 from typing import Literal, Self
+from urllib.parse import SplitResult, urlsplit
 from warnings import warn
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -352,6 +355,34 @@ class Settings(BaseSettings):
                 f"live_interval ({self.live_interval}s); otherwise cycles starve."
             )
         return self
+
+    def speech_key(self) -> str:
+        """The key a recording is uploaded with: its own, else OPENAI_API_KEY, else the LLM's
+        when that is OpenAI's; "" when there is none."""
+        keys = [self.stt_api_key.get_secret_value(), os.environ.get("OPENAI_API_KEY", "")]
+        if self.llm_provider == "openai":
+            keys.append(self.llm_api_key.get_secret_value())
+        return next(filter(None, keys), "")
+
+    @property
+    def llm_address(self) -> SplitResult | None:
+        """TAPEBACK_LLM_BASE_URL in its parts; None when it is no http(s) address. What urlsplit
+        says of one it cannot read quotes it, and a password may be in it."""
+        try:
+            address = urlsplit(self.llm_base_url.strip())
+            is_one = address.scheme in ("http", "https") and address.hostname and address.port != 0
+        except ValueError:
+            return None
+        return address if is_one else None
+
+    @property
+    def llm_endpoint_is_here(self) -> bool:
+        """Whether TAPEBACK_LLM_BASE_URL is an address of this machine."""
+        host = self.llm_address.hostname if self.llm_address else None
+        try:
+            return host == "localhost" or ipaddress.ip_address(host or "").is_loopback
+        except ValueError:
+            return False
 
 
 def get_settings() -> Settings:

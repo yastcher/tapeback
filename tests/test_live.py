@@ -205,6 +205,35 @@ def test_live_transcriber_start_stop_lifecycle(tmp_path, tmp_vault):
     assert live_md.exists()
 
 
+def test_a_recording_stopped_elsewhere_leaves_its_files_to_the_next_one(tmp_path, tmp_vault):
+    """One of the same name may have begun there while a piece was being transcribed."""
+    settings = Settings(vault_path=tmp_vault, live_min_chunk=0.01)
+    wavs = tmp_path / "mic.wav", tmp_path / "monitor.wav"
+    for wav in wavs:
+        create_mono_wav(wav, duration=0.5, sample_rate=48000)
+    next_draft = tmp_vault / "meetings" / "daily_live.md"
+    next_draft.parent.mkdir()
+    next_files = [next_draft, tmp_path / "chunk_mic.wav", tmp_path / "chunk_monitor.wav"]
+    model = mock_whisper_transcribe([(0.0, 0.5, "Test speech.")])
+    hears = model.transcribe.side_effect
+
+    def while_the_next_one_begins(*args, **kwargs):
+        for file in next_files:
+            file.write_text("the next one's")
+        return hears(*args, **kwargs)
+
+    model.transcribe.side_effect = while_the_next_one_begins
+    with patch("tapeback.transcriber.WhisperModel", return_value=model):
+        live = LiveTranscriber(
+            settings, "daily", *wavs, is_recording=lambda: not next_draft.exists()
+        )
+        live._process_chunk()
+        live._process_chunk()
+
+    assert model.transcribe.call_count == 1
+    assert [file.read_text() for file in next_files if file.exists()] == ["the next one's"] * 3
+
+
 def test_live_transcriber_no_crash_on_empty_audio(tmp_path, tmp_vault):
     """LiveTranscriber should not crash when WAV files don't exist yet."""
     settings = Settings(vault_path=tmp_vault, live_interval=1, live_min_chunk=0.01)
@@ -393,3 +422,24 @@ def test_the_live_note_reads_every_take_of_a_restarted_recorder_where_it_starts(
         ("You", 5.0),
         ("You", 10.0),
     ]
+
+
+def test_the_live_note_places_each_chunk_where_its_sound_was_heard(tmp_path, tmp_vault):
+    """Sound came to the microphone half a minute into the call, and again after a break."""
+    settings = Settings(
+        vault_path=tmp_vault, live_min_chunk=2.0, live_overlap=0.0, sample_rate=48000
+    )
+    mic, monitor = tmp_path / "mic.wav", tmp_path / "monitor.wav"
+    model = mock_whisper_transcribe([(0.0, 1.0, "Hello world.")])
+
+    with patch("tapeback.transcriber.WhisperModel", return_value=model):
+        live = LiveTranscriber(settings, "late-sound", mic, monitor)
+        create_mono_wav(mic, duration=3.0, sample_rate=48000)
+        live.follow({"mic": [Take(path=str(mic), pid=1, start=0.0, heard=[(0, 31.5)])]})
+        live._process_chunk()
+        create_mono_wav(mic, duration=6.0, sample_rate=48000)
+        again = [(0, 31.5), (3 * 96000, 50.0)]
+        live.follow({"mic": [Take(path=str(mic), pid=1, start=0.0, heard=again)]})
+        live._process_chunk()
+
+    assert [(s.speaker, s.start) for s in live._segments] == [("You", 31.5), ("You", 50.0)]

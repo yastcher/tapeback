@@ -5,14 +5,12 @@ provider is one row of PROVIDERS, which the test isolation reads too: a provider
 here is cut off from the suite's environment the moment it exists.
 """
 
-import ipaddress
 import os
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal
-from urllib.parse import urlsplit
 
 import click
 
@@ -76,11 +74,12 @@ LOCAL = "local"
 def endpoint_url(settings: Settings) -> str:
     """The endpoint's address, checked before any text is sent to it.
 
-    Refused: no address, no model, not http(s), or credentials in the URL, which belong
-    in TAPEBACK_LLM_API_KEY and would otherwise be echoed with the address. Plain http
-    to a host other than this machine goes ahead with a warning: the transcript crosses
-    the network unencrypted. Masking applies either way, since a forwarded port can make
-    even a loopback address remote.
+    Refused: no address, no model, not http(s), credentials in the URL, which belong in
+    TAPEBACK_LLM_API_KEY and would otherwise be echoed with the address, or a query: the
+    SDK puts the path of every request after it. Plain http to a host other than this
+    machine goes ahead with a warning: the transcript crosses the network unencrypted.
+    Masking applies either way, since a forwarded port can make even a loopback address
+    remote.
     """
     url = settings.llm_base_url.strip()
     if not url:
@@ -90,39 +89,31 @@ def endpoint_url(settings: Settings) -> str:
         )
     if not settings.llm_model:
         raise RuntimeError("TAPEBACK_LLM_MODEL is not set: the model the endpoint serves.")
-    parts = urlsplit(url)
-    if parts.scheme not in ("http", "https") or not parts.hostname:
+    parts = settings.llm_address
+    if parts is None:
         raise RuntimeError("TAPEBACK_LLM_BASE_URL is not an http(s) address.")
     if parts.username or parts.password:
         raise RuntimeError(
             f"TAPEBACK_LLM_BASE_URL for {parts.hostname} carries credentials; "
             "put the key in TAPEBACK_LLM_API_KEY."
         )
-    if parts.scheme == "http" and not _is_loopback(parts.hostname):
+    if parts.query:
+        raise RuntimeError(
+            f"TAPEBACK_LLM_BASE_URL for {parts.hostname} has a query, so no request would reach "
+            "the API; put a key in TAPEBACK_LLM_API_KEY."
+        )
+    if parts.scheme == "http" and not settings.llm_endpoint_is_here:
         click.echo(f"Warning: the transcript goes to {parts.hostname} over plain http.", err=True)
     return url
 
 
 def endpoint_address(settings: Settings) -> str:
     """host:port of the endpoint, for display: never its path, query or credentials."""
-    parts = urlsplit(settings.llm_base_url.strip())
-    if not parts.hostname:
+    parts = settings.llm_address
+    if parts is None or parts.hostname is None:
         return "no address"
     host = f"[{parts.hostname}]" if ":" in parts.hostname else parts.hostname
-    try:
-        port = parts.port
-    except ValueError:
-        port = None
-    return f"{host}:{port}" if port else host
-
-
-def _is_loopback(host: str) -> bool:
-    if host == "localhost":
-        return True
-    try:
-        return ipaddress.ip_address(host).is_loopback
-    except ValueError:
-        return False
+    return f"{host}:{parts.port}" if parts.port else host
 
 
 def api_key(provider: str, settings: Settings) -> str:

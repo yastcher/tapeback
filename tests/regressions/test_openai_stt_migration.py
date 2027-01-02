@@ -297,7 +297,9 @@ def test_recording_error_hides_vendor_detail_in_command_tray_and_log(
     recorder.stop.return_value = create_session_file(
         directory / "session.json", wav_dir=directory, rate=48000
     )
-    recorder.start.return_value = directory.name
+    recorder.start.return_value = recorder.stop.return_value
+    recorder.of.return_value = recorder
+    recorder.session_to_stop.return_value = recorder.stop.return_value
     recorder.is_recording.side_effect = [KeyboardInterrupt(), True]
     log_dir = directory.parent / "run-log"
     monkeypatch.setenv("TAPEBACK_RUN_LOG_DIR", str(log_dir))
@@ -305,8 +307,7 @@ def test_recording_error_hides_vendor_detail_in_command_tray_and_log(
         if entry == "tray":
             tray = pytest.importorskip("tapeback.tray")
             app = tray.TrayApp(Settings())
-            app._recorder = recorder
-            app._do_stop_and_process()
+            app._do_stop_and_process(tray._Shown(recorder))
             output = caplog.text
         else:
             args = ["start", "--no-live", directory.name] if entry == "start" else ["stop"]

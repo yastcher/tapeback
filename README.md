@@ -21,7 +21,7 @@ Works with any video call platform: Google Meet, Zoom, Teams, Telegram, Discord,
 - **Known voices by name**: a speaker whose voice matches a voice profile is named in the note, the other person of a one-on-one call can be named in advance (`--with Anna`), and your own side can carry your name instead of "You" ([details](#speaker-names))
 - **Stereo channel separation**: your mic (left) vs. others (right) for "You" attribution by default
 - **Says when the other side is not recorded**: while you record, it names a meeting app that plays to an output tapeback does not record, with the command that moves it ([details](#the-other-side-is-missing-from-the-note))
-- **Survives a recorder that dies**: a recorder that stops mid-meeting is restarted, and the note says where a channel was not recorded ([details](#a-recorder-stopped-during-the-meeting))
+- **Survives a recorder that dies, and says when one gets no sound**: the first is restarted, for the second the terminal names what helps, and the note says where a channel was not recorded ([details](#a-recorder-stopped-or-got-no-sound))
 - **Obsidian-native output**: Markdown with YAML frontmatter, wikilinks to audio files
 - **LLM summarization**: Anthropic, OpenAI, Groq, Gemini, DeepSeek, OpenRouter, Qwen (with automatic provider fallback), any OpenAI-compatible API, or a model on this machine (`TAPEBACK_LLM_PROVIDER=local`, no key needed). Choose a [template](#summary-templates); the summary stays in the meeting's language
 - **System tray**: start/stop recording from the tray icon, no terminal needed
@@ -153,6 +153,10 @@ tapeback tray
 
 Icon color shows the current state:
 **gray** = idle, **red** = recording, **orange** = processing.
+
+The tray shows and stops one recording: the one started from it, or one in progress when you
+ran it. It goes back to gray when that one is stopped in a terminal. A recording you start in a
+terminal later is not shown there: end it with `tapeback stop`.
 
 To autostart on login, create `~/.config/autostart/tapeback-tray.desktop`:
 
@@ -400,9 +404,9 @@ may keep what they receive, as with OpenRouter's above.
 
 The key comes from `TAPEBACK_LLM_API_KEY` only. This provider never falls back to the
 ones above, and they never fall back to it. Masking applies as with any provider. An
-address with credentials in it is refused, and plain `http` to another machine works
-but warns. `TAPEBACK_LLM_TIMEOUT` (600 s) bounds one answer. `tapeback status` shows
-the host and port, never the rest of the address.
+address with credentials or a query in it is refused, and plain `http` to another
+machine works but warns. `TAPEBACK_LLM_TIMEOUT` (600 s) bounds one answer.
+`tapeback status` shows the host and port, never the rest of the address.
 
 ### PII masking
 
@@ -443,6 +447,14 @@ speakers, yours, the one given with `--with` and the
 [known voices'](#speaker-names), are masked too. A later `tapeback summarize` knows only the
 names the note holds: if the one given with `--with` is not in it, run it with
 `TAPEBACK_OTHER_NAME=Anna`.
+
+**A stop elsewhere keeps to what the start was told.** The tray and another terminal have
+settings of their own, so these hold from where the recording started: `--no-summarize`,
+masking, a summary or a transcription on your machine, and the address of an OpenAI-compatible
+API. What either of the two masks is masked, and a stop set to something nearer, a model on your
+machine or no summary, keeps the meeting nearer. The terminal and `tapeback status` say what was
+held. Keys are not kept with a recording: which company writes the summary is up to the stop, and
+if your own API needs a key, run `tapeback summarize` where it is set.
 
 **Add the names yourself.** Whisper writes what people say, and what people say
 aloud in meetings is names, not email addresses — so on a typical transcript the
@@ -758,15 +770,17 @@ a transcript looks wrong and you need to know which configuration produced it, o
 run died and the terminal is long gone. Credentials are never recorded — the stored
 settings are an explicit allow-list. Disable with `TAPEBACK_RUN_LOG=false`.
 
-A recording that failed to process stays in `~/.local/state/tapeback/sessions/<name>/`,
-next to `monitor.log` and `mic.log`: what each `parecord` said while it recorded, a
-missing or busy device for one. A restarted recorder logs to `mic.1.log`, `mic.2.log`…
-To make its note after all, give the file named after `Audio saved:` to `tapeback process`, and
-`--with` again: the file does not keep the name.
+A recording that failed to process stays in `~/.local/state/tapeback/sessions/<name>/`
+until you delete it, next to `monitor.log` and `mic.log`: what each `parecord` said while it
+recorded, a missing or busy device for one. A restarted recorder logs to `mic.1.log`,
+`mic.2.log`… The next recording of the same name leaves it alone and records into `<name>_1/`.
+To make its note after all, give the file named after `Audio saved:` to `tapeback process`, with
+the options the recording was started with: the file keeps neither the name given with `--with`
+nor `--no-summarize`.
 If FFmpeg fails to merge the channels, the terminal and run record include its first
 error line when available, rather than just the exit code.
 
-### A recorder stopped during the meeting
+### A recorder stopped or got no sound
 
 Each channel is recorded by its own `parecord`. One that exits mid-meeting (the sound
 server restarted, the process was killed) is restarted after 1 s, then 2, 4… up to 30 s
@@ -777,18 +791,30 @@ Warning: the microphone recorder stopped at 10:12:05 (Stream error: Connection t
 The microphone is being recorded again from 10:12:08.
 ```
 
+The sound server can also give a running recorder nothing at all, not even silence. After
+10 s of that the terminal says so and names what may help. The recorder goes on running:
+another one would hear no more.
+
+```
+Warning: the microphone is not being recorded: no sound has come to its recorder since 10:12:05.
+  Restarting the sound server may help: systemctl --user restart pulseaudio
+  (every app loses sound for a moment; the recording goes on by itself)
+The microphone is being recorded again from 10:12:41.
+```
+
 A restarted recorder writes a new file next to the first (`mic.1.wav`). The note places
-every file where it was recorded, fills the stretch nothing recorded with silence, and
-says so above the transcript:
+what every recorder heard where it was said, fills the stretch nothing recorded with
+silence, and says so above the transcript:
 
 ```
 > [!warning] The microphone was not recorded from 00:12:05 to 00:12:08: its recorder stopped and was restarted.
+> [!warning] The microphone was not recorded from 00:12:05 to 00:12:41: no sound reached its recorder.
 ```
 
 Only a stop ends a recording: Ctrl+C, `tapeback stop` or the tray. When both recorders
-stop at once, both are restarted. The tray shows `restarting the microphone recorder`
+stop at once, both are restarted. The tray shows `the microphone is not being recorded`
 in its tooltip; a tray that finds a recording another process started leaves its
-recorders to that process.
+recorders to that process, and quitting it does not end a recording whose process runs.
 
 ### Transcription is suddenly very slow, and the GPU is not even hot
 

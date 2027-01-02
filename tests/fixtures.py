@@ -13,7 +13,7 @@ from functools import partial
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import numpy as np
 import pytest
@@ -27,7 +27,8 @@ from tapeback._llm import PROVIDERS
 from tapeback.recorder import Recorder
 from tapeback.settings import Settings
 from tests import fake_parecord as fake_parecord_module
-from tests.fake_parecord import process_state  # noqa: F401 -- tests import it from here
+from tests.fake_parecord import process_state
+from tests.simulated_call import Said, Seconds, SimulatedCall
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 # The project's .env, which isolate_settings_sources cuts off for every test: the e2e
@@ -289,13 +290,13 @@ def fake_audio(tmp_path):
 
 @pytest.fixture
 def fake_parecord(tmp_path, monkeypatch, fake_audio):
-    """A fake `parecord` on PATH and both sources pointed at it; returns a callable listing
-    the recorders started. What a test leaves recording is killed after it."""
+    """A fake `parecord`, and `pactl`, on PATH and both sources pointed at it; returns a callable
+    listing the recorders started. What a test leaves recording is killed after it."""
     bin_dir = tmp_path / "fake-bin"
     bin_dir.mkdir()
-    script = bin_dir / "parecord"
-    script.write_text(fake_parecord_module.SCRIPT)
-    script.chmod(0o755)
+    for name in ("parecord", "pactl"):
+        (bin_dir / name).write_text(fake_parecord_module.SCRIPTS[name])
+        (bin_dir / name).chmod(0o755)
     log = tmp_path / "parecord.log"
     monkeypatch.setenv("PATH", f"{bin_dir}:{os.environ['PATH']}")
     monkeypatch.setenv("FAKE_PARECORD_AUDIO", str(fake_audio))
@@ -304,7 +305,7 @@ def fake_parecord(tmp_path, monkeypatch, fake_audio):
     monkeypatch.setenv("TAPEBACK_MONITOR_SOURCE", "fake.monitor")
     monkeypatch.setenv("TAPEBACK_MIC_SOURCE", "fake.mic")
     yield partial(fake_parecord_module.read_calls, log)
-    fake_parecord_module.kill_leftovers(fake_parecord_module.read_calls(log))
+    fake_parecord_module.kill_leftovers(bin_dir / "parecord")
 
 
 @pytest.fixture
@@ -358,33 +359,34 @@ def ctrl_c_while_recording(ctrl_c):
 
 
 @pytest.fixture
-def recorder_dies(fake_audio, monkeypatch):
-    """`recorder_dies("fake.mic")`: in a 6 s meeting that channel's recorder dies after 2 s
-    and its restart records the last 2 s, while the other channel speaks in between.
-    Returns what the merged recording must hold, (mic, monitor), the gap silent."""
+def recorded(runner, vault_env, fake_audio, fake_parecord, cpu_only, monkeypatch):
+    """`recorded(said, seconds, lost={"mic": range(14)})`: that call, recorded by `tapeback
+    start` and ended with Ctrl+C (tests/simulated_call.py), and what came of it."""
+    for device in ("fake.mic", "fake.monitor"):
+        create_mono_wav_segments(fake_audio / f"{device}.wav", 48000, [(0, 0)])
 
-    def arrange(device: str) -> tuple[np.ndarray, np.ndarray]:
-        survivor = "fake.monitor" if device == "fake.mic" else "fake.mic"
-        create_mono_wav_segments(fake_audio / f"{survivor}.wav", 48000, [(2, 0), (2, 0.8), (2, 0)])
-        create_mono_wav_segments(fake_audio / f"{device}.wav", 48000, [(2, 0.8)])
-        create_mono_wav_segments(fake_audio / f"{device}.1.wav", 48000, [(2, 0.4)])
-        monkeypatch.setenv("FAKE_PARECORD_DIE", f"{device}.0")
-        dying = np.concatenate(
-            [
-                wav_samples(fake_audio / f"{device}.wav"),
-                np.zeros(2 * 48000, dtype=np.int16),
-                wav_samples(fake_audio / f"{device}.1.wav"),
-            ]
-        )
-        surviving = wav_samples(fake_audio / f"{survivor}.wav")
-        return (dying, surviving) if device == "fake.mic" else (surviving, dying)
+    def record(said: Said, seconds: int, **troubles: Seconds) -> SimulatedCall:
+        call = SimulatedCall(fake_parecord, said, seconds, **troubles)
+        call.plays(monkeypatch)
+        model = mock_whisper_by_channel(call.words("mic"), call.words("monitor"))
+        with patch("tapeback.transcriber.WhisperModel", return_value=model):
+            result = runner.invoke(cli_module.cli, call.START)
+        assert [process_state(it.pid) for it in fake_parecord()] == [None] * len(fake_parecord())
+        note = vault_env / "meetings" / f"{call.NAME}.md"
+        audio = vault_env / "attachments" / "audio" / f"{call.NAME}.wav"
+        call.stereo = wav_samples(audio).reshape(-1, 2) if audio.exists() else None
+        call.note = note.read_text() if note.exists() else ""
+        call.result, call.watch = result, call.said_meanwhile(result.output)
+        return call
 
-    return arrange
+    return record
 
 
 @pytest.fixture
-def recording_started(vault_env, fake_parecord):
-    """`recording_started(name)`: as `tapeback start`, unwatched; the dying ones gone."""
+def recording_started(vault_env, fake_parecord, monkeypatch):
+    """`recording_started(name)`: as `tapeback start`, unwatched; the dying ones gone. No time goes
+    by until the stop: what a test takes to load a model would be silence in the call."""
+    monkeypatch.setattr("tapeback.recorder._ticks", lambda: 1000.0)
 
     def begin(session_name: str, clock=None, **options) -> None:
         Recorder(clock=clock).start(Settings(vault_path=vault_env, **options), session_name)
@@ -918,16 +920,6 @@ def fake_llama_server(tmp_path, monkeypatch) -> FakeLlamaServer:
     return FakeLlamaServer(binary, model, log)
 
 
-def voice_signal(duration: float, sr: int, fundamental: float) -> np.ndarray:
-    """Generate a synthetic voice signal with harmonics."""
-    t = np.linspace(0, duration, int(duration * sr), dtype=np.float32)
-    return (
-        np.sin(2 * np.pi * fundamental * t)
-        + 0.5 * np.sin(2 * np.pi * fundamental * 2 * t)
-        + 0.25 * np.sin(2 * np.pi * fundamental * 3 * t)
-    ) * 10000
-
-
 # --- Session file helpers ---
 
 
@@ -935,7 +927,7 @@ def create_session_file(session_file, pids=(99998, 99999), wav_dir=None, **overr
     """Write a session.json of one recorder per channel, (monitor, mic), and kwargs."""
     wav_dir = wav_dir or Path("/run/user/1000/tapeback/test_session")
     data = {
-        "session_name": "test_session",
+        "session_name": wav_dir.name,
         "started_at": "2026-03-17T14:30:00",
         "clock": 1773757800.0,
         "owner": os.getpid(),

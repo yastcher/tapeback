@@ -120,6 +120,10 @@ def test_a_misconfigured_endpoint_skips_the_summary_and_says_why(tmp_vault, caps
         ("", "qwen", "TAPEBACK_LLM_BASE_URL is not set"),
         ("http://127.0.0.1:8080/v1", "", "TAPEBACK_LLM_MODEL is not set"),
         ("127.0.0.1:8080/v1", "qwen", r"not an http\(s\) address"),
+        ("ftp://127.0.0.1:8080/v1", "qwen", r"not an http\(s\) address"),
+        ("http://127.0.0.1:0/v1", "qwen", r"not an http\(s\) address"),
+        # The client's own word on it was "Invalid port: 'hunter2'".
+        ("https://user:hunter2/1@mine/v1", "qwen", r"^TAPEBACK_LLM_BASE_URL is not an http\(s\) "),
     ],
 )
 def test_an_incomplete_endpoint_is_refused(tmp_vault, url, model, error):
@@ -129,8 +133,11 @@ def test_an_incomplete_endpoint_is_refused(tmp_vault, url, model, error):
         endpoint_url(settings)
 
 
-def test_credentials_in_the_address_are_refused_without_echoing_them(tmp_vault):
-    settings = _settings(tmp_vault, "https://user:hunter2@llm.example.com/v1")
+@pytest.mark.parametrize(
+    "address", ["user:hunter2@llm.example.com/v1", "llm.example.com/v1?key=hunter2"]
+)
+def test_credentials_in_the_address_are_refused_without_echoing_them(tmp_vault, address):
+    settings = _settings(tmp_vault, f"https://{address}")
 
     with pytest.raises(RuntimeError) as refused:
         endpoint_url(settings)

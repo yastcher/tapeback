@@ -8,11 +8,12 @@ in [`docs/adr/`](adr/README.md).
 
 ## Recording
 
-- **Session**: one recording. Its directory, `~/.local/state/tapeback/sessions/<name>/`, holds
-  `monitor.wav`, `mic.wav`, the merged `stereo.wav` and each recorder's log; `session.json`
-  in the state directory names the session in progress. The name is the start time in
-  `TAPEBACK_TIMEZONE`, or the one given to `tapeback start`/`process`. A session is removed
-  once processed and kept when processing fails (ADR-008).
+- **Session**: one recording. Its directory, `~/.local/state/tapeback/sessions/<name>/`, or
+  `<name>_1/` beside one still kept, holds `monitor.wav`, `mic.wav`, the merged `stereo.wav`
+  and each recorder's log; `session.json` in the state directory names the session in
+  progress. The name is the start time in `TAPEBACK_TIMEZONE`, or the one given to
+  `tapeback start`/`process`. A session is removed once processed and kept when processing
+  fails (ADR-008).
 - **Channel**: one side of a session. **mic** is the user's microphone, left in the
   stereo file, labelled **You**. **monitor** is the system audio, the other participants,
   right in the stereo file.

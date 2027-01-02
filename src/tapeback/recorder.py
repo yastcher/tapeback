@@ -1,3 +1,5 @@
+import contextlib
+import copy
 import datetime
 import json
 import os
@@ -8,10 +10,12 @@ import subprocess
 import time
 from collections.abc import Callable
 from pathlib import Path
+from typing import Self
 from zoneinfo import ZoneInfo
 
 from tapeback import _session, const
 from tapeback._session import SessionData
+from tapeback._told import at_the_start
 from tapeback.settings import Settings
 
 
@@ -28,11 +32,11 @@ class ProcessingFailed(RuntimeError):
 
 
 class RecordingTooShort(RuntimeError):
-    """Neither channel holds a second of audio: a stop came that soon."""
+    """Neither channel holds a second of audio: a stop came that soon, or no sound did."""
 
     def __init__(self, directory: Path) -> None:
         super().__init__(
-            "The recording is shorter than a second: nothing to transcribe. "
+            "Less than a second of sound was recorded: nothing to transcribe. "
             f"Its audio stays in {directory}."
         )
 
@@ -110,6 +114,18 @@ def session_dir(settings: Settings, session_name: str) -> Path:
     not have a side effect."""
     validate_session_name(session_name)
     return session_root(settings) / session_name
+
+
+def _new_session_dir(settings: Settings, session_name: str) -> Path:
+    """A directory for this session alone, numbered when an earlier one of that name has left
+    its audio: no note was made of it, so it may be all there is of that call (ADR-022)."""
+    directory = first = session_dir(settings, session_name)
+    again = 0
+    while directory.exists():
+        again += 1
+        directory = first.with_name(f"{session_name}_{again}")
+    ensure_private_dir(directory)
+    return directory
 
 
 def validate_session_name(session_name: str) -> None:
@@ -239,6 +255,22 @@ def _utc_now() -> datetime.datetime:
     return datetime.datetime.now(datetime.UTC)
 
 
+# On Linux neither a sleep of the machine nor a clock set by hand moves it.
+_ticks = time.monotonic
+
+
+def _ended_at(take: _session.Take, session: SessionData, second: float, epoch: float) -> float:
+    """When the recorder of a take found dead at the stop ended, with the Ctrl+C that asked for
+    it or the day before: counted back from the stop, which came at `second` and `epoch`, on from
+    the start, and by its sound. Each can be wrong alone (the spec of 2026-12-31)."""
+    try:
+        written = Path(take["path"]).stat().st_mtime
+    except OSError:
+        return take["start"]
+    by_sound = _session.heard_until(take, session["rate"])
+    return sorted((second - (epoch - written), written - session["clock"], by_sound))[1]
+
+
 class Recorder:
     def __init__(
         self,
@@ -248,29 +280,38 @@ class Recorder:
         self._state_dir = state_dir or default_state_dir()
         self._session_file = self._state_dir / const.FILE_SESSION
         self._lock_file = self._state_dir / _session.LOCK_FILE
-        # The current instant: names a session and times its takes; a test sets it.
+        # The current instant: names a session; a test sets it, and its ticks with it.
         self._clock = clock or _utc_now
+        self._ticks = self.now if clock else _ticks
+        self._only: str | None = None
+
+    def of(self, session: SessionData) -> Self:
+        """This recorder for one recording and no other. Whoever started one goes on asking after
+        it was stopped elsewhere, and by then the next may be in progress (ADR-022)."""
+        one = copy.copy(self)
+        one._only = session["started_at"]
+        return one
 
     @property
     def session_file(self) -> Path:
         return self._session_file
 
     def now(self) -> float:
-        """Epoch seconds by this recorder's clock, the one its takes are timed by."""
+        """Epoch seconds: what the person's clock shows."""
         return self._clock().timestamp()
 
-    def start(self, settings: Settings, session_name: str | None = None) -> str:
+    def ticks(self) -> float:
+        """What the seconds of a recording are counted by, in any process of this machine."""
+        return self._ticks()
+
+    def start(self, settings: Settings, session_name: str | None = None) -> SessionData:
         """Start two parecord subprocesses for monitor and mic recording.
 
         Creates a private session directory (see `session_root`) holding monitor.wav
         and mic.wav, and the takes of recorders restarted later.
-        Saves state to session.json. Returns session_name.
+        Saves the session to session.json and returns it.
         """
-        if self.is_recording():
-            raise RuntimeError(
-                "Recording already in progress. Run 'tapeback stop' to finish it first."
-            )
-
+        self._refuse_while_recording()
         if not shutil.which("parecord"):
             raise RuntimeError("parecord not found. Install: sudo apt install pulseaudio-utils")
 
@@ -283,34 +324,45 @@ class Recorder:
         else:
             validate_session_name(session_name)
 
-        directory = session_dir(settings, session_name)
-        ensure_private_dir(directory)
-
         devices: dict[_session.Channel, str] = {"monitor": monitor_source, "mic": mic_source}
         self._state_dir.mkdir(parents=True, exist_ok=True)
-        with _session.interrupts_held():
-            takes: dict[_session.Channel, list[_session.Take]] = {}
-            for channel in _session.CHANNELS:
-                wav = _session.take_path(directory, channel, 0)
-                pid = _session.spawn_take(settings.sample_rate, devices[channel], wav)
-                takes[channel] = [{"path": str(wav), "pid": pid, "start": 0.0}]
-            session: SessionData = {
-                "session_name": session_name,
-                "started_at": started.isoformat(),
-                "clock": instant.timestamp(),
-                "owner": os.getpid(),
-                "rate": settings.sample_rate,
-                "devices": devices,
-                "takes": takes,
-                "your_name": settings.your_name,
-                "other_name": settings.other_name,
-            }
-            if not settings.diarize or settings.diarize_mic:
-                session.update(diarize=settings.diarize, diarize_mic=settings.diarize_mic)
-            with _session.locked(self._lock_file):
+        session: SessionData | None = None
+        try:
+            with _session.interrupts_held(), _session.locked(self._lock_file):
+                # Another one may have started while this one looked for the devices.
+                self._refuse_while_recording()
+                directory = _new_session_dir(settings, session_name)
+                ticks = self.ticks()
+                takes: dict[_session.Channel, list[_session.Take]] = {}
+                for channel in _session.CHANNELS:
+                    wav = _session.take_path(directory, channel, 0)
+                    pid = _session.spawn_take(settings.sample_rate, devices[channel], wav)
+                    born = _session.born(pid)
+                    takes[channel] = [{"path": str(wav), "pid": pid, "born": born, "start": 0.0}]
+                session = {
+                    "session_name": session_name,
+                    "started_at": started.isoformat(),
+                    "clock": instant.timestamp(),
+                    "ticks": ticks,
+                    "owner": os.getpid(),
+                    "rate": settings.sample_rate,
+                    "devices": devices,
+                    "takes": takes,
+                    **at_the_start(settings),
+                }
                 _session.write_session(self._session_file, session)
+        except KeyboardInterrupt:
+            if session is not None:  # held until now: its recorders run, and nobody will watch them
+                self.of(session).stop()
+            raise
 
-        return session_name
+        return session
+
+    def _refuse_while_recording(self) -> None:
+        if self.is_recording():
+            raise RuntimeError(
+                "Recording already in progress. Run 'tapeback stop' to finish it first."
+            )
 
     def stop(self) -> SessionData:
         """Claim the session, stop its recorders (SIGTERM, then SIGKILL after 5 s) and
@@ -319,20 +371,15 @@ class Recorder:
         Returns the session it stopped. Raises NoActiveRecording when there is no
         session or another stop has claimed it.
         """
-        # Checked before the lock too: the lock file needs the state directory.
-        if not self._session_file.exists():
-            raise NoActiveRecording("No recording in progress.")
+        self.session_to_stop()  # before the lock too: its file needs the state directory
         with _session.locked(self._lock_file):
-            session = _session.read_session(self._session_file)
-            if session is None:
-                raise NoActiveRecording("No recording in progress.")
-            if _session.claimed(session):
-                raise NoActiveRecording("The recording is already being stopped.")
+            session = self.session_to_stop()
             session["stopping"] = os.getpid()
             _session.write_session(self._session_file, session)
 
+        stopped, epoch = self.ticks(), time.time()
         recorders = [take for channel in session["takes"].values() for take in channel]
-        live = [r["pid"] for r in recorders if _session.records_into(r["pid"], r["path"])]
+        live = [recorder["pid"] for recorder in recorders if _session.recorder_runs(recorder)]
         for pid in live:
             _session.terminate_process(pid)
         _session.wait_and_kill(live)
@@ -345,14 +392,31 @@ class Recorder:
             if _session.read_session(self._session_file) == session:
                 self._session_file.unlink()
 
+        if "ticks" in session:
+            second = stopped - session["ticks"]
+            lasts = [row[-1] for row in session["takes"].values() if "ended" not in row[-1]]
+            for last in lasts:
+                alive = last["pid"] in live
+                last["until"] = second if alive else _ended_at(last, session, second, epoch)
+            session["stopped"] = max((last["until"] for last in lasts), default=second)
+        return session
+
+    def session_to_stop(self) -> SessionData:
+        """The session a stop would claim now. Raises NoActiveRecording when there is none or
+        another stop has claimed it."""
+        session = self._read()
+        if session is None:
+            raise NoActiveRecording("No recording in progress.")
+        if _session.claimed(session):
+            raise NoActiveRecording("The recording is already being stopped.")
         return session
 
     def restart(self, channel: _session.Channel) -> _session.Take | None:
         """Start a new recorder for `channel`, recording into its next take; None once a
         stop has claimed the session (ADR-022). Raises OSError when it cannot start."""
         with _session.interrupts_held(), _session.locked(self._lock_file):
-            session = _session.read_session(self._session_file)
-            if session is None or _session.claimed(session):
+            session = self.get_session_info()
+            if session is None:
                 return None
             takes = session["takes"][channel]
             directory = Path(takes[0]["path"]).parent
@@ -361,19 +425,31 @@ class Recorder:
             take: _session.Take = {
                 "path": str(wav),
                 "pid": pid,
-                "start": self.now() - session["clock"],
+                "born": _session.born(pid),
+                "start": self.ticks() - session["ticks"],
             }
             takes.append(take)
             _session.write_session(self._session_file, session)
         return take
 
-    def mark_ended(self, channel: _session.Channel) -> None:
-        """Note that the channel's last take died before the stop (ADR-022)."""
-        with _session.locked(self._lock_file):
-            session = _session.read_session(self._session_file)
-            if session is None or _session.claimed(session):
+    def note_take(
+        self,
+        channel: _session.Channel,
+        *,
+        heard: _session.Heard | None = None,
+        ended: float | None = None,
+    ) -> None:
+        """Note when the sound of the channel's last take was heard, or when its recorder
+        died (ADR-022). A full disk keeps the note poorer, never the recording."""
+        with contextlib.suppress(OSError), _session.locked(self._lock_file):
+            session = self.get_session_info()
+            if session is None:
                 return
-            session["takes"][channel][-1]["ended"] = True
+            take = session["takes"][channel][-1]
+            if heard is not None:
+                take["heard"] = heard
+            if ended is not None:
+                take["ended"] = ended
             _session.write_session(self._session_file, session)
 
     def is_recording(self) -> bool:
@@ -383,7 +459,17 @@ class Recorder:
 
     def get_session_info(self) -> SessionData | None:
         """The session in progress, or None."""
-        session = _session.read_session(self._session_file)
+        session = self._read()
         if session is None or _session.claimed(session):
             return None
         return session
+
+    def is_unfinished(self) -> bool:
+        """Whether its session is still there, claimed or not, for a stop to make the note of."""
+        return self._read() is not None
+
+    def _read(self) -> SessionData | None:
+        session = _session.read_session(self._session_file)
+        if session is None or self._only in (None, session["started_at"]):
+            return session
+        return None

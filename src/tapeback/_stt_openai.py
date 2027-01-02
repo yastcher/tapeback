@@ -8,7 +8,6 @@ audio to OpenAI — see README privacy notes. Requires `tapeback[stt]` (or
 
 from __future__ import annotations
 
-import os
 import sys
 import tempfile
 from collections.abc import Callable
@@ -63,17 +62,8 @@ def _public_info(info: dict[str, Any]) -> dict[str, str | float | bool]:
 
 
 def _resolve_api_key(settings: Settings) -> str:
-    """Resolve remote STT key: TAPEBACK_STT_API_KEY, else OPENAI_API_KEY, else LLM key."""
-    key = settings.stt_api_key.get_secret_value()
-    if key:
+    if key := settings.speech_key():
         return key
-    key = os.environ.get("OPENAI_API_KEY", "")
-    if key:
-        return key
-    if settings.llm_provider == "openai":
-        key = settings.llm_api_key.get_secret_value()
-        if key:
-            return key
     raise RuntimeError(
         "OpenAI transcription requires TAPEBACK_STT_API_KEY "
         "(or OPENAI_API_KEY, or TAPEBACK_LLM_API_KEY with TAPEBACK_LLM_PROVIDER=openai)."

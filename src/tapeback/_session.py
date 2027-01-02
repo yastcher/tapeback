@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Literal, NotRequired, TypedDict
 
 from tapeback import const
+from tapeback._told import Told
 
 # Held while a session is written or claimed, so a stop never races another writer.
 LOCK_FILE = "session.lock"
@@ -23,42 +24,57 @@ LOCK_FILE = "session.lock"
 # spec of 2026-12-09, "Alignment measured").
 _LATENCY_MSEC = 100
 
+# What a recorder's file holds before any sound comes.
+_WAV_HEADER_BYTES = 44
+
 Channel = Literal["monitor", "mic"]
 CHANNELS: tuple[Channel, ...] = ("monitor", "mic")
 _FIRST_TAKE = {"monitor": const.FILE_MONITOR, "mic": const.FILE_MIC}
 
 
+# From which bytes on a take's sound goes without a break, and when each of them was heard.
+type Heard = list[tuple[int, float]]
+
+
 class Take(TypedDict):
     """One recorder's run: a channel gets a new take each time its recorder is
-    restarted (ADR-022)."""
+    restarted (ADR-022). Its times are in seconds after the session's `ticks`."""
 
     path: str
     pid: int
-    # Seconds after the session's `clock`, read when the recorder was spawned.
+    # `born(pid)` as it was spawned. An older tapeback wrote none.
+    born: NotRequired[str | None]
+    # When the recorder was spawned.
     start: float
-    # Set when the watch saw its recorder die: it did not run until the stop.
-    ended: NotRequired[bool]
+    # Noted by the watch as sound comes.
+    heard: NotRequired[Heard]
+    # When the watch saw its recorder die. An older tapeback wrote True.
+    ended: NotRequired[float]
+    # Until when the recorder of a channel's last take ran: the stop says.
+    until: NotRequired[float]
 
 
-class SessionData(TypedDict):
+class SessionData(Told):
     session_name: str
+    # To the microsecond: tells this recording from the next one, which may have its name and its
+    # directory.
     started_at: str
     # Epoch seconds when the first recorders were spawned.
     clock: float
+    # That moment by `Recorder.ticks`, which stands still while the machine sleeps. An older
+    # tapeback wrote none.
+    ticks: NotRequired[float]
     # The process that started the recording; only it restarts recorders.
     owner: int
     # What a restarted recorder records, as resolved at start: the rate and each source.
     rate: int
     devices: dict[Channel, str]
     takes: dict[Channel, list[Take]]
-    diarize: NotRequired[bool]  # old sessions use the settings at stop
-    diarize_mic: NotRequired[bool]  # remember the opt-in across processes
-    # Who is on each side, nobody named included: a stop from another terminal has names of
-    # its own. An old session holds none.
-    your_name: NotRequired[str]
-    other_name: NotRequired[str]
     # The pid of the stop that claimed the session; a dead one's claim is void.
     stopping: NotRequired[int]
+    # When the recording ended, in seconds after `ticks`: with that stop, or before it with the
+    # last recorder.
+    stopped: NotRequired[float]
 
 
 def read_session(session_file: Path) -> SessionData | None:
@@ -95,6 +111,28 @@ def take_path(directory: Path, channel: Channel, index: int) -> Path:
 def directory(session: SessionData) -> Path:
     """The session's directory, where its takes and everything made of them are."""
     return Path(session["takes"]["monitor"][0]["path"]).parent
+
+
+def sound_bytes(take: Take) -> int:
+    try:
+        return max(0, Path(take["path"]).stat().st_size - _WAV_HEADER_BYTES)
+    except OSError:
+        return 0
+
+
+def heard(take: Take) -> Heard:
+    """A take nobody has noted it of is heard from its start."""
+    return take.get("heard") or [(0, take["start"])]
+
+
+def heard_at(marks: Heard, byte: int, bytes_per_second: int) -> float:
+    """When this byte of a take's sound was heard."""
+    before, second = next(mark for mark in reversed(marks) if mark[0] <= byte)
+    return second + (byte - before) / bytes_per_second
+
+
+def heard_until(take: Take, rate: int) -> float:
+    return heard_at(heard(take), sound_bytes(take), rate * const.BYTES_PER_SAMPLE)
 
 
 def log_path(wav: str | Path) -> Path:
@@ -144,7 +182,7 @@ def process_running(pid: int) -> bool:
     """
     try:
         os.kill(pid, 0)
-    except ProcessLookupError:
+    except (ProcessLookupError, PermissionError):  # gone, or its pid is another user's by now
         return False
     if not is_zombie(pid):
         return True
@@ -162,14 +200,26 @@ def reap(pid: int, flags: int) -> None:
 
 
 def is_zombie(pid: int) -> bool:
-    """An exited process another parent has not reaped yet. Reads /proc: Linux only,
-    as tapeback is."""
+    """An exited process another parent has not reaped yet."""
+    return _stat(pid)[:1] == ["Z"]
+
+
+def born(pid: int) -> str | None:
+    """When a process was started, by the kernel; None once it has exited. With its pid it names
+    that process and no other, whatever program it runs."""
+    fields = _stat(pid)
+    return fields[22 - 3] if fields and fields[0] != "Z" else None
+
+
+def _stat(pid: int) -> list[str]:
+    """What proc_pid_stat(5) says of a process, from field 3 on: its state. Nothing when there is
+    no such process. Linux only, as tapeback is."""
     try:
-        stat_line = Path(f"/proc/{pid}/stat").read_text()
+        stat_line = Path(f"/proc/{pid}/stat").read_bytes()
     except OSError:
-        return False
-    # The state follows the command name, which is parenthesised and may hold spaces.
-    return stat_line.rsplit(")", 1)[1].split()[0] == "Z"
+        return []
+    # Its name comes before, in brackets: it may hold spaces, and be cut short inside a letter.
+    return stat_line.rsplit(b")", 1)[1].decode().split()
 
 
 def spawn_recorder(command: list[str], log: Path) -> int:
@@ -217,14 +267,18 @@ def write_session(session_file: Path, session: SessionData) -> None:
     os.replace(partial, session_file)
 
 
-def records_into(pid: int, wav: str) -> bool:
-    """Whether `pid` is still the recorder writing `wav`: a session can outlive its
-    recorders by days (ADR-022), and the pid they left may be another program's by then."""
+def recorder_runs(take: Take) -> bool:
+    """Whether the recorder of a take still runs: a session can outlive it by days (ADR-022), and
+    its pid may be another program's by then. Its command line does not tell: for a moment it is
+    that of whoever spawned it, and then none until parecord is loaded."""
+    if "born" in take:
+        now = born(take["pid"])
+        return now is not None and now == take["born"]
     try:
-        argv = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
+        argv = Path(f"/proc/{take['pid']}/cmdline").read_bytes().split(b"\0")
     except OSError:
         return False
-    return os.fsencode(wav) in argv
+    return os.fsencode(take["path"]) in argv
 
 
 def claimed(session: SessionData) -> bool:

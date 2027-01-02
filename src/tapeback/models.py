@@ -2,6 +2,7 @@
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from typing import Literal
 
 
 @dataclass
@@ -64,15 +65,19 @@ class VoiceProfile:
     samples: tuple[VoiceSample, ...]
 
 
+# Why nothing was recorded: the recorder died, and another took over or none could; or it
+# ran, and no sound came to it (ADR-022).
+GapCause = Literal["restarted", "not restarted", "no sound"]
+
+
 @dataclass(frozen=True)
 class Gap:
-    """A stretch of a channel nothing recorded: its recorder died, and either a restarted
-    one took over or none could (ADR-022). Seconds from the start of the recording."""
+    """A stretch of a channel nothing recorded. Seconds from the start of the recording."""
 
     channel: str
     start: float
     end: float
-    restarted: bool
+    cause: GapCause
 
 
 @dataclass

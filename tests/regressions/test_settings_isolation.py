@@ -1,8 +1,12 @@
 """Regression tests for test-suite isolation from the developer's configuration."""
 
 import os
+import shutil
+import subprocess
 import tempfile
 from pathlib import Path
+
+import pytest
 
 from tapeback._llm import provider_chain
 from tapeback._resume import default_resume_dir
@@ -92,3 +96,13 @@ def test_code_that_stops_reading_xdg_still_writes_inside_the_suite(monkeypatch):
     assert default_run_log_dir().is_relative_to(suite)
     assert Recorder().session_file.is_relative_to(suite)
     assert Settings().vault_path.is_relative_to(suite)
+
+
+@pytest.mark.parametrize("program", ["parecord", "pactl"])
+def test_no_test_reaches_the_developers_sound_server(program):
+    """A failed test of the tray left its worker looking for the devices. By then the test's own
+    `parecord` was off PATH, and the real one went on listening for half an hour."""
+    found = shutil.which(program)
+
+    assert found == str(Path(__file__).parents[1] / "no_sound_server" / program)
+    assert subprocess.run([found], capture_output=True, check=False).returncode == 1
