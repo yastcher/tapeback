@@ -16,7 +16,21 @@ from tests.fixtures import requires_dbus_next
 
 pytestmark = requires_dbus_next
 
-from tapeback.tray import TrayState, build_menu_items  # noqa: E402
+from tapeback.tray import TrayState, _Shown, build_menu_items  # noqa: E402
+
+
+def _showing(tray_app, stopping: MagicMock | None = None):
+    """What the tray shows: a recording, and the worker that is at its Stop."""
+    tray_app._shown = _Shown(MagicMock(), stopping=stopping)
+    return tray_app._shown
+
+
+def _turning_loop(tray_app) -> MagicMock:
+    """The tray's loop, which gets to what a worker hands it at once."""
+    tray_app._loop = MagicMock()
+    tray_app._loop.call_soon_threadsafe.side_effect = lambda then, *args: then(*args)
+    return tray_app._loop
+
 
 # --- Menu layout (pure function) ---
 
@@ -78,14 +92,12 @@ def test_tooltip_text_idle(tray_app):
 
 
 def test_tooltip_text_processing(tray_app):
-    tray_app._state = TrayState.PROCESSING
+    _showing(tray_app, stopping=MagicMock())
     assert tray_app._tooltip_text() == "Processing..."
 
 
 def test_tooltip_text_recording_includes_session(tray_app):
-    tray_app._state = TrayState.RECORDING
-    tray_app._recording = MagicMock()
-    tray_app._recording.get_session_info.return_value = {"session_name": "test-meeting"}
+    tray_app._shown = _Shown(MagicMock(), name="test-meeting")
     assert tray_app._tooltip_text() == "Recording (test-meeting)"
 
 
@@ -97,7 +109,7 @@ def test_the_tooltip_names_each_recording_the_tray_begins(tray_app, fake_parecor
 
     for name in ("2026-10-06_10-30-00", "2026-10-06_11-00-00"):
         tray_app._on_start()
-        tray_app._starting.join()
+        tray_app._shown.begun()
         tray_app._poll_recorders()
         tray_app._sni.set_tooltip.assert_called_with("tapeback", f"Recording ({name})")
 
@@ -115,60 +127,61 @@ def test_on_start_spawns_thread_when_idle(tray_app):
     mock_thread.assert_called_once()
     mock_thread.return_value.start.assert_called_once()
     assert tray_app._state == TrayState.RECORDING
+    tray_app._sni.set_icon.assert_called_once_with("media-record-symbolic")
 
 
 def test_on_start_ignored_when_recording(tray_app):
-    tray_app._state = TrayState.RECORDING
+    _showing(tray_app)
     with patch("tapeback.tray.threading.Thread") as mock_thread:
         tray_app._on_start()
     mock_thread.assert_not_called()
 
 
 def test_on_start_ignored_when_processing(tray_app):
-    tray_app._state = TrayState.PROCESSING
+    _showing(tray_app, stopping=MagicMock())
     with patch("tapeback.tray.threading.Thread") as mock_thread:
         tray_app._on_start()
     mock_thread.assert_not_called()
 
 
 def test_do_start_success(tray_app):
-    tray_app._state = TrayState.RECORDING
+    tray_app._shown = _Shown()
     tray_app._recorder.start.return_value = {"session_name": "2026-05-21_10-00-00"}
     # detect_devices probes pactl on the host; mock it so the test is hermetic
     # (CI runners and minimal containers don't ship pulseaudio-utils).
     with patch("tapeback.tray.detect_devices"):
-        tray_app._do_start()
+        tray_app._do_start(tray_app._shown)
     tray_app._recorder.start.assert_called_once_with(tray_app._settings)
+    assert tray_app._shown.recorder is tray_app._recorder.of.return_value
     assert tray_app._state == TrayState.RECORDING
 
 
 def test_do_start_failure_resets_to_idle_via_threadsafe(tray_app):
-    """Failed _do_start schedules an IDLE state update on the loop."""
-    tray_app._state = TrayState.RECORDING
-    tray_app._loop = MagicMock()  # pretend an asyncio loop is running
+    """Failed _do_start schedules the return to IDLE on the loop."""
+    tray_app._shown = _Shown()
+    loop = _turning_loop(tray_app)
     tray_app._recorder.start.side_effect = RuntimeError("parecord not found")
     with patch("tapeback.tray.detect_devices"):
-        tray_app._do_start()
-    tray_app._loop.call_soon_threadsafe.assert_called_once()
-    args = tray_app._loop.call_soon_threadsafe.call_args.args
-    assert args[1] == TrayState.IDLE
+        tray_app._do_start(tray_app._shown)
+    loop.call_soon_threadsafe.assert_called_once()
+    assert tray_app._state == TrayState.IDLE
 
 
 # --- Stop recording ---
 
 
 def test_on_stop_spawns_thread_when_recording(tray_app):
-    tray_app._state = TrayState.RECORDING
+    _showing(tray_app)
     with patch("tapeback.tray.threading.Thread") as mock_thread:
         tray_app._on_stop()
     mock_thread.assert_called_once()
     assert tray_app._state == TrayState.PROCESSING
+    tray_app._sni.set_icon.assert_called_once_with("process-working-symbolic")
 
 
 def test_a_second_click_while_the_recording_is_starting_leaves_it_shown(tray_app, fake_parecord):
     """A double click on the icon: the tray went idle, and the microphone was recorded on."""
     tray_app._recorder = Recorder()
-    tray_app._recording = MagicMock()  # an earlier one
     workers: list[threading.Thread] = []
 
     with patch("threading.Thread.start", lambda worker: workers.append(worker)):
@@ -182,13 +195,20 @@ def test_a_second_click_while_the_recording_is_starting_leaves_it_shown(tray_app
     assert tray_app._state == TrayState.RECORDING
 
 
-@pytest.mark.parametrize("state", [TrayState.IDLE, TrayState.PROCESSING])
-def test_on_stop_ignored_when_not_recording(tray_app, state):
-    tray_app._state = state
+def test_on_stop_ignored_when_idle(tray_app):
     with patch("tapeback.tray.threading.Thread") as mock_thread:
         tray_app._on_stop()
     mock_thread.assert_not_called()
-    assert tray_app._state == state
+    assert tray_app._state == TrayState.IDLE
+
+
+@pytest.mark.parametrize("click", ["_on_stop", "_on_activate"])
+def test_a_second_stop_ignored_when_processing(tray_app, click):
+    _showing(tray_app, stopping=MagicMock())
+    with patch("tapeback.tray.threading.Thread") as mock_thread:
+        getattr(tray_app, click)()
+    mock_thread.assert_not_called()
+    assert tray_app._state == TrayState.PROCESSING
 
 
 def test_a_stop_while_the_recording_is_starting_ends_it(tray_app, fake_parecord, monkeypatch):
@@ -204,24 +224,22 @@ def test_a_stop_while_the_recording_is_starting_ends_it(tray_app, fake_parecord,
         tray_app._on_stop()
         assert ended.wait(WAIT_SECONDS)
 
-    assert tray_app._recording is not None
+    assert tray_app._shown.recorder is not None
     assert not tray_app._recorder.is_recording()
 
 
 def test_a_stop_of_a_recording_that_could_not_start_returns_to_idle(tray_app):
-    tray_app._loop = MagicMock()
+    tray_app._shown = _Shown(stopping=MagicMock())
+    loop = _turning_loop(tray_app)
     with patch("tapeback.tray.stop_and_process") as stops:
-        tray_app._do_stop_and_process()
+        tray_app._do_stop_and_process(tray_app._shown)
     stops.assert_not_called()
-    tray_app._loop.call_soon_threadsafe.assert_called_once_with(
-        tray_app._update_state, TrayState.IDLE
-    )
+    loop.call_soon_threadsafe.assert_called_once()
+    assert tray_app._state == TrayState.IDLE
 
 
 def test_a_recording_that_is_being_processed_is_not_taken_for_one_stopped_elsewhere(tray_app):
-    tray_app._state = TrayState.PROCESSING
-    tray_app._recording = MagicMock()
-    tray_app._recording.is_unfinished.return_value = False
+    _showing(tray_app, stopping=MagicMock()).recorder.is_unfinished.return_value = False
 
     tray_app._poll_recorders()
 
@@ -229,14 +247,11 @@ def test_a_recording_that_is_being_processed_is_not_taken_for_one_stopped_elsewh
 
 
 def test_do_stop_and_process_success_returns_to_idle(tray_app):
-    tray_app._state = TrayState.PROCESSING
-    tray_app._recording = MagicMock()
-    tray_app._loop = MagicMock()
+    shown, loop = _showing(tray_app, stopping=MagicMock()), _turning_loop(tray_app)
     with patch("tapeback.tray.stop_and_process", return_value=Path("/vault/meetings/x.md")):
-        tray_app._do_stop_and_process()
-    tray_app._loop.call_soon_threadsafe.assert_called_once()
-    args = tray_app._loop.call_soon_threadsafe.call_args.args
-    assert args[1] == TrayState.IDLE
+        tray_app._do_stop_and_process(shown)
+    loop.call_soon_threadsafe.assert_called_once()
+    assert tray_app._state == TrayState.IDLE
 
 
 @pytest.mark.parametrize(
@@ -244,9 +259,8 @@ def test_do_stop_and_process_success_returns_to_idle(tray_app):
     [NoActiveRecording("No recording in progress."), RecordingTooShort(Path("/sessions/daily"))],
 )
 def test_a_stop_with_nothing_to_note_says_so_in_a_line(tray_app, caplog, nothing_to_note):
-    tray_app._recording = MagicMock()
     with patch("tapeback.tray.stop_and_process", side_effect=nothing_to_note):
-        tray_app._do_stop_and_process()
+        tray_app._do_stop_and_process(_showing(tray_app, stopping=MagicMock()))
 
     (line,) = caplog.records
     assert (line.levelname, line.getMessage()) == ("WARNING", str(nothing_to_note))
@@ -254,14 +268,11 @@ def test_a_stop_with_nothing_to_note_says_so_in_a_line(tray_app, caplog, nothing
 
 
 def test_do_stop_and_process_failure_returns_to_idle(tray_app):
-    tray_app._state = TrayState.PROCESSING
-    tray_app._recording = MagicMock()
-    tray_app._loop = MagicMock()
+    shown, loop = _showing(tray_app, stopping=MagicMock()), _turning_loop(tray_app)
     with patch("tapeback.tray.stop_and_process", side_effect=RuntimeError("transcription failed")):
-        tray_app._do_stop_and_process()
-    tray_app._loop.call_soon_threadsafe.assert_called_once()
-    args = tray_app._loop.call_soon_threadsafe.call_args.args
-    assert args[1] == TrayState.IDLE
+        tray_app._do_stop_and_process(shown)
+    loop.call_soon_threadsafe.assert_called_once()
+    assert tray_app._state == TrayState.IDLE
 
 
 # --- Quit ---
@@ -269,8 +280,8 @@ def test_do_stop_and_process_failure_returns_to_idle(tray_app):
 
 def test_quit_during_recording_stops_recorder(fake_parecord, tray_app, caplog):
     tray_app._recorder = Recorder()
-    tray_app._state = TrayState.RECORDING
-    tray_app._do_start()
+    tray_app._on_start()
+    tray_app._shown.begun()
     assert wait_until(lambda: len(fake_parecord()) == 2)
     session = tray_app._recorder.get_session_info()
     assert session is not None
@@ -288,9 +299,9 @@ def test_quit_during_recording_stops_recorder(fake_parecord, tray_app, caplog):
     assert sorted(path.name for path in directory.glob("*.wav")) == ["mic.wav", "monitor.wav"]
 
 
-@pytest.mark.parametrize("stop_first", [False, True])
-def test_quit_while_the_recording_is_starting_ends_it(
-    tray_app, fake_parecord, monkeypatch, stop_first
+@pytest.mark.parametrize("after", ["the start", "a stop", "a stop at its recorders"])
+def test_quit_right_after_the_recording_has_begun_ends_it(
+    tray_app, fake_parecord, monkeypatch, after
 ):
     """Its recorders went on, with no tray to show them: they were spawned after the quit, or a
     Stop was still asking what they are as the tray was gone."""
@@ -298,16 +309,38 @@ def test_quit_while_the_recording_is_starting_ends_it(
     monkeypatch.setattr("tapeback.tray.detect_devices", lambda _settings: time.sleep(0.3))
     spawn, asks, pids = _session.spawn_take, _session.records_into, []
     monkeypatch.setattr(_session, "spawn_take", lambda *take: pids.append(spawn(*take)) or pids[-1])
-    monkeypatch.setattr(_session, "records_into", lambda *of: time.sleep(0.3) or asks(*of))
+    at_its_recorders = threading.Event()
+
+    def records_into(*of):
+        at_its_recorders.set()
+        time.sleep(0.3)
+        return asks(*of)
+
+    monkeypatch.setattr(_session, "records_into", records_into)
 
     with patch("tapeback.tray.stop_and_process", side_effect=lambda mine, *_, **__: mine.stop()):
         tray_app._on_start()
-        if stop_first:
+        if after != "the start":
             tray_app._on_stop()
+        if after == "a stop at its recorders":
+            assert at_its_recorders.wait(WAIT_SECONDS)
         tray_app._on_quit()
 
     assert [process_state(pid) for pid in pids] == [None, None]
     assert not tray_app._recorder.is_unfinished()
+
+
+def test_quit_does_not_wait_for_a_start_that_hangs(tray_app, monkeypatch):
+    """The sound server does not answer."""
+    answers = threading.Event()
+    monkeypatch.setattr("tapeback.tray._STARTS_IN_SECONDS", 0.05)
+    monkeypatch.setattr("tapeback.tray.detect_devices", lambda _: answers.wait(WAIT_SECONDS))
+    tray_app._on_start()
+
+    tray_app._on_quit()
+
+    assert tray_app._shown.starting.is_alive()
+    answers.set()
 
 
 def test_quit_while_idle_does_not_stop_recorder(tray_app):
@@ -332,22 +365,36 @@ def test_quit_during_processing_neither_waits_nor_stops_the_recorder(
 ):
     monkeypatch.setattr("tapeback.tray._STOPS_IN_SECONDS", patience)
     monkeypatch.setattr(time, "sleep", lambda _seconds: pytest.fail("the quit waits"))
-    tray_app._state = TrayState.PROCESSING
-    tray_app._recording, tray_app._stopping = MagicMock(), MagicMock()
-    tray_app._recording.is_unfinished.return_value = at_its_recorders
-    tray_app._recording.get_session_info.return_value = None
-    tray_app._stopping.is_alive.return_value = runs
+    shown = _showing(tray_app, stopping=MagicMock())
+    shown.recorder.is_unfinished.return_value = at_its_recorders
+    shown.recorder.get_session_info.return_value = None
+    shown.stopping.is_alive.return_value = runs
 
     tray_app._on_quit()
 
-    tray_app._recording.stop.assert_not_called()
+    shown.recorder.stop.assert_not_called()
 
 
-# --- _update_state pushes to SNI + Menu ---
+# --- What is shown goes to SNI + Menu ---
 
 
-def test_update_state_sets_icon_tooltip_and_refreshes_menu(tray_app):
-    tray_app._update_state(TrayState.RECORDING)
-    tray_app._sni.set_icon.assert_called_once_with("media-record-symbolic")
-    tray_app._sni.set_tooltip.assert_called_once()
-    tray_app._menu.replace_items.assert_called_once()
+@pytest.mark.parametrize(
+    ("shown", "icon", "tooltip", "offers"),
+    [
+        (None, "audio-input-microphone-symbolic", "Idle", "Start Recording"),
+        (_Shown(), "media-record-symbolic", "Recording (unknown)", "Stop Recording"),
+        (
+            _Shown(stopping=MagicMock()),
+            "process-working-symbolic",
+            "Processing...",
+            "Processing...",
+        ),
+    ],
+)
+def test_what_is_shown_sets_icon_tooltip_and_menu(tray_app, shown, icon, tooltip, offers):
+    tray_app._show(shown)
+
+    tray_app._sni.set_icon.assert_called_once_with(icon)
+    tray_app._sni.set_tooltip.assert_called_once_with("tapeback", tooltip)
+    ((items,), _) = tray_app._menu.replace_items.call_args
+    assert [item.label for item in items if item.visible] == [offers, "", "Status", "Quit"]

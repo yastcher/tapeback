@@ -278,8 +278,8 @@ def test_a_stop_with_nothing_to_stop_does_not_look_again(runner, recording_start
 def tray(recordings, tray_app):
     """A tray that has begun the first recording."""
     tray_app._recorder = Recorder()
-    tray_app._state = type(tray_app._state).RECORDING
-    tray_app._do_start()
+    tray_app._on_start()
+    tray_app._shown.begun()
     recordings.first_has_begun()
     return tray_app
 
