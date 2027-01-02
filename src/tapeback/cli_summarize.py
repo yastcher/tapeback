@@ -14,7 +14,7 @@ from tapeback.summarizer import (
     put_summary,
     summarize_note,
 )
-from tapeback.vault import read_note
+from tapeback.vault import changeable, read_note
 
 
 @click.command()
@@ -105,6 +105,7 @@ def summarize(
         click.echo(masked)
         return
 
+    changeable(path)
     click.echo("Summarizing...", err=True)
     try:
         put_summary(path, summarize_note(md_content, transcript, settings))

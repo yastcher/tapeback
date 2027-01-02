@@ -72,9 +72,33 @@ def _atomic_write(path: Path, content: str) -> None:
         raise
 
 
+def _write_in_place(path: Path, content: str) -> None:
+    """The same file with other words: its date of creation stays, by which Obsidian can sort, and
+    so do its links. On a full disk or at a Ctrl+C it is the old note or the new one, whole."""
+    was = path.read_bytes()
+    ends = "\r\n" if 2 * was.count(b"\r\n") > was.count(b"\n") else "\n"
+    whole = path.with_name(f".{secrets.token_hex(4)}.tapeback.tmp")
+    try:
+        with _full_disk_names(path):
+            whole.write_text(content, encoding="utf-8", newline=ends)
+        with contextlib.suppress(OSError):  # a mounted share may have no such thing
+            shutil.copymode(path, whole)
+        try:
+            with path.open("r+b") as note:
+                note.write(whole.read_bytes())
+                note.truncate()
+        except OSError:  # no space for what the note has gained
+            os.replace(whole, path)
+        except BaseException:
+            os.replace(whole, path)
+            raise
+    finally:
+        whole.unlink(missing_ok=True)
+
+
 def read_note(path: Path) -> str:
     try:
-        return path.read_text(encoding="utf-8")
+        return path.read_text(encoding="utf-8-sig")
     except UnicodeDecodeError:
         raise TapebackError(f"{path} is not a note: it is not UTF-8 text.") from None
 
@@ -84,8 +108,19 @@ def make_folders(settings: Settings) -> None:
     for folder in (settings.attachments_dir, settings.meetings_dir):
         path = settings.vault_path / folder
         path.mkdir(parents=True, exist_ok=True)
-        if not os.access(path, os.W_OK):
-            raise PermissionError(errno.EACCES, os.strerror(errno.EACCES), str(path))
+        _writable(path)
+
+
+def _writable(path: Path) -> None:
+    if not os.access(path, os.W_OK):
+        raise PermissionError(errno.EACCES, os.strerror(errno.EACCES), str(path))
+
+
+def changeable(note: Path) -> None:
+    """Asked before the minutes of work on it. And of its folder too: the new words are written
+    beside the note first."""
+    _writable(note)
+    _writable(note.resolve().parent)
 
 
 def save_audio_to_vault(
@@ -174,7 +209,8 @@ def rewrite_note(path: Path, change: Callable[[str], str]) -> bool:
     path = path.resolve()
     if not path.is_file():
         return False
-    _atomic_write(path, change(read_note(path)))
+    changeable(path)
+    _write_in_place(path, change(read_note(path)))
     return True
 
 
