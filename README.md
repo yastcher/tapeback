@@ -507,9 +507,9 @@ placeholders before the transcript is sent — including on the retry and on eve
 fallback provider — and the real values are restored in the summary saved to your
 vault. The transcript on disk is never masked. The names tapeback itself writes in as
 speakers, yours, the one given with `--with` and the
-[known voices'](#speaker-names), are masked too. A later `tapeback summarize` knows only the
-names the note holds: if the one given with `--with` is not in it, run it with
-`TAPEBACK_OTHER_NAME=Anna`.
+[known voices'](#speaker-names), are masked too, and a name you gave the recording is left out of
+the title. A later `tapeback summarize` knows only the names the note holds: if the one given with
+`--with` is not in it, run it with `TAPEBACK_OTHER_NAME=Anna`.
 
 **A stop elsewhere keeps to what the start was told.** The tray and another terminal have
 settings of their own, so these hold from where the recording started: `--no-summarize`,

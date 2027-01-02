@@ -11,6 +11,8 @@ transcripts found zero emails, zero phone numbers and many names.
 - Off by default (`TAPEBACK_MASK_PII`); off changes not a byte of the request.
 - Rules: EMAIL, PHONE and the user's own TERM list; matching is literal,
   case-insensitive, word-bounded, longest first.
+- The title of the note goes without the name a person gave the recording (2027-01-02). It is that
+  name with dashes for spaces, `Anna-Petrova`, which no term matches; a date and a time stay.
 - The seam is `summarize()`: the first request, the JSON retry and every fallback
   provider get the masked text, and the parsed `Summary` is unmasked, not the raw JSON.
 - The mask map lives in memory for one call. The transcript on disk is never masked.

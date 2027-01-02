@@ -68,6 +68,9 @@ _FRONTMATTER = re.compile(r"\A---\n(.*?)^---\n", re.MULTILINE | re.DOTALL)
 # A language code as Whisper writes it; anything else in the field is not passed on.
 _LANGUAGE_CODE = re.compile(r"^language: ([a-z]{2,3})$", re.MULTILINE)
 
+# A title that is more than the date and time tapeback names a recording by.
+_NAMED_TITLE = re.compile(r"\A# Meeting (?!\d{4}-\d\d-\d\d \d\d:\d\d$).*", re.MULTILINE)
+
 # A diarized note used to print the raw You/Other transcript and then the diarized
 # copy of the same text. Only the copy is sent: the raw half doubled the input.
 _RAW_TRANSCRIPT = re.compile(
@@ -165,7 +168,7 @@ def masked_preview(
     from the outside.
     """
     masker = _masker(transcript, settings, room_speakers=room_speakers)
-    masked = masker.mask(transcript)
+    masked = _masked_transcript(transcript, settings, masker)
     if settings.summary_template == "custom":
         _, custom = _masked_prompt_and_custom_template(
             settings, masker, room_speakers=room_speakers
@@ -182,6 +185,14 @@ def _masker(transcript: str, settings: Settings, *, room_speakers: bool) -> Mask
     names = {n for n in names if speaker_name_problem(n, reserved=[const.SPEAKER_YOU]) is None}
     terms = ",".join([settings.mask_terms, *sorted(names)])
     return Masker(enabled=settings.mask_pii, terms=terms)
+
+
+def _masked_transcript(transcript: str, settings: Settings, masker: Masker) -> str:
+    """A name given to the recording goes whole: made into a file's name, it has dashes where the
+    terms have spaces, and the mask would not know it."""
+    if settings.mask_pii:
+        transcript = _NAMED_TITLE.sub("# Meeting", transcript)
+    return masker.mask(transcript)
 
 
 def _read_template(filename: str) -> str:
@@ -267,7 +278,7 @@ def summarize(
     text. The real values are restored only in the parsed summary.
     """
     masker = _masker(transcript, settings, room_speakers=room_speakers)
-    masked = masker.mask(transcript)
+    masked = _masked_transcript(transcript, settings, masker)
     prompt, custom = _masked_prompt_and_custom_template(
         settings, masker, room_speakers=room_speakers
     )

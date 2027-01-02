@@ -5,9 +5,16 @@ names are made up.
 """
 
 import json
+import shutil
 
+import pytest
+
+from tapeback.cli import cli
 from tapeback.settings import Settings
 from tapeback.summarizer import masked_preview, summarize
+from tests.calls import LOUD, MINE, said
+from tests.fake_engine.tones import record
+from tests.fixtures import mock_whisper_by_channel
 
 TRANSCRIPT = (
     "[00:00:00] **Mira:** We ship on Friday.\n"
@@ -107,3 +114,53 @@ def test_preview_without_room_metadata_masks_a_profile_named_room_one(tmp_vault)
         "[00:00:00] **[TERM_1]:** Hello.\n",
         {"TERM": 1},
     )
+
+
+@pytest.mark.parametrize(
+    ("title", "masked"),
+    [
+        ("2026-12-26 10:30", " 2026-12-26 10:30"),
+        ("Anna-Petrova 00:00", ""),
+        ("2026-12-26 Anna", ""),
+        ("2026-12-26 10:30, Anna Petrova", ""),
+    ],
+    ids=["tapeback's own", "a name", "a date and a name", "written in by hand"],
+)
+def test_with_masking_the_name_of_a_recording_goes_whole(tmp_vault, llm_endpoint, title, masked):
+    """`start "Anna Petrova"` makes Anna-Petrova of it, which is none of the names masked."""
+    settings = _settings(tmp_vault, llm_endpoint.url, other_name="Anna Petrova")
+    masking = settings.model_copy(update={"mask_pii": True})
+    transcript = f"# Meeting {title}\n\n[00:00:01] **Anna Petrova:** Hello.\n"
+
+    summarize(transcript, settings)
+    summarize(transcript, masking)
+
+    plain, hidden = (json.loads(it.body)["messages"][1]["content"] for it in llm_endpoint.requests)
+    assert plain == transcript
+    assert hidden == f"# Meeting{masked}\n\n[00:00:01] **[TERM_1]:** Hello.\n"
+    assert masked_preview(transcript, masking)[0] == hidden
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg required")
+@pytest.mark.usefixtures("cpu_only")
+def test_a_file_named_after_a_person_does_not_name_them_to_the_llm(
+    runner, vault_env, tmp_path, llm_endpoint, monkeypatch
+):
+    for name, value in {
+        "MASK_PII": "true",
+        "LLM_PROVIDER": "openai_compatible",
+        "LLM_BASE_URL": llm_endpoint.url,
+        "LLM_MODEL": "qwen3.5-4b",
+    }.items():
+        monkeypatch.setenv(f"TAPEBACK_{name}", value)
+    sides = [(0.0, 2.0, "Me", LOUD)], [(2.0, 5.0, "Ann", LOUD)]
+    call = record(tmp_path / "Anna Petrova.wav", 5.5, *sides)
+    model = mock_whisper_by_channel([MINE], [said((2.0, 5.0, "The report is ready."))])
+    monkeypatch.setattr("tapeback._whisper.WhisperModel", lambda *_args, **_options: model)
+
+    result = runner.invoke(cli, ["process", str(call), "--with", "Anna Petrova", "--no-diarize"])
+
+    assert "Summary added." in result.output, result.output
+    [request] = llm_endpoint.requests
+    assert b"The report is ready." in request.raw
+    assert b"Petrova" not in request.raw
