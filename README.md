@@ -562,7 +562,7 @@ tapeback tray                      System tray icon
 tapeback process <FILE> [--name N] Transcribe an existing audio file; --with N as above
 tapeback process <DIRECTORY>       Make the note of a recording that got none
 tapeback summarize <FILE>          Add or replace the LLM summary; see --template and --template-file
-tapeback status                    Show recording status, settings and which keys are set
+tapeback status                    Show recording status, recordings without a note, settings and which keys are set
 tapeback setup                     Pick the speech model, turn diarization and the summary on or off
 tapeback voices learn <NOTE> [L=N] Learn the voices of the people a note names
 tapeback voices list               The people tapeback knows by voice
@@ -846,8 +846,9 @@ about the failure ends with the command that makes its note:
 tapeback process ~/.local/state/tapeback/sessions/<name>
 ```
 
-Run it in any terminal. The recording keeps what its start was told, `--with`, `--no-summarize` and
-masking among them, so nothing has to be repeated. The directory goes once the note is there, and the
+If the terminal is gone, `tapeback status` names the command too; the next `tapeback start` says that
+there is one. Run it in any terminal. The recording keeps what its start was told, `--with`,
+`--no-summarize` and masking among them, so nothing has to be repeated. The directory goes once the note is there, and the
 next recording of the same name records into `<name>_1/` beside it. Next to the sound lie
 `monitor.log` and `mic.log`: what each `parecord` said while it recorded, a missing or busy device for
 one. A restarted recorder logs to `mic.1.log`, `mic.2.log`…

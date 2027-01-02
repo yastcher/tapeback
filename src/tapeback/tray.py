@@ -8,6 +8,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from enum import Enum, auto
+from pathlib import Path
 
 from dbus_next import BusType
 from dbus_next.aio import MessageBus
@@ -94,6 +95,7 @@ class _Shown:
 
     recorder: Recorder | None = None  # None while it is starting, and when it could not
     name: str = "unknown"
+    directory: Path = Path()
     starting: threading.Thread | None = None
     stopping: threading.Thread | None = None
     watch: RecorderWatch | None = None  # of one the tray has begun
@@ -165,7 +167,8 @@ class TrayApp:
     def _find_recording(self) -> None:
         """Show the recording that is in progress as the tray is run."""
         if session := self._recorder.get_session_info():
-            self._shown = _Shown(self._recorder.of(session), session["session_name"])
+            directory = _session.directory(session)
+            self._shown = _Shown(self._recorder.of(session), session["session_name"], directory)
 
     # --- menu / state ---------------------------------------------------------
 
@@ -265,6 +268,7 @@ class TrayApp:
             detect_devices(self._settings)
             session = self._recorder.start(self._settings)
             shown.name = session["session_name"]
+            shown.directory = _session.directory(session)
             shown.recorder = self._recorder.of(session)
             logger.info("Recording started: %s", shown.name)
             if problem := speech_model_lacks(self._settings):
@@ -330,6 +334,9 @@ class TrayApp:
             return
         if shown.stopping is not None:
             self._let_a_stop_end(shown.stopping, recorder)
+            if (shown.directory / const.FILE_SESSION).exists():
+                kept = _session.still_to_make(shown.directory)
+                logger.warning("The note of %s is not finished. %s", shown.name, kept)
         if (session := recorder.get_session_info()) is None:
             return
         owner = session["owner"]  # 0: an older tapeback did not say

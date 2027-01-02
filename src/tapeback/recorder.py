@@ -74,6 +74,15 @@ def ensure_private_dir(path: Path) -> None:
         )
 
 
+def _sessions(settings: Settings) -> Path:
+    return settings.sessions_dir or default_state_dir() / _SESSIONS_DIR_NAME
+
+
+def without_a_note(settings: Settings) -> list[Path]:
+    """The directories of the recordings that were stopped and got none (ADR-022)."""
+    return _session.waiting_in(_sessions(settings))
+
+
 def session_root(settings: Settings) -> Path:
     """Directory holding recordings that are still in progress. Created if missing.
 
@@ -96,7 +105,7 @@ def session_root(settings: Settings) -> Path:
     the runtime directory was, without its size limit or its lifetime. A session is
     removed once it has been processed; one that failed stays to be recovered.
     """
-    root = settings.sessions_dir or default_state_dir() / _SESSIONS_DIR_NAME
+    root = _sessions(settings)
     ensure_private_dir(root)
     return root
 

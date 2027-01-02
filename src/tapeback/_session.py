@@ -142,10 +142,13 @@ def _left_by_an_older_version(folder: Path) -> SessionData | None:
     return _one_take_each(folder.name, _FIRST_TAKE, dict.fromkeys(CHANNELS, 0), "")
 
 
+def command_for_its_note(folder: Path) -> str:
+    return shlex.join(["tapeback", "process", str(folder)])
+
+
 def still_to_make(folder: Path) -> str:
     """What a person reads of a recording that got no note."""
-    command = shlex.join(["tapeback", "process", str(folder)])
-    return f"The recording is kept. To make its note, run `{command}`."
+    return f"The recording is kept. To make its note, run `{command_for_its_note(folder)}`."
 
 
 def waits_for_its_note(folder: Path) -> bool:
@@ -155,6 +158,12 @@ def waits_for_its_note(folder: Path) -> bool:
             return (folder / const.FILE_SESSION).is_file()
     except (OSError, TapebackError):
         return False
+
+
+def waiting_in(sessions: Path) -> list[Path]:
+    """The recordings that got no note and that nobody is making one for."""
+    folders = sorted(sessions.iterdir()) if sessions.is_dir() else []
+    return [folder for folder in folders if waits_for_its_note(folder)]
 
 
 @contextlib.contextmanager

@@ -1,3 +1,4 @@
+import contextlib
 import sys
 import time
 from collections.abc import Callable
@@ -27,6 +28,7 @@ from tapeback.recorder import (
     Recorder,
     as_session_name,
     detect_devices,
+    without_a_note,
 )
 from tapeback.settings import Settings, SettingsRefused, get_settings
 
@@ -48,6 +50,15 @@ def _echo_remote_stt_notice(settings: Settings, *, live: bool = False) -> None:
     else:
         msg = f"Remote STT enabled: meeting audio will be uploaded to {settings.stt_backend}."
     click.echo(msg, err=True)
+
+
+def _who_waits(settings: Settings) -> str:
+    """For whoever has missed the line about it, in a closed terminal or the tray's log."""
+    waiting = len(without_a_note(settings))
+    if not waiting:
+        return ""
+    have = "recording has" if waiting == 1 else "recordings have"
+    return f"{waiting} {have} no note yet: `tapeback status` names the command."
 
 
 def _one_name(_ctx: click.Context, _param: click.Parameter, names: tuple[str, ...]) -> str | None:
@@ -204,6 +215,8 @@ def start(
             click.echo(f"Live transcript: {live_transcriber.live_md_path}", err=True)
 
         _echo_remote_stt_notice(settings, live=live_transcriber is not None)
+        if waits := _who_waits(settings):
+            click.echo(waits, err=True)
 
         click.echo("Run 'tapeback stop' to finish and transcribe.", err=True)
         click.echo("Or press Ctrl+C to stop and transcribe now.", err=True)
@@ -268,7 +281,13 @@ def stop() -> None:
     Sends stop signal to a running 'tapeback start' process,
     then transcribes and saves the recording to vault.
     """
-    session = Recorder().session_to_stop()
+    try:
+        session = Recorder().session_to_stop()
+    except NoActiveRecording as nothing:
+        with contextlib.suppress(SettingsRefused):
+            if waits := _who_waits(get_settings()):
+                raise NoActiveRecording(f"{nothing} {waits}") from None
+        raise
     recorder = Recorder().of(session)
 
     try:

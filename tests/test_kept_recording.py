@@ -23,7 +23,7 @@ from tapeback.recorder import Recorder
 from tests.calls import LOUD, SESSION, lines, note
 from tests.fake_engine import they_say
 from tests.fake_engine.tones import record
-from tests.fake_parecord import process_state
+from tests.fake_parecord import process_state, wait_until
 from tests.fixtures import mock_whisper_by_channel, wav_samples
 from tests.simulated_call import session_file
 
@@ -331,3 +331,76 @@ def test_a_second_trouble_names_the_command_again(refused, run, recording_starte
     )
     run("process", _folder())
     assert "partial" not in note(vault_env)
+
+
+NONE_YET = "no note yet: `tapeback status` names the command."
+
+
+@pytest.fixture
+def left(recording_started, fake_parecord):
+    """Recordings whose stop was killed right after they had ended, one after the other."""
+
+    def leave(*names: str) -> None:
+        for name in names:
+            heard = len(fake_parecord()) + 2
+            recording_started(name)
+            assert wait_until(lambda heard=heard: len(fake_parecord()) == heard)
+            Recorder().stop()
+
+    return leave
+
+
+@pytest.mark.usefixtures("call")
+def test_whoever_missed_the_line_hears_of_it_from_the_next_command(left, run, refused, ctrl_c):
+    left("daily", "review")
+
+    status = run("status").output.splitlines()
+
+    begins = status.index("Recordings without a note:")
+    assert status[begins : begins + 4] == [
+        "Recordings without a note:",
+        f"  1 MiB: tapeback process {_folder('daily')}",
+        f"  1 MiB: tapeback process {_folder('review')}",
+        "",
+    ]
+    assert refused("stop") == f"Error: No recording in progress. 2 recordings have {NONE_YET}"
+
+    run("process", _folder("review"), "--no-diarize")
+    ctrl_c(after_recorders=6)
+    started = run("start", "planning", "--no-diarize", "--no-live").output.splitlines()
+
+    assert started.index(f"1 recording has {NONE_YET}") < started.index("Stopping...")
+
+    run("process", _folder("daily"), "--no-diarize")
+    assert "Recordings without a note:" not in run("status").output
+    assert refused("stop") == "Error: No recording in progress."
+
+
+@pytest.mark.usefixtures("call")
+def test_one_that_has_nothing_to_wait_for_is_not_told_of(left, refused, run, fake_audio, tmp_path):
+    """Its note is being made; an older tapeback left it, and its note may have been made by hand;
+    there is no second of sound in it."""
+    left("now", "older")
+    (_folder("older") / "session.json").unlink()
+    for side in ("mic", "monitor"):
+        record(fake_audio / f"fake.{side}.wav", 0.5, [(0.0, 0.5, "Me", LOUD)])
+    left("slip")
+    another = os.open(_folder("now"), os.O_RDONLY)
+    fcntl.flock(another, fcntl.LOCK_EX)
+    assert refused("stop") == f"Error: No recording in progress. 1 recording has {NONE_YET}"
+
+    assert refused("process", _folder("slip")).startswith("Error: Less than a second of sound")
+
+    assert refused("stop") == "Error: No recording in progress."
+    assert "Recordings without a note:" not in run("status").output
+    os.close(another)
+
+
+@pytest.mark.usefixtures("call")
+def test_a_stop_where_a_setting_is_refused_says_there_is_nothing_to_stop(
+    left, refused, monkeypatch
+):
+    left("daily")
+    monkeypatch.setenv("TAPEBACK_TIMEZONE", "Mars/Olympus")
+
+    assert refused("stop") == "Error: No recording in progress."

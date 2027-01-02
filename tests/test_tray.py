@@ -3,6 +3,7 @@
 import errno
 import json
 import os
+import shutil
 import threading
 import time
 from datetime import UTC, datetime, timedelta
@@ -149,13 +150,15 @@ def test_on_start_ignored_when_processing(tray_app):
 
 def test_do_start_success(tray_app):
     tray_app._shown = _Shown()
-    tray_app._recorder.start.return_value = {"session_name": "2026-05-21_10-00-00"}
+    takes = {"monitor": [{"path": "/sessions/daily/monitor.wav"}]}
+    tray_app._recorder.start.return_value = {"session_name": "daily", "takes": takes}
     # detect_devices probes pactl on the host; mock it so the test is hermetic
     # (CI runners and minimal containers don't ship pulseaudio-utils).
     with patch("tapeback.tray.detect_devices"):
         tray_app._do_start(tray_app._shown)
     tray_app._recorder.start.assert_called_once_with(tray_app._settings)
     assert tray_app._shown.recorder is tray_app._recorder.of.return_value
+    assert tray_app._shown.directory == Path("/sessions/daily")
     assert tray_app._state == TrayState.RECORDING
 
 
@@ -423,6 +426,26 @@ def test_quit_during_processing_neither_waits_nor_stops_the_recorder(
     tray_app._on_quit()
 
     shown.recorder.stop.assert_not_called()
+
+
+@pytest.mark.parametrize("has_its_note", [False, True], ids=["before the note", "in the summary"])
+def test_quit_before_the_note_is_made_says_how_to_make_it(
+    tray_app, recording_started, caplog, has_its_note
+):
+    """Nobody else would: the tray has no terminal, and its work ends with it."""
+    recording_started("daily")
+    tray_app._recorder = Recorder()
+    tray_app._find_recording()
+    directory = _session.directory(Recorder().stop())
+    tray_app._shown.stopping = MagicMock()
+    if has_its_note:
+        shutil.rmtree(directory)
+
+    tray_app._on_quit()
+
+    line = "The note of daily is not finished. The recording is kept. To make its note, run "
+    warned = [record.getMessage() for record in caplog.records if record.levelname == "WARNING"]
+    assert warned == ([] if has_its_note else [f"{line}`tapeback process {directory}`."])
 
 
 # --- What is shown goes to SNI + Menu ---

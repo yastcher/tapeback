@@ -524,9 +524,6 @@ Nemotron loads the card for half a minute an hour and does the hour in three on 
   between the return of `Recorder.start` and the `try` of `cli.start`: the recording goes on with
   nobody at it, and `tapeback status` tells of it. In 0.12.0 that lasted up to the first look.
   Owed: a handler of SIGINT the loop asks, in place of an exception between any two lines.
-- **The tray quits in silence while a note is being made.** There is no note then, and nothing
-  says where the audio stays, as `tapeback start` does (`TrayApp._end_recording`,
-  `cli._echo_aborted`). 0.12.0 did the same. Owed: the same line in the tray's log.
 
 ## 22. Found 2026-12-26, choosing Nemotron for diarization (ADR-023)
 

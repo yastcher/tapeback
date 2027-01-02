@@ -11,7 +11,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import TYPE_CHECKING, NoReturn
 
-from tapeback import _session
+from tapeback import _session, const
 from tapeback._errors import TapebackError
 from tapeback._note import save_note
 from tapeback._runlog import run_log
@@ -126,6 +126,7 @@ def _or_the_command_for_it(directory: Path) -> Iterator[None]:
     try:
         yield
     except RecordingTooShort:
+        (directory / const.FILE_SESSION).unlink()  # there is nothing to wait for
         raise
     except Exception as error:
         raise ProcessingFailed(directory, error) from error

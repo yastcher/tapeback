@@ -5,13 +5,13 @@ import subprocess
 
 import click
 
-from tapeback import _stt_caps
+from tapeback import _session, _stt_caps
 from tapeback._lazy import engine_lacks, speech_model_lacks
 from tapeback._llama_server import find_binary, model_name
 from tapeback._llm import ENDPOINT, LOCAL, endpoint_address, has_api_key
 from tapeback._stt_models import ENGINE_MODELS, in_words
 from tapeback._told import at_the_stop, what_was_held
-from tapeback.recorder import Recorder
+from tapeback.recorder import Recorder, without_a_note
 from tapeback.settings import Settings, get_settings
 
 
@@ -37,10 +37,10 @@ def _speakers(settings: Settings) -> str:
 def status() -> None:
     """Show current recording status and settings.
 
-    Displays whether a recording is in progress, the vault, the STT backend and
-    model, the LLM (whether its key is set, never the key; an endpoint's host and
-    port; the local server and model), what tells the speakers apart, and the audio
-    sources.
+    Displays whether a recording is in progress, the recordings that got no note
+    and the command that makes one, the vault, the STT backend and model, the LLM
+    (whether its key is set, never the key; an endpoint's host and port; the local
+    server and model), what tells the speakers apart, and the audio sources.
     """
     session = Recorder().get_session_info()
     if session:
@@ -54,6 +54,11 @@ def status() -> None:
         own, settings = settings, at_the_stop(settings, session)  # what a stop here goes by
         if said := what_was_held(own, settings):
             click.echo(said)
+    if waiting := without_a_note(settings):
+        click.echo("\nRecordings without a note:")
+        for directory in waiting:
+            size = sum(file.stat().st_size for file in directory.iterdir()) / 2**20
+            click.echo(f"  {size:.0f} MiB: {_session.command_for_its_note(directory)}")
 
     click.echo(f"\nVault: {settings.vault_path}")
     click.echo(f"STT backend: {settings.stt_backend}")
