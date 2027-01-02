@@ -58,6 +58,9 @@ MARGIN_SECONDS = 0.05
 # one heard as another.
 SAME_WORD_SHARE = 0.3
 ANY_WORD_SHARE = 0.5
+# When half of a phrase came over, so much is enough for the words of it that are the same: a room
+# may leave them no more. With less, one may be the user's own, said in the same breath.
+SOMETHING_OF_IT = 0.1
 # One word of a longer phrase may be like the other channel by chance.
 COPIED_WORDS = 2
 
@@ -303,8 +306,10 @@ def _came_over(same: list[bool], shares: list[float]) -> list[bool]:
     ]
     copied = sum(came_over)
     if 2 * copied >= len(came_over):
-        # The phrase is a copy, and a sound too poor to show it is no reason to keep a word of it.
-        return [a or b for a, b in zip(came_over, same, strict=True)]
+        return [
+            is_over or (known and share >= SOMETHING_OF_IT)
+            for is_over, known, share in zip(came_over, same, shares, strict=True)
+        ]
     return came_over if copied >= COPIED_WORDS else [False] * len(came_over)
 
 

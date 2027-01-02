@@ -100,7 +100,7 @@ all were in a headset: 50 times quieter, and later by 4 to 34 ms, the same to a 
 through a call. The user's voice is in the other channel of one. The rule takes nothing from any of
 them, 90 thousand words, and nothing at 176 delays made wrong on purpose. With a loudspeaker 0.4 to
 1.5 m from the microphone in a simulated room, 0.3 to 2 times as loud as the call, mixed into three
-calls, 150 s of each, and heard by GigaAM, 0 to 2 of 144–293 words of theirs stay under the user, and
+calls, 150 s of each, and heard by GigaAM, 0 to 5 of 144–293 words of theirs stay under the user, and
 0 to 2 of the user's own are lost.
 
 Where the sides of a file do not stand as they sounded, a delay does not tell who spoke (2027-01-02).
@@ -109,9 +109,9 @@ lost of 2904, with the rule of 2026-12-28 and now:
 
 | Microphone early by | Copies left | Theirs lost |
 |---|---|---|
-| 0.05 s | 763, now 6 | 0 |
-| 0.1 s | 1837, now 6 | 0 |
-| 0.15 s | 2346, now 6 | 785, now 0 |
+| 0.05 s | 763, now 20 | 0 |
+| 0.1 s | 1837, now 21 | 0 |
+| 0.15 s | 2346, now 21 | 785, now 0 |
 | 0.5 s | 2347, now 2347 | 1535, now 0 |
 | 1.3 s | 2347, now 2347 | 1517, now 0 |
 
@@ -119,7 +119,7 @@ Farther than the sides of a new recording can stand, 0.2 s, the microphone may a
 own voice first, and nothing is left out.
 
 The same pieces one after another for an hour, the microphone's clock 100 parts in a million slower:
-4734 of 34848 words of theirs lost and 23655 of 27096 copies left, now 0 and 96, as with one clock. By
+4734 of 34848 words of theirs lost and 23655 of 27096 copies left, now 0 and 408, and 336 with one clock. By
 time, 97 to 100% of what the other side said stood in the microphone beside loudspeakers, and 54 to 65%
 in calls with the user's echo; counted by phrases the two were 91 to 100% and 62 to 80%. On 20 recorded
 calls, 25 transcripts, nothing is taken.

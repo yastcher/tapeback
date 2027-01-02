@@ -17,8 +17,9 @@ To a model a copy is not quiet, since loudness is levelled before it (ADR-006).
 - A phrase is looked at when a word of it stands in the other channel too, at that delay. The way
   the sound took is measured on the phrase and a second around it, and a word goes when the other
   channel's sound, come that way, makes up 0.3 of its own; a word heard as another, when it makes up
-  half. When half of a phrase goes, the rest of the words it shares go along. One word of a longer
-  phrase is chance.
+  half. When half of a phrase goes, the rest of the words it shares go along, those with
+  a tenth of their sound from the other channel: a "yes" with none of it is the user's own. One word
+  of a longer phrase is chance.
 - Words go, not phrases: an answer given in the same breath stays.
 - A word of theirs is one word in the microphone: of two that may be it, the one with more of its
   sound. So the user's "yes" right after theirs stays.
@@ -47,8 +48,10 @@ To a model a copy is not quiet, since loudness is levelled before it (ADR-006).
 - The sound can. On those 18 calls, all in a headset, it takes nothing from 90 thousand words, and
   nothing at 176 delays made wrong on purpose: the user's own words that stand on the other side too
   held a fifth of its sound at most.
+- A word of the user's with none of theirs under it, in one phrase with copies, held 0.06 of their
+  sound at most, of 219 words at three loudnesses. So a tenth is enough to go along.
 - With a loudspeaker in a room mixed into 12 pieces of calls, 0.4 to 1.5 m away and 0.3 to 2 times
-  as loud as the call, up to 2 of the 144–293 words of the other side stay under the user, and up to
+  as loud as the call, up to 6 of the 144–293 words of the other side stay under the user, and up to
   2 of the user's own are lost. So it is with the microphone up to 0.15 s early, and after an hour
   with clocks 100 parts in a million apart.
 - The share tells loudspeakers: 97 to 100% of what the other side said, by time, stood in the

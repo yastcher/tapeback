@@ -774,3 +774,15 @@ an hour takes 1.6 GB and `/tmp` may lie in memory. Killed with `-9`, or by the s
 leaves the merged sound and the 16 kHz copies there, readable by the user alone. Nothing lists them and no
 reboot clears them. Owed: a lock on that directory while it is in use, and its removal by the next command
 that finds it unlocked.
+
+## 47. Found 2027-01-02: in a noisy microphone a copy out of the loudspeakers is hard to tell
+
+A word goes by how much of its sound is the other side's (ADR-025), and noise is nobody's. Read speech played
+into simulated rooms of 0.3 to 0.7 s, with pink noise in the microphone: with the noise 40 dB under the voice
+0 to 1 of 234 words of theirs stay under the user, at 20 dB 25 to 45, at 15 dB 72 to 89, at 10 dB 135 to 173.
+A headset has nothing to tell, and the gate silences what is under 0.13 of the other side's level; loudspeakers
+beside a laptop with its fan on have both.
+
+To measure first: how far under the voice the noise of real microphones lies. To try: the highs are raised
+before the sounds are compared, and there the noise is the louder one, so each frequency could count by how
+much of it the two channels share.

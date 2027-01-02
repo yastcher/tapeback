@@ -206,6 +206,18 @@ def test_a_word_of_theirs_is_one_word_in_the_microphone(after):
     assert left.words == [words[1]]
 
 
+@pytest.mark.parametrize(("second", "stays"), [("Me", ["yes"]), ("Ann", [])])
+def test_a_word_goes_with_its_phrase_only_if_something_of_it_came_over(second, stays):
+    """She says it twice, and the second one in the microphone may as well be mine, over hers that
+    is not to be heard there."""
+    first, then = _channel((5.02, "Ann", "yes")), _channel((5.52, second, "yes"))
+    words = [word for channel in (first, then) for word in channel.phrases[0].words or ()]
+    sound = first.sound + then.sound if second == "Me" else _channel((5.02, "Ann", "yes yes")).sound
+    mic = Channel([Segment(words[0].start, words[-1].end, "yes yes", words)], sound)
+
+    assert _left(mic, _channel((5.0, "Ann", "yes yes"), HERS)) == stays
+
+
 def test_one_word_is_enough_to_measure_the_way_by():
     mic, monitor = _channel((5.02, "Ann", "yes")), _channel((5, "Ann", "yes"))
 
@@ -305,10 +317,11 @@ def test_text_without_word_times_is_not_compared():
         ([1], [0.299], [0]),
         ([0], [0.5], [1]),
         ([0], [0.499], [0]),
-        ([1, 1, 0, 1], [0.3, 0.3, 0.1, 0.0], [1, 1, 0, 1]),
+        ([1, 1, 0, 1], [0.3, 0.3, 0.4, 0.1], [1, 1, 0, 1]),
+        ([1, 1, 0, 1], [0.3, 0.3, 0.4, 0.099], [1, 1, 0, 0]),
         ([1, 1, 1, 1, 1], [0.3, 0.3, 0.0, 0.0, 0.0], [1, 1, 0, 0, 0]),
         ([1, 1, 1], [0.3, 0.0, 0.0], [0, 0, 0]),
-        ([1, 1], [0.3, 0.0], [1, 1]),
+        ([1, 1], [0.3, 0.1], [1, 1]),
     ],
     ids=[
         "a word heard here and there",
@@ -316,6 +329,7 @@ def test_text_without_word_times_is_not_compared():
         "a word heard as another",
         "too little of that",
         "half of a phrase takes its other copies along",
+        "but for one with next to nothing of their sound",
         "less than half goes alone",
         "one word of three is chance",
         "one of two is half",
