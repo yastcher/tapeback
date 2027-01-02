@@ -64,6 +64,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A Whisper of your own that cannot work, in OpenAI's original format or in a folder that is not there, is reported when the recording starts, in the tray's log too, and by `tapeback process` at once. It used to come out after the call, as "Unable to open file 'model.bin'".
 - **`tapeback stop` left the microphone recording when a setting was refused.** A time zone or a language mistyped during the call, or another `.env` in the folder you stop it from, was enough. The recording now ends whatever the settings are, and the line about the refused one ends with the command that makes the note. `tapeback status` shows the recording in that case, too.
 - A recording begins 0.4 seconds sooner: the sound server was asked for its sources twice.
+- **Ctrl+C stops an upload to OpenAI.** The pieces of a long recording that were left were all sent after you had pressed it, and then the note had no word, though some had come back. Now no other piece is sent, the command ends at once, and the note has the words that are there. The next run does not pay for them again.
 
 ## [0.12.0] — 2026-12-23
 

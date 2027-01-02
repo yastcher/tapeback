@@ -36,7 +36,7 @@ def stt_endpoint(monkeypatch, replies):
             calls.append((self.path, fields))
 
             status, payload = pending.popleft() if pending else (400, {"error": "unexpected call"})
-            encoded = json.dumps(payload).encode()
+            encoded = json.dumps(payload if isinstance(payload, dict) else payload()).encode()
             self.send_response(status)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(encoded)))
