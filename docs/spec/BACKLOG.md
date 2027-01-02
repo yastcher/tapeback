@@ -742,3 +742,12 @@ Waits for transcribe.cpp, our engine: its pull requests 350 and 351 add TinyASR 
 After that the languages it knows go to it, and Whisper keeps the rest. To look at then: it does not
 say how sure it is of a word; the times of its words were not compared with anything; Uzbek comes in
 the new alphabet (ş, ç, ö for sh, ch, oʻ); a time of day went missing in Georgian.
+
+## 41. Found 2027-01-02: the sound of a long call is prepared for minutes without a word
+
+After "Splitting channels..." nothing is said until both 16 kHz copies are there: an hour and a half takes
+ffmpeg three to five minutes, a third of the whole run now that GigaAM transcribes, and a person who thinks
+it hangs presses Ctrl+C. Nearly all of it is `loudnorm`, one side after the other on one core (§3). Two
+ways, and both may be taken: an ffmpeg for each side, which would halve it, and its `-progress` read into
+the lines other stages have. To measure first: whether two at once are faster on a laptop whose processor
+is held back by heat.

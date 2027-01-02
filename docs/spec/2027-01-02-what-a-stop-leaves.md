@@ -1,6 +1,7 @@
 # What a stop leaves
 
-**Status:** in progress.
+**Status:** done 2027-01-02. `tests/test_ctrl_c.py` holds a line for each step, `tests/test_kept_recording.py`
+the recording without a note; the same probes as below now leave what the scenarios say.
 
 A call is over and Ctrl+C has ended the recording. For the next five to fifteen minutes tapeback
 makes the note, and the person may press Ctrl+C again: by accident, because nothing seems to happen,
@@ -125,6 +126,10 @@ Scenario: The terminal is closed while a note is made, or tapeback is killed
 - **The end of the live draft is not waited for.** The note comes next and has those words.
 - **Directories of older versions are processed, and not listed:** whether their note was made by hand
   from `stereo.wav` nobody knows.
+
+- **A request on its way to OpenAI is left behind, not ended.** Closing the client from another thread does
+  not wake the one that waits for the answer (tried on 2027-01-02: it ended with the answer, 7 s later), and
+  a thread pool is waited for by the end of the process. So the pieces go in threads nobody waits for.
 
 ## Left as it is
 
