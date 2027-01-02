@@ -10,6 +10,7 @@ from typing import NamedTuple
 
 from tapeback import const
 from tapeback._errors import TapebackError
+from tapeback._isolated import run_program
 
 _MAX_UPLOAD = const.STT_REMOTE_MAX_UPLOAD_BYTES
 _BITRATE_K = const.STT_REMOTE_MP3_BITRATE_K
@@ -57,14 +58,7 @@ def _run_ffmpeg(args: list[str], *, timeout: float, what: str) -> None:
     """Run ffmpeg with a wall-clock timeout; raise a clear error on failure."""
     _check_ffmpeg()
     try:
-        result = subprocess.run(
-            args,
-            stdin=subprocess.DEVNULL,
-            start_new_session=True,
-            capture_output=True,
-            check=False,
-            timeout=timeout,
-        )
+        result = run_program(args, timeout=timeout)
     except subprocess.TimeoutExpired as exc:
         raise TapebackError(
             f"ffmpeg timed out after {timeout:.0f}s while {what} for remote STT upload"

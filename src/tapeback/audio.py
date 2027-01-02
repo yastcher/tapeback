@@ -2,7 +2,6 @@ import contextlib
 import os
 import re
 import shutil
-import subprocess
 import wave
 from collections.abc import Callable
 from math import ceil
@@ -12,6 +11,7 @@ import numpy as np
 
 from tapeback import const
 from tapeback._errors import TapebackError
+from tapeback._isolated import run_program
 from tapeback._stt_caps import Given
 from tapeback.channel import (
     _rms_for_range,
@@ -36,19 +36,9 @@ def _ffmpeg(doing: str, args: list[str], files: dict[Path, str]) -> None:
     what `files` calls them: the run log keeps the error and may be shared."""
     if not shutil.which("ffmpeg"):
         raise TapebackError("ffmpeg not found. Install: sudo apt install ffmpeg")
-    command = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", *args]
-    try:
-        # What is typed in the terminal it takes for commands, and "q" for the end of the file. Its
-        # Ctrl+C is for tapeback, which ends ffmpeg itself.
-        subprocess.run(
-            command,
-            stdin=subprocess.DEVNULL,
-            start_new_session=True,
-            capture_output=True,
-            check=True,
-        )
-    except subprocess.CalledProcessError as exc:
-        stderr = exc.stderr or b""
+    done = run_program(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", *args])
+    if done.returncode:
+        stderr = done.stderr
         for path, called in files.items():
             stderr = stderr.replace(os.fsencode(path.absolute()), called.encode())
             stderr = stderr.replace(os.fsencode(path), called.encode())
@@ -57,8 +47,8 @@ def _ffmpeg(doing: str, args: list[str], files: dict[Path, str]) -> None:
             ch if ch.isprintable() else " " for ch in first.decode(errors="replace")
         )
         why = _FFMPEG_PART.sub("", " ".join(printable.split()))[:_MAX_ERROR_CHARS].rstrip()
-        message = f"ffmpeg failed to {doing} (exit {exc.returncode})"
-        raise TapebackError(f"{message}: {why}" if why else message) from None
+        message = f"ffmpeg failed to {doing} (exit {done.returncode})"
+        raise TapebackError(f"{message}: {why}" if why else message)
 
 
 def merge_channels(monitor_wav: Path, mic_wav: Path, output_dir: Path, frames: int) -> Path:

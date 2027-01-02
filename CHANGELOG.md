@@ -78,6 +78,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A note you have given a title of your own is summarized like any other. It was refused, as one without a transcript.
 - **A full disk ends in a line that says what to do.** A stop with no space for its own small file ended in a page of Python's traceback. With the recordings on another disk (`TAPEBACK_SESSIONS_DIR`) both sides went on being recorded, the microphone included, and after a refused `tapeback start` nothing but a kill by hand ended that. Now they end, and the note is made by the next `tapeback stop`, once there is space.
 - `tapeback voices learn` no longer takes a voice out of another recording. When you had deleted the sound of a note and the next call took its name, the old note taught the voices of the new call.
+- Quitting the tray while the sound of a call is being prepared ends that work too. ffmpeg went on by itself for minutes, writing beside the recording.
 
 ## [0.12.0] — 2026-12-23
 

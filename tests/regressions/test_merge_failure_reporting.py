@@ -62,7 +62,6 @@ def test_failed_merge_reports_the_reason_and_keeps_both_recordings(
 @pytest.mark.parametrize(
     ("stderr", "detail"),
     [
-        (None, ""),
         (b"", ""),
         (b"\r\n\t ", ""),
         (
@@ -72,21 +71,20 @@ def test_failed_merge_reports_the_reason_and_keeps_both_recordings(
         (b"X" * 500, ": " + "X" * 500),
         (b"X" * 501, ": " + "X" * 500),
     ],
-    ids=["absent", "empty", "whitespace", "invalid-utf8", "at-limit", "over-limit"],
+    ids=["empty", "whitespace", "invalid-utf8", "at-limit", "over-limit"],
 )
 def test_merge_error_uses_stderr_without_guessing_from_status(tmp_path, stderr, detail):
-    failure = subprocess.CalledProcessError(134, ["ffmpeg", "hidden-command"], stderr=stderr)
+    failed = subprocess.CompletedProcess(["ffmpeg", "hidden-command"], 134, b"", stderr)
 
     with (
         patch("tapeback.audio.shutil.which", return_value="ffmpeg"),
-        patch("tapeback.audio.subprocess.run", side_effect=failure),
+        patch("tapeback.audio.run_program", return_value=failed),
         pytest.raises(TapebackError) as raised,
     ):
         merge_channels(tmp_path / "monitor.wav", tmp_path / "mic.wav", tmp_path, 48000)
 
     assert str(raised.value) == f"ffmpeg failed to merge audio (exit 134){detail}"
     assert raised.value.__cause__ is None
-    assert raised.value.__suppress_context__
 
 
 def test_a_file_is_called_by_its_name_and_not_by_its_place(tmp_path):
@@ -94,11 +92,11 @@ def test_a_file_is_called_by_its_name_and_not_by_its_place(tmp_path):
     meeting = tmp_path / "meeting.mp3"
     meeting.write_text("not a sound")
     stderr = f"{meeting}: Invalid data found when processing input\n".encode()
-    failure = subprocess.CalledProcessError(1, ["ffmpeg"], stderr=stderr)
+    failed = subprocess.CompletedProcess(["ffmpeg"], 1, b"", stderr)
 
     with (
         patch("tapeback.audio.shutil.which", return_value="ffmpeg"),
-        patch("tapeback.audio.subprocess.run", side_effect=failure),
+        patch("tapeback.audio.run_program", return_value=failed),
         pytest.raises(TapebackError) as raised,
     ):
         convert_to_mono16k(meeting, tmp_path)

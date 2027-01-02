@@ -20,6 +20,7 @@ from tapeback._errors import TapebackError
 from tapeback._gpu import free_gpu_memory
 from tapeback._lazy import TranscriberLike, load_transcriber
 from tapeback._other_side import whole_side
+from tapeback._stt_models import ENGINE_MODELS
 from tapeback._timing import is_stage_progress
 from tapeback.formatter import IN_PROGRESS, format_live_markdown
 from tapeback.models import Segment, Word
@@ -30,6 +31,11 @@ from tapeback.vault import save_live_markdown
 SAME_WORD_SECONDS = 0.3
 # No more of a take is read at once: with no model for it, an hour of a call was 1.2 GB of memory.
 MOST_OF_A_PIECE_SECONDS = 300
+# The thread is waited for so long once its model has ended. One that downloads the model goes on,
+# and the note waits for the same file.
+_ENDS_IN_SECONDS = 5.0
+# A Whisper in this process cannot be ended, and two of them do not fit a small card.
+_PIECE_SECONDS = 120.0
 
 
 def find_data_offset(path: Path) -> int:
@@ -217,7 +223,9 @@ class LiveTranscriber:
         if self._transcriber is not None:
             self._transcriber.give_up()
         if self._settings.stt_backend == "local":
-            self._thread.join(timeout=120)
+            self._thread.join(
+                timeout=_ENDS_IN_SECONDS if self._model_is_apart() else _PIECE_SECONDS
+            )
         self._try(lambda: self._write_live_markdown("recorded, no note yet"))
 
         # Free GPU memory so the full pipeline can use it (no-op for remote STT).
@@ -225,6 +233,10 @@ class LiveTranscriber:
             del self._transcriber
             self._transcriber = None
             free_gpu_memory()
+
+    def _model_is_apart(self) -> bool:
+        """In a process of its own, which has ended by now."""
+        return self._settings.stt_model in ENGINE_MODELS or self._settings.isolate_transcription
 
     def _ensure_transcriber(self) -> TranscriberLike:
         """Lazily create the configured transcription backend."""

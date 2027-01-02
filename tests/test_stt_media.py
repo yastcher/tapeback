@@ -60,7 +60,7 @@ def test_encode_mp3_failure_raises(tmp_path):
     failed = MagicMock(returncode=1, stderr=b"boom")
     with (
         patch("tapeback._stt_media._check_ffmpeg"),
-        patch("tapeback._stt_media.subprocess.run", return_value=failed),
+        patch("tapeback._stt_media.run_program", return_value=failed),
         pytest.raises(RuntimeError, match="ffmpeg failed while encoding MP3"),
     ):
         _encode_mp3(src, mp3, timeout=30.0)
@@ -73,7 +73,7 @@ def test_encode_mp3_timeout_raises(tmp_path):
     with (
         patch("tapeback._stt_media._check_ffmpeg"),
         patch(
-            "tapeback._stt_media.subprocess.run",
+            "tapeback._stt_media.run_program",
             side_effect=subprocess.TimeoutExpired(cmd="ffmpeg", timeout=1.0),
         ),
         pytest.raises(RuntimeError, match="ffmpeg timed out"),

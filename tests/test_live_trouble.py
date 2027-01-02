@@ -3,6 +3,8 @@ recording goes on, and the terminal says what is wrong in a line, once."""
 
 import itertools
 import shutil
+import threading
+import time
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -168,3 +170,51 @@ def test_the_two_sides_stand_in_the_draft_as_they_were_said(tmp_path, tmp_vault,
 
     said = [line for line in _draft(live).splitlines() if line.startswith("[")]
     assert said == ["[00:00:00] **Other:** Shall we start?", "[00:00:03] **You:** I am fine."]
+
+
+def test_nobody_waits_for_a_model_that_is_still_being_downloaded(tmp_path, tmp_vault, monkeypatch):
+    """Ctrl+C had ended the recorders, and for two minutes nothing was said of the note."""
+    monkeypatch.setattr("tapeback.live._ENDS_IN_SECONDS", 0.05)
+    monkeypatch.setattr("tapeback.live._PIECE_SECONDS", 30.0)
+    _both_sides(tmp_path, seconds=6.0)
+    asked, there = threading.Event(), threading.Event()
+
+    def download(_settings):
+        asked.set()
+        there.wait(20)
+        raise TapebackError("nobody needs it any more")
+
+    with patch("tapeback.live.load_transcriber", side_effect=download):
+        live = _live(tmp_path, tmp_vault, stt_model="gigaam-v4")
+        live.start()
+        assert asked.wait(20)
+        began = time.monotonic()
+        live.stop()
+        waited = time.monotonic() - began
+        there.set()
+
+    assert waited < 10
+
+
+@pytest.mark.parametrize(
+    ("options", "apart"),
+    [
+        ({"stt_model": "gigaam-v4"}, True),
+        ({"stt_model": "tiny", "isolate_transcription": True}, True),
+        ({"stt_model": "tiny", "isolate_transcription": False}, False),
+    ],
+    ids=["an engine's", "Whisper in a process", "Whisper in this one"],
+)
+def test_a_model_that_cannot_be_ended_is_waited_for(
+    tmp_path, tmp_vault, monkeypatch, options, apart
+):
+    """Two of them do not fit a small card. A process of its own has ended by then."""
+    waited = []
+    _both_sides(tmp_path, seconds=6.0)
+    live = _live(tmp_path, tmp_vault, **options)
+    live.start()
+    monkeypatch.setattr(live._thread, "join", lambda timeout: waited.append(timeout))
+
+    live.stop()
+
+    assert waited == [5.0 if apart else 120.0]

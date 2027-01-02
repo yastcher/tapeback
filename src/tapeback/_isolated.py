@@ -84,6 +84,27 @@ def _end_what_is_at_work() -> None:
         stop_process(process)
 
 
+def run_program(
+    command: list[str], *, timeout: float | None = None
+) -> subprocess.CompletedProcess[bytes]:
+    """`subprocess.run` for one that ends with tapeback, the tray quit for instance. What is typed
+    in the terminal it would take for commands, and Ctrl+C there is for tapeback, which ends it."""
+    with subprocess.Popen(
+        command,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        start_new_session=True,
+    ) as process:
+        _AT_WORK.add(process)
+        try:
+            out, err = process.communicate(timeout=timeout)
+        except BaseException:
+            process.kill()
+            raise
+    return subprocess.CompletedProcess(command, process.returncode, out, err)
+
+
 def job_settings(settings: Settings) -> dict[str, Any]:
     """The subset of settings the worker needs, as JSON-safe values.
 
