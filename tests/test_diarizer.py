@@ -8,6 +8,7 @@ import numpy as np
 import pytest
 from pydantic import SecretStr
 
+from tapeback._pyannote import Diarizer
 from tapeback.channel import (
     classify_segment_by_channel,
     identify_user_speaker,
@@ -15,7 +16,6 @@ from tapeback.channel import (
     split_on_silence,
 )
 from tapeback.diarizer import (
-    Diarizer,
     _resegment_by_words,
     assign_speakers,
     consolidate_segments,
@@ -23,12 +23,11 @@ from tapeback.diarizer import (
 )
 from tapeback.models import DiarizationSegment, Segment, Word
 from tapeback.settings import Settings
-from tests.fake_pyannote import FakeAnnotation, pyannote_output
+from tests.fake_pyannote import FakeAnnotation, by_pyannote, pyannote_output
 from tests.fixtures import (
     create_mono_wav,
     create_stereo_wav,
     create_stereo_wav_segments,
-    mock_pyannote_annotation,
     requires_pyannote,
 )
 
@@ -240,7 +239,7 @@ def test_diarization_reports_how_far_into_the_recording_each_step_is(tmp_vault, 
         hook("segmentation", None, file={}, total=4, completed=2)
         hook("segmentation", "the step's result", file={})  # no counts: not progress
         hook("embeddings", None, file={}, total=10, completed=5)
-        return mock_pyannote_annotation([(0.0, 10.0, "SPEAKER_00")])
+        return FakeAnnotation([(0.0, 10.0, "SPEAKER_00")])
 
     reported: list[str] = []
     ticks = itertools.count(0.0, 100.0)  # every update is past the throttle
@@ -279,7 +278,7 @@ def test_pyannote_3_is_asked_for_the_voices_it_returns_only_when_asked(tmp_vault
     pipeline = MagicMock(return_value=(annotation, np.array([[0.6, 0.8]])))
     with (
         patch("pyannote.audio.Pipeline") as mock_cls,
-        patch("tapeback.diarizer.version", return_value="3.1.1"),
+        patch("tapeback._pyannote.version", return_value="3.1.1"),
     ):
         mock_cls.from_pretrained.return_value = pipeline
         result = Diarizer(settings).diarize(Path("/fake/audio.wav"))
@@ -410,7 +409,9 @@ def test_assign_speakers_labeling(tmp_path, stereo_spec, user_speaker, expected_
         DiarizationSegment(speaker="SPEAKER_01", start=1.0, end=2.0),
     ]
 
-    result = assign_speakers(segments, dsegs, user_speaker=user_speaker, stereo_wav=wav_path)
+    result = assign_speakers(
+        segments, by_pyannote(dsegs), user_speaker=user_speaker, stereo_wav=wav_path
+    )
     assert [s.speaker for s in result] == expected_labels
     # Input not mutated
     assert all(s.speaker is None for s in segments)
@@ -430,7 +431,9 @@ def test_assign_speakers_ambiguous_falls_back_to_pyannote(tmp_path):
         DiarizationSegment(speaker="SPEAKER_01", start=1.0, end=2.0),
     ]
 
-    result = assign_speakers(segments, dsegs, user_speaker="SPEAKER_00", stereo_wav=wav_path)
+    result = assign_speakers(
+        segments, by_pyannote(dsegs), user_speaker="SPEAKER_00", stereo_wav=wav_path
+    )
     assert result[0].speaker == "You"
     assert result[1].speaker == "Speaker 1"
 
@@ -465,7 +468,7 @@ def test_assign_speakers_with_words_and_gaps():
         DiarizationSegment(speaker="SPEAKER_01", start=4.5, end=7.0),
     ]
 
-    result = assign_speakers(segments, dsegs, user_speaker="SPEAKER_00")
+    result = assign_speakers(segments, by_pyannote(dsegs), user_speaker="SPEAKER_00")
     assert result[0].speaker == "You"
     assert result[1].speaker == "You"  # gap word closer to SPEAKER_00
     assert result[2].speaker == "Speaker 1"
@@ -479,7 +482,7 @@ def test_assign_speakers_with_words_and_gaps():
         DiarizationSegment(speaker="SPEAKER_02", start=0.0, end=2.5),
         DiarizationSegment(speaker="SPEAKER_00", start=2.5, end=5.0),
     ]
-    result2 = assign_speakers(segments_reversed, dsegs_reversed, user_speaker=None)
+    result2 = assign_speakers(segments_reversed, by_pyannote(dsegs_reversed), user_speaker=None)
     assert result2[0].speaker == "Speaker 1"  # SPEAKER_02 appeared first
     assert result2[1].speaker == "Speaker 2"
 
@@ -505,7 +508,7 @@ def test_resegment_splits_at_speaker_boundary():
         DiarizationSegment(speaker="SPEAKER_01", start=14.0, end=18.0),
     ]
 
-    result = _resegment_by_words(seg, dsegs)
+    result = _resegment_by_words(seg, by_pyannote(dsegs), nearest=True)
     assert len(result) == 2
     assert result[0][1] == "SPEAKER_00"
     assert result[0][0].text == "hello world"
@@ -526,19 +529,23 @@ def test_resegment_single_speaker_no_split():
     )
     dsegs = [DiarizationSegment(speaker="SPEAKER_00", start=0.0, end=5.0)]
 
-    result = _resegment_by_words(seg, dsegs)
+    result = _resegment_by_words(seg, by_pyannote(dsegs), nearest=True)
     assert len(result) == 1
     assert result[0][1] == "SPEAKER_00"
 
 
-def test_resegment_no_words_fallback():
-    """Segment without words uses whole-segment speaker lookup."""
-    seg = Segment(start=0.0, end=5.0, text="hello")
-    dsegs = [DiarizationSegment(speaker="SPEAKER_00", start=0.0, end=5.0)]
+@pytest.mark.parametrize(
+    ("start", "room", "speaker"),
+    [(1.0, False, "Speaker 1"), (5.0, False, "Speaker 1"), (5.0, True, "Room")],
+)
+def test_a_segment_without_words_is_looked_up_whole(start, room, speaker):
+    """Outside every turn it is the nearest speaker's, and at the microphone nobody's."""
+    segment = Segment(start=start, end=start + 1.5, text="hello")
+    turns = [DiarizationSegment(speaker="SPEAKER_00", start=0.0, end=4.0)]
 
-    result = _resegment_by_words(seg, dsegs)
-    assert len(result) == 1
-    assert result[0][1] == "SPEAKER_00"
+    (labeled,) = assign_speakers([segment], by_pyannote(turns), room=room)
+
+    assert labeled.speaker == speaker
 
 
 # --- consolidate_segments ---
@@ -597,7 +604,7 @@ def test_assign_speakers_splits_multi_speaker_segment():
         DiarizationSegment(speaker="SPEAKER_01", start=14.0, end=18.0),
     ]
 
-    result = assign_speakers([seg], dsegs)
+    result = assign_speakers([seg], by_pyannote(dsegs))
     assert len(result) == 2
     assert result[0].speaker == "Speaker 1"
     assert result[0].text == "hello world"
@@ -736,6 +743,6 @@ def test_a_known_voice_takes_its_name_and_the_others_count_from_one():
         for i in range(3)
     ]
 
-    result = assign_speakers(segments, dsegs, names={"SPEAKER_01": "Ann"})
+    result = assign_speakers(segments, by_pyannote(dsegs), names={"SPEAKER_01": "Ann"})
 
     assert [s.speaker for s in result] == ["Speaker 1", "Ann", "Speaker 2"]

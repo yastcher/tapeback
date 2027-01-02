@@ -1,31 +1,37 @@
-import shutil
-import subprocess
+import contextlib
 import sys
+import threading
 import time
 from collections.abc import Callable
 from importlib.metadata import version as _pkg_version
 from pathlib import Path
-from typing import get_args
 
 import click
 
-from tapeback import _session, _stt_caps, const
-from tapeback._llama_server import find_binary, model_name
-from tapeback._llm import ENDPOINT, LOCAL, endpoint_address, has_api_key
+from tapeback import _session, const
+from tapeback._errors import TapebackError
+from tapeback._interrupts import ends_as_asked, interrupts_held
+from tapeback._lazy import speech_model_lacks
 from tapeback._monitor_watch import MonitorWatch
 from tapeback._recorder_watch import RecorderWatch
-from tapeback._speaker_name import other_name_problem
-from tapeback._told import at_the_stop, what_was_held
+from tapeback._speaker_name import one_way, other_name_problem
+from tapeback._stt_models import (
+    ENGINE_MODELS,
+    WHISPER_LANGUAGES,
+    WHISPER_SIZES,
+)
+from tapeback._told import at_the_stop, from_elsewhere, with_model
 from tapeback.cli_setup import setup
+from tapeback.cli_status import status
+from tapeback.cli_summarize import summarize
 from tapeback.cli_voices import voices
 from tapeback.recorder import (
     NoActiveRecording,
-    ProcessingFailed,
     Recorder,
-    RecordingTooShort,
-    detect_devices,
+    as_session_name,
+    without_a_note,
 )
-from tapeback.settings import LLMProvider, Settings, SummaryTemplate, get_settings
+from tapeback.settings import Settings, SettingsRefused, get_settings
 
 
 def _echo_status(msg: str) -> None:
@@ -45,6 +51,15 @@ def _echo_remote_stt_notice(settings: Settings, *, live: bool = False) -> None:
     else:
         msg = f"Remote STT enabled: meeting audio will be uploaded to {settings.stt_backend}."
     click.echo(msg, err=True)
+
+
+def _who_waits(settings: Settings) -> str:
+    """For whoever has missed the line about it, in a closed terminal or the tray's log."""
+    waiting = len(without_a_note(settings))
+    if not waiting:
+        return ""
+    have = "recording has" if waiting == 1 else "recordings have"
+    return f"{waiting} {have} no note yet: `tapeback status` names the command."
 
 
 def _one_name(_ctx: click.Context, _param: click.Parameter, names: tuple[str, ...]) -> str | None:
@@ -95,25 +110,40 @@ class _OneOnOne(click.Command):
         return super().parse_args(ctx, args)
 
 
-def _settings_with(other_name: str | None) -> Settings:
-    """The settings, with the name --with gave; one no note can hold is refused here,
-    before anything is recorded."""
-    settings = get_settings()
+def _settings_with(other_name: str | None, model: str | None = None) -> Settings:
+    """The settings, with what --with and --model gave; a name no note can hold and a model
+    nobody has are refused here, before anything is recorded."""
+    settings = get_settings(stt_model=model)
     if other_name is not None:
         if problem := other_name_problem(other_name, settings.your_name):
             raise click.BadParameter(f"{problem}.", param_hint="--with")
-        settings.other_name = other_name
+        settings.other_name = one_way(other_name)
     return settings
 
 
-@click.group()
+class _Cli(click.Group):
+    """What tapeback cannot do, and a file the system refuses it, end in a line about it. The
+    traceback of anything else is for whoever mends it."""
+
+    def invoke(self, ctx: click.Context) -> object:
+        try:
+            return super().invoke(ctx)
+        except TapebackError as exc:
+            raise click.ClickException(str(exc)) from exc
+        except OSError as exc:
+            if exc.filename is None:
+                raise
+            raise click.ClickException(f"{exc.strerror}: {exc.filename}") from exc
+
+
+@click.group(cls=_Cli)
 @click.version_option(_pkg_version("tapeback"), prog_name="tapeback")
 def cli() -> None:
     """tapeback — local meeting recorder for Obsidian.
 
     Records system audio + microphone via PipeWire/PulseAudio,
-    transcribes locally with Whisper, identifies speakers with pyannote,
-    saves Markdown notes to your Obsidian vault.
+    transcribes locally, tells the speakers apart, saves Markdown
+    notes to your Obsidian vault.
 
     Works with any video call platform (Meet, Zoom, Teams, Telegram, Discord).
 
@@ -125,7 +155,8 @@ def cli() -> None:
     \b
     Configuration:
       All settings via TAPEBACK_* env vars or ~/.config/tapeback/.env or .env file.
-      tapeback setup turns diarization and the summary on or off.
+      tapeback setup picks the speech model and turns diarization and the
+      summary on or off.
       See: https://github.com/yastcher/tapeback#configuration
     """
 
@@ -139,6 +170,7 @@ def cli() -> None:
 @click.option(
     "--no-live", is_flag=True, help="Disable live transcription (overrides TAPEBACK_LIVE)"
 )
+@ends_as_asked()
 def start(
     name: str | None,
     other_name: str | None,
@@ -162,35 +194,72 @@ def start(
     settings.diarize_mic = settings.diarize_mic or diarize_mic
     settings.summarize = settings.summarize and not no_summarize
 
-    monitor, mic = detect_devices(settings)
-    session = Recorder().start(settings, session_name=name)
+    session = Recorder().start(settings, session_name=name and as_session_name(name))
     recorder = Recorder().of(session)
-    session_path = _session.directory(session)
+    with contextlib.suppress(KeyboardInterrupt):
+        _watch(recorder, session, settings, live=settings.live and not no_live)
+
+    try:
+        # `tapeback stop` from another terminal claimed the session and owns the pipeline;
+        # dead recorders alone never end it (ADR-022).
+        if not recorder.is_recording():
+            return
+
+        click.echo("\nStopping...", err=True)
+        then = "The note takes a few minutes. Ctrl+C again ends it now, with what is ready."
+        click.echo(then, err=True)
+        from tapeback._stopped import stop_and_process
+
+        stop_and_process(
+            recorder,
+            settings,
+            diarize=not no_diarize,
+            do_summarize=not no_summarize,
+            on_status=_echo_status,
+        )
+    except NoActiveRecording:
+        # Peer `tapeback stop` won the race between is_recording() and stop().
+        return
+    except KeyboardInterrupt:
+        _end_early(_session.directory(session), recorder)
+
+
+def _watch(
+    recorder: Recorder, session: _session.SessionData, settings: Settings, *, live: bool
+) -> None:
+    """The recording, until it is stopped: in another terminal, or here with Ctrl+C."""
+    directory = _session.directory(session)
     live_transcriber = None
     try:
         click.echo(f"Recording started: {session['session_name']}", err=True)
-        click.echo(f"Monitor: {monitor}", err=True)
-        click.echo(f"Mic: {mic}", err=True)
+        click.echo(f"Monitor: {session['devices']['monitor']}", err=True)
+        click.echo(f"Mic: {session['devices']['mic']}", err=True)
 
-        if settings.live and not no_live:
+        if live:
             # Numpy cut short is not imported again, and a thread not begun cannot be waited for.
-            with _session.interrupts_held():
+            with interrupts_held():
                 from tapeback.live import LiveTranscriber
 
-                channels = (session_path / const.FILE_MIC, session_path / const.FILE_MONITOR)
+                channels = (directory / const.FILE_MIC, directory / const.FILE_MONITOR)
                 live_transcriber = LiveTranscriber(
-                    settings, session_path.name, *channels, is_recording=recorder.is_recording
+                    settings, directory.name, *channels, is_recording=recorder.is_recording
                 )
                 live_transcriber.start()
             click.echo(f"Live transcript: {live_transcriber.live_md_path}", err=True)
 
         _echo_remote_stt_notice(settings, live=live_transcriber is not None)
+        if waits := _who_waits(settings):
+            click.echo(waits, err=True)
 
         click.echo("Run 'tapeback stop' to finish and transcribe.", err=True)
         click.echo("Or press Ctrl+C to stop and transcribe now.", err=True)
+        # Seconds of the Hub's silence are no reason to leave the recorders unwatched.
+        asking = threading.Thread(target=_warn_of_no_transcript, args=(settings,), daemon=True)
+        asking.start()
+        asking.join(const.ANSWERED_AT_ONCE_SECONDS)
 
         recorders = RecorderWatch(recorder, settings)
-        watch = MonitorWatch(session_path / const.FILE_MONITOR, settings)
+        watch = MonitorWatch(directory / const.FILE_MONITOR, settings)
         while recorder.is_recording():
             for line in recorders.poll():
                 click.echo(line, err=True)
@@ -201,79 +270,84 @@ def start(
             if warning := watch.poll():
                 click.echo(warning, err=True)
             time.sleep(const.RECORDER_POLL_SECONDS)
-    except KeyboardInterrupt:
-        pass
+    finally:
+        if live_transcriber is not None:
+            live_transcriber.stop()
 
-    try:
-        # `tapeback stop` from another terminal claimed the session and owns the pipeline;
-        # dead recorders alone never end it (ADR-022).
-        if not recorder.is_recording():
-            return
 
-        click.echo("\nStopping...", err=True)
-        from tapeback.pipeline import stop_and_process
+def _warn_of_no_transcript(settings: Settings) -> None:
+    if problem := speech_model_lacks(settings):
+        click.echo(f"Warning: this call will get no transcript: {problem}", err=True)
 
-        stop_and_process(
-            recorder,
-            settings,
-            live_transcriber=live_transcriber,
-            diarize=not no_diarize,
-            do_summarize=not no_summarize,
-            on_status=_echo_status,
-        )
-    except NoActiveRecording:
-        # Peer `tapeback stop` won the race between is_recording() and stop().
+
+def _end_early(directory: Path, recorder: Recorder | None = None) -> None:
+    """Ctrl+C came before the note."""
+    if recorder is not None and recorder.is_unfinished():
+        kept = "The recording is not finished: run `tapeback stop` to make its note."
+    elif _session.waits_for_its_note(directory):
+        kept = _session.still_to_make(directory)
+    else:  # whoever stopped it in another terminal makes the note
         return
-    except (RecordingTooShort, ProcessingFailed) as failed:
-        click.echo(str(failed), err=True)
-        sys.exit(1)
-    except KeyboardInterrupt:
-        _echo_aborted(recorder, session_path)
-
-
-def _echo_aborted(recorder: Recorder, directory: Path) -> None:
-    if recorder.is_unfinished():
-        said = "Aborted. The recording is not finished: run 'tapeback stop' to make its note."
-    else:
-        said = f"Aborted during processing. Audio files kept in {directory}/"
-    click.echo(f"\n{said}", err=True)
+    click.echo(f"\nStopped. {kept}", err=True)
+    sys.exit(1)
 
 
 @cli.command()
+@ends_as_asked()
 def stop() -> None:
     """Stop recording from another terminal.
 
     Sends stop signal to a running 'tapeback start' process,
     then transcribes and saves the recording to vault.
     """
-    settings = get_settings()
-    session = Recorder().session_to_stop()
+    try:
+        session = Recorder().session_to_stop()
+    except NoActiveRecording as nothing:
+        with contextlib.suppress(SettingsRefused):
+            if waits := _who_waits(get_settings()):
+                raise NoActiveRecording(f"{nothing} {waits}") from None
+        raise
     recorder = Recorder().of(session)
 
     try:
+        settings = _settings_of_the_note(recorder)
         _echo_remote_stt_notice(at_the_stop(settings, session))
 
-        from tapeback.pipeline import stop_and_process
+        from tapeback._stopped import stop_and_process
 
         stop_and_process(recorder, settings, on_status=_echo_status)
-    except (RecordingTooShort, ProcessingFailed) as failed:
-        click.echo(str(failed), err=True)
-        sys.exit(1)
     except KeyboardInterrupt:
-        _echo_aborted(recorder, _session.directory(session))
-        sys.exit(1)
+        _end_early(_session.directory(session), recorder)
+
+
+def _settings_of_the_note(recorder: Recorder) -> Settings:
+    try:
+        return get_settings()
+    except SettingsRefused as refused:
+        from tapeback._stopped import end_without_a_note
+
+        end_without_a_note(recorder, refused, _echo_status)
 
 
 @cli.command(cls=_OneOnOne)
 @click.argument("audio_file", type=click.Path(exists=True))
 @click.option("--name", default=None, help="Session name for output file")
+@click.option(
+    "--model",
+    metavar="NAME",
+    help="Speech model for this run alone: "
+    + "".join(f"{model.name} ({model.knows}), " for model in ENGINE_MODELS.values())
+    + f"or a Whisper such as {WHISPER_SIZES[0]} ({len(WHISPER_LANGUAGES)} languages)",
+)
 @_with_option(" in a stereo WAV")
 @click.option("--diarize-mic", is_flag=True, help="Tell microphone speakers apart in stereo WAVs")
 @click.option("--no-diarize", is_flag=True, help="Skip speaker diarization")
 @click.option("--no-summarize", is_flag=True, help="Skip LLM summarization")
-def process(
+@ends_as_asked()
+def process(  # noqa: PLR0913 -- click passes every option as an argument
     audio_file: str,
     name: str | None,
+    model: str | None,
     other_name: str | None,
     no_diarize: bool,
     no_summarize: bool,
@@ -284,14 +358,26 @@ def process(
     Stereo WAVs use both channels; other files use mono. Speaker labels depend
     on the transcription model and diarization settings.
 
+    A recording that got no note is kept in a directory, which the line about it
+    names. Give that one, and the note is what its stop would have made.
+
     \b
     Examples:
       tapeback process meeting.mp3
       tapeback process call.wav --name "client-call" --no-diarize
       tapeback process call.wav --with Anna
+      tapeback process call.wav --model parakeet-ultra
     """
-    settings = _settings_with(other_name)
+    settings = _settings_with(other_name, model)
     settings.diarize_mic = settings.diarize_mic or diarize_mic
+    if Path(audio_file).is_dir():
+        settings.diarize = settings.diarize and not no_diarize
+        settings.summarize = settings.summarize and not no_summarize
+        directory = Path(audio_file).resolve()
+        _process_recording(directory, settings, name=name, other_name=other_name, model=model)
+        return
+    if problem := speech_model_lacks(settings):
+        raise click.ClickException(problem)
     _echo_remote_stt_notice(settings)
 
     from tapeback.pipeline import is_stereo, process_file
@@ -302,171 +388,51 @@ def process(
             f"{given} needs a stereo WAV: your microphone in the left channel, "
             "the other side in the right."
         )
-    try:
-        process_file(
-            Path(audio_file),
-            settings,
-            name=name,
-            diarize=not no_diarize,
-            do_summarize=not no_summarize,
-            on_status=_echo_status,
-        )
-    except _stt_caps.OpenAITranscriptionError as exc:
-        raise click.ClickException(str(exc)) from None
-
-
-@cli.command()
-@click.argument("file", type=click.Path(exists=True))
-@click.option(
-    "--provider",
-    type=click.Choice(get_args(LLMProvider.__value__)),
-    default=None,
-    help="Override LLM provider",
-)
-@click.option(
-    "--model",
-    default=None,
-    help="Override LLM model; with --provider local, TAPEBACK_LLM_LOCAL_MODEL names it",
-)
-@click.option(
-    "--template",
-    type=click.Choice([name for name in get_args(SummaryTemplate.__value__) if name != "custom"]),
-    help="Set summary focus",
-)
-@click.option("--template-file", help="Use a UTF-8 .md or .txt file as summary instructions")
-@click.option(
-    "--show-masked",
-    is_flag=True,
-    help="Print what would be sent to the provider and exit, without sending it",
-)
-def summarize(
-    file: str,
-    provider: str | None,
-    model: str | None,
-    template: SummaryTemplate | None,
-    template_file: str | None,
-    show_masked: bool,
-) -> None:
-    """Summarize an existing transcript markdown file.
-
-    Sends the transcript to an LLM and adds a summary section with
-    brief overview, action items, and key decisions.
-
-    \b
-    Requires the llm extra: uv pip install tapeback[llm]. A cloud
-    provider needs its key: TAPEBACK_LLM_API_KEY or its own variable
-    (ANTHROPIC_API_KEY, GEMINI_API_KEY, etc.). openai_compatible needs
-    TAPEBACK_LLM_BASE_URL and TAPEBACK_LLM_MODEL; local needs llama.cpp's
-    llama-server and no key.
-
-    \b
-    Examples:
-      tapeback summarize vault/meetings/2026-03-26.md
-      tapeback summarize transcript.md --provider gemini
-      tapeback summarize transcript.md --show-masked   # check TAPEBACK_MASK_PII
-    """
-    if template is not None and template_file is not None:
-        raise click.UsageError("Use --template or --template-file, not both.")
-    settings = get_settings()
-
-    overrides: dict[str, str] = {}
-    if provider:
-        overrides["llm_provider"] = provider
-    if model:
-        overrides["llm_model"] = model
-    if template_file is not None:
-        overrides.update(summary_template="custom", summary_template_file=template_file)
-    elif template is not None:
-        overrides["summary_template"] = template
-    if overrides:
-        settings = settings.model_copy(update=overrides)
-
-    from tapeback.summarizer import (
-        extract_transcript_from_markdown,
-        format_summary_markdown,
-        inject_summary_into_markdown,
-        masked_preview,
-        note_has_room_speakers,
-        summarize_note,
+    process_file(
+        Path(audio_file),
+        settings,
+        name=as_session_name(name or Path(audio_file).stem),
+        diarize=not no_diarize,
+        do_summarize=not no_summarize,
+        on_status=_echo_status,
     )
 
-    path = Path(file)
-    md_content = path.read_text()
 
-    transcript = extract_transcript_from_markdown(md_content)
-    if not transcript.strip():
-        click.echo("Error: No transcript content found in file.", err=True)
-        raise SystemExit(1)
+def _process_recording(
+    directory: Path,
+    settings: Settings,
+    *,
+    name: str | None,
+    other_name: str | None,
+    model: str | None,
+) -> None:
+    from tapeback._stopped import is_tapebacks, make_note, recording_in
 
-    if show_masked:
-        # Report to stderr and the payload to stdout, so it can be piped or diffed.
-        masked, counts = masked_preview(
-            transcript, settings, room_speakers=note_has_room_speakers(md_content)
+    session = recording_in(directory)
+    # Asked first: it may also say where tapeback's own folders are.
+    if Path.cwd().is_relative_to(directory) and Path(".env").exists():
+        raise click.ClickException(
+            f"The .env of {Path.cwd()} counts as yours while you are in it: run the command "
+            "from a folder of your own."
         )
-        if not settings.mask_pii:
-            click.echo("Masking is off (TAPEBACK_MASK_PII) — sent verbatim:", err=True)
-        else:
-            tally = ", ".join(f"{label} {n}" for label, n in sorted(counts.items()))
-            click.echo(f"Masked: {tally or 'nothing matched'}", err=True)
-        click.echo(masked)
-        return
-
-    click.echo("Summarizing...", err=True)
-    summary = summarize_note(md_content, transcript, settings)
-    summary_md = format_summary_markdown(summary)
-    new_content = inject_summary_into_markdown(md_content, summary_md)
-    path.write_text(new_content)
-    click.echo(f"Summary added to {path}", err=True)
-
-
-@cli.command()
-def status() -> None:
-    """Show current recording status and settings.
-
-    Displays whether a recording is in progress, the vault, the STT backend and
-    model, the LLM (whether its key is set, never the key; an endpoint's host and
-    port; the local server and model), the HF token, and the audio sources.
-    """
-    settings = get_settings()
-
-    recorder = Recorder()
-    session = recorder.get_session_info()
-
-    if session:
-        click.echo(f"Recording in progress: {session['session_name']}")
-        click.echo(f"Started at: {session['started_at']}")
-        own, settings = settings, at_the_stop(settings, session)  # what a stop here goes by
-        if said := what_was_held(own, settings):
-            click.echo(said)
-    else:
-        click.echo("Not recording.")
-
-    click.echo(f"\nVault: {settings.vault_path}")
-    click.echo(f"STT backend: {settings.stt_backend}")
-    click.echo(f"STT model: {settings.stt_model}")
-    if settings.stt_backend == "local":
-        click.echo(f"Device: {settings.device}")
-    click.echo(f"Language: {settings.language}")
-    # Whether a key is configured, never the key: the question people open .env for.
-    hf_token = "set" if settings.hf_token.get_secret_value() else "not set"
-    if settings.llm_provider == ENDPOINT:
-        # Host and port only: a path or query can carry a token too.
-        model = settings.llm_model or "not set"
-        click.echo(f"LLM: {ENDPOINT} at {endpoint_address(settings)}, model {model}")
-    elif settings.llm_provider == LOCAL:
-        server = find_binary(settings.llm_local_server) or f"{settings.llm_local_server} not found"
-        click.echo(f"LLM: {LOCAL}, model {model_name(settings)}, server {server}")
-    else:
-        llm_key = "set" if has_api_key(settings) else "not set"
-        click.echo(f"LLM: {settings.llm_provider}, key {llm_key}")
-    click.echo(f"HF token: {hf_token}")
-
-    if shutil.which("pactl"):
-        click.echo("\nAudio sources:")
-        command = ["pactl", "list", "sources", "short"]
-        result = subprocess.run(command, capture_output=True, text=True, check=False)
-        if result.returncode == 0:
-            click.echo(result.stdout)
+    theirs = not is_tapebacks(directory, settings)
+    if theirs:
+        session = from_elsewhere(session, settings)
+    if model:
+        session = with_model(session, settings)
+    if name:
+        session["session_name"] = as_session_name(name)
+    if other_name:
+        session["other_name"] = settings.other_name
+    told = at_the_stop(settings, session)
+    if problem := speech_model_lacks(told):
+        raise click.ClickException(problem)
+    _echo_remote_stt_notice(told)
+    try:
+        make_note(session, settings, _echo_status, keep_files=theirs)
+    except KeyboardInterrupt:
+        click.echo(f"\nStopped. {_session.still_to_make(directory)}", err=True)
+        sys.exit(1)
 
 
 @cli.command()
@@ -492,4 +458,6 @@ def tray() -> None:
 
 
 cli.add_command(setup)
+cli.add_command(status)
+cli.add_command(summarize)
 cli.add_command(voices)

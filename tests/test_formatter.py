@@ -2,6 +2,7 @@
 
 import pytest
 
+from tapeback._errors import TapebackError
 from tapeback.formatter import (
     TranscriptMeta,
     _format_duration_hms,
@@ -35,11 +36,11 @@ def test_seconds_render_across_minute_and_hour_boundaries(seconds, hms, human, t
 
 def test_format_markdown_pipeline():
     """format_markdown should produce complete markdown with frontmatter, timecodes,
-    speaker labels, short-segment filtering, and consecutive-speaker merging."""
+    speaker labels, without a short hum, and with consecutive speakers merged."""
     segments = [
-        # Short segment — should be filtered out (< 1s). Not at 0, where its end
-        # minus its start equals its end plus its start.
-        Segment(start=0.3, end=0.8, text="Too short.", speaker="You"),
+        # A hum under a second is left out. Not at 0, where its end minus its start equals
+        # its end plus its start.
+        Segment(start=0.3, end=0.8, text="Hmm.", speaker="You"),
         # Two consecutive "You" segments — should merge
         Segment(start=1.0, end=5.0, text="Hello there.", speaker="You"),
         Segment(start=5.0, end=10.0, text="How are you?", speaker="You"),
@@ -57,16 +58,18 @@ def test_format_markdown_pipeline():
             audio_rel_path="attachments/audio/2026-03-17_14-30-00.wav",
             duration_seconds=5025.0,
             language="en",
+            stt_model="gigaam-v4",
         ),
     )
 
-    # The short segment is gone, and consecutive segments of a speaker merged.
+    # The hum is gone, and consecutive segments of a speaker merged.
     assert result == (
         "---\n"
         "date: 2026-03-17\n"
         'time: "14:30"\n'
         'duration: "01:23:45"\n'
         "language: en\n"
+        "stt_model: gigaam-v4\n"
         'audio: "[[attachments/audio/2026-03-17_14-30-00.wav]]"\n'
         "tags:\n"
         "  - meeting\n"
@@ -96,13 +99,14 @@ def test_a_session_without_a_time_shows_midnight():
             audio_rel_path="attachments/audio/standup.wav",
             duration_seconds=5.0,
             language="en",
+            stt_model="gigaam-v4",
         ),
     ).splitlines()
 
     assert lines[1] == "date: standup"
     assert lines[2] == 'time: "00:00"'
-    assert lines[11] == "# Meeting standup 00:00"
-    assert format_live_markdown([], "standup", "en").splitlines()[0] == (
+    assert "# Meeting standup 00:00" in lines
+    assert format_live_markdown([], "standup", "en", "gigaam-v4").splitlines()[0] == (
         "# Live Transcript standup 00:00"
     )
 
@@ -156,6 +160,7 @@ def test_format_markdown_preserves_pauses():
             audio_rel_path="audio.wav",
             duration_seconds=13.0,
             language="en",
+            stt_model="gigaam-v4",
         ),
     )
 
@@ -178,6 +183,7 @@ def test_format_markdown_writes_one_transcript_without_a_heading():
             audio_rel_path="audio.wav",
             duration_seconds=5.0,
             language="en",
+            stt_model="gigaam-v4",
         ),
     )
 
@@ -200,6 +206,7 @@ def test_the_note_names_each_gap_and_whether_its_recorder_came_back():
             audio_rel_path="audio.wav",
             duration_seconds=60.0,
             language="en",
+            stt_model="gigaam-v4",
             gaps=gaps,
         ),
     )
@@ -237,6 +244,7 @@ def test_the_meeting_apps_output_is_not_blamed_for_a_side_that_was_never_recorde
             audio_rel_path="audio.wav",
             duration_seconds=60.0,
             language="en",
+            stt_model="gigaam-v4",
             monitor_silent=True,
             gaps=(gap,),
         ),
@@ -395,6 +403,7 @@ def test_format_live_markdown_with_segments():
         segments=segments,
         session_name="2026-04-18_14-30-00",
         language="en",
+        stt_model="gigaam-v4",
     )
 
     # No front matter and no duration: the recording is still going.
@@ -421,6 +430,7 @@ def test_format_live_markdown_empty_segments():
         segments=[],
         session_name="2026-04-18_14-30-00",
         language="en",
+        stt_model="gigaam-v4",
     )
 
     assert result == (
@@ -443,20 +453,20 @@ def test_format_live_markdown_empty_segments():
 
 def test_save_live_markdown_creates_and_overwrites(settings, tmp_vault):
     """save_live_markdown should create the file and overwrite on subsequent calls."""
-    path1 = save_live_markdown("# First", settings, "test-session")
+    path1 = save_live_markdown("# Live Transcript 1", settings, "test-session")
     assert path1.exists()
-    assert path1.read_text() == "# First"
+    assert path1.read_text() == "# Live Transcript 1"
     assert path1.name == "test-session_live.md"
 
     # Overwrites, not unique suffix
-    path2 = save_live_markdown("# Second", settings, "test-session")
+    path2 = save_live_markdown("# Live Transcript 2", settings, "test-session")
     assert path2 == path1
-    assert path2.read_text() == "# Second"
+    assert path2.read_text() == "# Live Transcript 2"
 
 
 def test_remove_live_markdown(settings, tmp_vault):
     """remove_live_markdown should delete the file without error."""
-    save_live_markdown("# Content", settings, "test-session")
+    save_live_markdown("# Live Transcript 1", settings, "test-session")
     md_path = tmp_vault / "meetings" / "test-session_live.md"
     assert md_path.exists()
 
@@ -465,3 +475,22 @@ def test_remove_live_markdown(settings, tmp_vault):
 
     # Should not raise on missing file
     remove_live_markdown(settings, "test-session")
+
+
+@pytest.mark.parametrize("encoding", ["utf-8", "cp1251"])
+def test_the_note_of_a_recording_called_demo_live_is_no_draft_of_demo(
+    settings, tmp_vault, encoding
+):
+    """It was deleted with the draft there had been none of, and a live note was written over it."""
+    note = tmp_vault / "meetings" / "demo_live.md"
+    note.parent.mkdir(parents=True, exist_ok=True)
+    words = (
+        "---\ndate: demo_live\n---\n\n# Meeting demo live\n\n\u041f\u0440\u0438\u0432\u0435\u0442\n"
+    )
+    note.write_text(words, encoding=encoding)
+
+    remove_live_markdown(settings, "demo")
+    with pytest.raises(TapebackError, match=r"demo_live\.md is the note of another recording$"):
+        save_live_markdown("# Live Transcript demo", settings, "demo")
+
+    assert note.read_text(encoding=encoding) == words

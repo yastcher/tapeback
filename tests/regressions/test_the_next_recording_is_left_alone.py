@@ -29,11 +29,16 @@ from tapeback import recorder as recorder_module
 from tapeback._session import SessionData
 from tapeback.cli import cli
 from tapeback.live import LiveTranscriber
-from tapeback.recorder import NoActiveRecording, Recorder
+from tapeback.recorder import Recorder
 from tapeback.settings import Settings
 from tests.fake_openai import reply, stt_endpoint
 from tests.fake_parecord import Calls, gone, wait_until
-from tests.fixtures import create_mono_wav_segments, requires_dbus_next
+from tests.fixtures import (
+    create_mono_wav,
+    create_mono_wav_segments,
+    mock_whisper_transcribe,
+    requires_dbus_next,
+)
 
 RATE = 48000
 # In which a live transcript that reads once a second does so twice.
@@ -210,6 +215,35 @@ def test_the_last_piece_of_the_first_recording_is_not_read_off_the_next(
     recordings.next_goes_on()
 
 
+def test_the_live_transcript_leaves_its_files_to_the_next_one(tmp_path, tmp_vault):
+    """One of the same name may have begun there while a piece was being transcribed."""
+    settings = Settings(vault_path=tmp_vault, live_min_chunk=0.01)
+    wavs = tmp_path / "mic.wav", tmp_path / "monitor.wav"
+    for wav in wavs:
+        create_mono_wav(wav, duration=0.5, sample_rate=48000)
+    next_draft = tmp_vault / "meetings" / "daily_live.md"
+    next_draft.parent.mkdir()
+    next_files = [next_draft, tmp_path / "chunk_mic.wav", tmp_path / "chunk_monitor.wav"]
+    model = mock_whisper_transcribe([(0.0, 0.5, "Test speech.")])
+    hears = model.transcribe.side_effect
+
+    def while_the_next_one_begins(*args, **kwargs):
+        for file in next_files:
+            file.write_text("the next one's")
+        return hears(*args, **kwargs)
+
+    model.transcribe.side_effect = while_the_next_one_begins
+    with patch("tapeback._whisper.WhisperModel", return_value=model):
+        live = LiveTranscriber(
+            settings, "daily", *wavs, is_recording=lambda: not next_draft.exists()
+        )
+        live._process_chunk()
+        live._process_chunk()
+
+    assert model.transcribe.call_count == 1
+    assert [file.read_text() for file in next_files if file.exists()] == ["the next one's"] * 3
+
+
 def test_a_second_ctrl_c_does_not_tell_to_stop_the_next_recording(
     first_terminal, recordings, waiting_for_the_live_transcript
 ):
@@ -217,8 +251,7 @@ def test_a_second_ctrl_c_does_not_tell_to_stop_the_next_recording(
 
     result = first_terminal([recordings.first_has_begun], [_ctrl_c])
 
-    assert "Aborted" in result.output
-    assert "run 'tapeback stop'" not in result.output
+    assert "run `tapeback" not in result.output
     recordings.next_goes_on()
 
 
@@ -248,7 +281,7 @@ def test_a_second_stop_of_the_first_recording_does_not_end_the_next(
 
     result = runner.invoke(cli, ["stop"])
 
-    assert isinstance(result.exception, NoActiveRecording)
+    assert result.stderr.splitlines()[-1] == "Error: No recording in progress."
     recordings.next_goes_on()
 
 
@@ -266,12 +299,11 @@ def test_a_stop_with_nothing_to_stop_does_not_look_again(runner, recording_start
         session = json.loads(Recorder().session_file.read_text())
         Recorder().session_file.write_text(json.dumps({**session, "stopping": os.getpid()}))
 
-    with patch("tapeback.pipeline.stop_and_process") as stops:
+    with patch("tapeback._stopped.stop_and_process") as stops:
         result = runner.invoke(cli, ["stop"])
 
     stops.assert_not_called()
-    assert isinstance(result.exception, NoActiveRecording)
-    assert str(result.exception) == said
+    assert result.stderr.splitlines()[-1] == f"Error: {said}"
 
 
 @pytest.fixture

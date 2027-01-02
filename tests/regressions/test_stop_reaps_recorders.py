@@ -95,9 +95,11 @@ def test_a_recorder_whose_program_is_still_loading_is_stopped(fake_parecord, mon
     assert wait_until(lambda: len(fake_parecord()) == 3)
     command = Path("/proc/self/cmdline").read_bytes() if it_has == "that of its parent" else b""
     read = Path.read_bytes
-    monkeypatch.setattr(Path, "read_bytes", lambda p: command if p.name == "cmdline" else read(p))
 
-    Recorder().stop()
+    # No longer than the stop: what this test leaves recording is told by its command line too.
+    with monkeypatch.context() as loading:
+        loading.setattr(Path, "read_bytes", lambda p: command if p.name == "cmdline" else read(p))
+        Recorder().stop()
 
     assert [process_state(call.pid) for call in fake_parecord()] == [None, None, None]
 
@@ -112,8 +114,13 @@ def test_a_recorder_that_died_before_it_was_noted_does_not_run(tmp_path):
     os.waitpid(dead, 0)
 
 
-@pytest.mark.parametrize("noted_by", ["this tapeback", "an older one"])
-def test_stop_leaves_alone_a_process_that_took_a_dead_recorders_pid(tmp_path, noted_by):
+@pytest.mark.parametrize(
+    "noted_by",
+    ["this tapeback", "it before a reboot", "an older one", "one without the boot, before it"],
+)
+def test_stop_leaves_alone_a_process_that_took_a_dead_recorders_pid(
+    tmp_path, monkeypatch, noted_by
+):
     """A session outlives its recorders, a reboot included (ADR-022): by the time it is
     stopped, the pid in session.json may be another program's. Only the process the session
     was recorded with is signalled."""
@@ -122,10 +129,20 @@ def test_stop_leaves_alone_a_process_that_took_a_dead_recorders_pid(tmp_path, no
     _wait_for_state(stranger, "S")
     recorder = Recorder(state_dir=tmp_path)
     _session(recorder, tmp_path, recorder_pid, stranger)
-    if noted_by == "this tapeback":
+    if noted_by != "an older one":
         session = json.loads(recorder.session_file.read_text())
         session["takes"]["monitor"][0]["born"] = born(recorder_pid)
         session["takes"]["mic"][0]["born"] = born(os.getpid())  # of a process that is not it
+        if noted_by == "it before a reboot":
+            # The kernel counts from the boot: the stranger was started as long after this one.
+            read = Path.read_text
+            with monkeypatch.context() as before:
+                before.setattr(
+                    Path, "read_text", lambda p: "before" if p.name == "boot_id" else read(p)
+                )
+                session["takes"]["mic"][0]["born"] = born(stranger)
+        if noted_by == "one without the boot, before it":
+            session["takes"]["mic"][0]["born"] = (born(stranger) or "").rpartition(":")[2]
         recorder.session_file.write_text(json.dumps(session))
     try:
         recorder.stop()
@@ -134,6 +151,22 @@ def test_stop_leaves_alone_a_process_that_took_a_dead_recorders_pid(tmp_path, no
     finally:
         os.kill(stranger, signal.SIGKILL)
         os.waitpid(stranger, 0)
+
+
+def test_a_recorder_noted_by_an_earlier_version_is_ended(tmp_path):
+    """It noted when a recorder was started and not on which boot. After an upgrade the stop said
+    that the recording was over, and the microphone was recorded on."""
+    pids = [_start_recording_into(tmp_path / f"{side}.wav") for side in ("monitor", "mic")]
+    recorder = Recorder(state_dir=tmp_path)
+    _session(recorder, tmp_path, *pids)
+    session = json.loads(recorder.session_file.read_text())
+    for side, pid in zip(("monitor", "mic"), pids, strict=True):
+        session["takes"][side][0]["born"] = (born(pid) or "").rpartition(":")[2]
+    recorder.session_file.write_text(json.dumps(session))
+
+    recorder.stop()
+
+    assert [process_state(pid) for pid in pids] == [None, None]
 
 
 def test_a_process_whose_name_is_cut_short_in_a_letter_is_one_like_any_other(tmp_path):
@@ -146,7 +179,7 @@ def test_a_process_whose_name_is_cut_short_in_a_letter_is_one_like_any_other(tmp
         assert wait_until(lambda: comm.read_bytes() == "телеграм".encode()[:15] + b"\n")
 
         assert process_running(pid) is True
-        assert int(born(pid) or 0) > 0
+        assert (born(pid) or "").rpartition(":")[2].isdecimal()
     finally:
         os.kill(pid, signal.SIGKILL)
         os.waitpid(pid, 0)

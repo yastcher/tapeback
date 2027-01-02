@@ -177,7 +177,7 @@ def _deaf(row: list[_Take], begins: float, ends: float) -> GapCause | None:
     return "no sound" if max(ran, default=0.0) >= _WAKES_UP_SECONDS else None
 
 
-def _channel_file(channel: str, row: list[_Take], placed: _Placed, rate: int) -> Path:
+def _channel_file(out: Path, placed: _Placed, rate: int) -> Path:
     """The channel as one WAV from the timeline's start. A whole take that starts there and has
     a sound header is used as it is: ffmpeg pads its end."""
     if len(placed) == 1:
@@ -185,7 +185,6 @@ def _channel_file(channel: str, row: list[_Take], placed: _Placed, rate: int) ->
         take = stretch.take
         if at == 0 and take.frames == take.header_frames:
             return take.path
-    out = row[0].path.with_name(f"{channel}.timeline.wav")
     data = max((at + stretch.frames for stretch, at in placed), default=0) * _FRAME_BYTES
     fmt = (1, 1, rate, rate * _FRAME_BYTES, _FRAME_BYTES, 8 * _FRAME_BYTES)
     header = _WAV_HEADER.pack(b"RIFF", 36 + data, b"WAVE", b"fmt ", 16, *fmt, b"data", data)
@@ -229,10 +228,10 @@ def merge_takes(
     }
     rate = session["rate"] or sample_rate
     if all(sum(take.frames for take in row) < rate for row in takes.values()):
-        raise RecordingTooShort(output_dir)
+        raise RecordingTooShort(_session.directory(session))
     placed, total, gaps = _lay_out(takes, rate, session.get("stopped", 0.0))
     files = {
-        channel: _channel_file(channel, takes[channel], placed[channel], rate)
+        channel: _channel_file(output_dir / f"{channel}.timeline.wav", placed[channel], rate)
         for channel in _session.CHANNELS
     }
     return audio.merge_channels(files["monitor"], files["mic"], output_dir, total), gaps

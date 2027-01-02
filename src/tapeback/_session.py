@@ -8,14 +8,18 @@ import contextlib
 import fcntl
 import json
 import os
+import re
+import shlex
 import signal
-import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Literal, NotRequired, TypedDict
 
+from pydantic import TypeAdapter
+
 from tapeback import const
+from tapeback._errors import TapebackError
 from tapeback._told import Told
 
 # Held while a session is written or claimed, so a stop never races another writer.
@@ -29,7 +33,12 @@ _WAV_HEADER_BYTES = 44
 
 Channel = Literal["monitor", "mic"]
 CHANNELS: tuple[Channel, ...] = ("monitor", "mic")
-_FIRST_TAKE = {"monitor": const.FILE_MONITOR, "mic": const.FILE_MIC}
+# The files of a recording: its takes with their logs, and what the work on them leaves there.
+_OURS = re.compile(
+    r"(?:monitor|mic)(?:\.\d+|\.timeline|_16k)?\.(?:wav|log)|chunk_(?:monitor|mic)\.\d+\.wav"
+    r"|stereo\.wav|\.?session\.json(?:\.partial)?"
+)
+_FIRST_TAKE: dict[Channel, str] = {"monitor": const.FILE_MONITOR, "mic": const.FILE_MIC}
 
 
 # From which bytes on a take's sound goes without a break, and when each of them was heard.
@@ -82,24 +91,127 @@ def read_session(session_file: Path) -> SessionData | None:
         session = json.loads(session_file.read_text())
     except (FileNotFoundError, json.JSONDecodeError):
         return None
+    if not isinstance(session, dict) or not {"takes", "pid_monitor"} & session.keys():
+        return None  # another program's file of that name
     if "pid_monitor" in session:
-        # Written before takes, by a tapeback that may still be recording into it: one
-        # take per channel, which a stop can end and process, and nobody restarts.
-        return {
-            "session_name": session["session_name"],
-            "started_at": session["started_at"],
-            "clock": 0.0,
-            "owner": 0,
-            "rate": 0,
-            "devices": {},
-            "takes": {
-                channel: [{"path": session[f"{channel}_path"], "pid": pid, "start": 0.0}]
-                for channel, pid in zip(
-                    CHANNELS, (session["pid_monitor"], session["pid_mic"]), strict=True
-                )
-            },
-        }
+        # Written before takes, by a tapeback that may still be recording into it.
+        return _one_take_each(
+            session["session_name"],
+            {channel: session[f"{channel}_path"] for channel in CHANNELS},
+            {channel: session[f"pid_{channel}"] for channel in CHANNELS},
+            session["started_at"],
+        )
     return session
+
+
+def _one_take_each(
+    name: str, paths: dict[Channel, str], pids: dict[Channel, int], started_at: str
+) -> SessionData:
+    """A recording of which no more is known: a stop can end and process it, and nobody restarts
+    its recorders."""
+    return {
+        "session_name": name,
+        "started_at": started_at,
+        "clock": 0.0,
+        "owner": 0,
+        "rate": 0,
+        "devices": {},
+        "takes": {
+            channel: [{"path": paths[channel], "pid": pids[channel], "start": 0.0}]
+            for channel in CHANNELS
+        },
+    }
+
+
+def keep(session: SessionData) -> None:
+    """Leave what is known of a stopped recording with its sound, for `kept_in`. Somebody who has
+    deleted it while it was recorded still needs the stop."""
+    kept = session.copy()
+    kept.pop("stopping", None)
+    try:
+        write_session(directory(session) / const.FILE_SESSION, kept)
+    except FileNotFoundError:
+        return
+    except OSError as error:
+        raise TapebackError(
+            f"The recording has ended, but there is no note: {error.strerror}: {error.filename}. "
+            "Once that is mended, `tapeback stop` makes it."
+        ) from error
+
+
+def kept_in(folder: Path) -> SessionData | None:
+    """The recording in this directory, as its stop knew it, wherever the directory is by now;
+    None when there is none. Somebody may have sent the directory, with anything in the file."""
+    file = folder / const.FILE_SESSION
+    try:
+        session = read_session(file) if file.exists() else _left_by_an_older_version(folder)
+        session = TypeAdapter(SessionData | None).validate_python(session)
+    except (KeyError, ValueError, RecursionError):
+        return None
+    if session is None or not all(session["takes"].get(channel) for channel in CHANNELS):
+        return None
+    for take in (take for row in session["takes"].values() for take in row):
+        take["path"] = str(folder / Path(take["path"]).name)
+    return session
+
+
+def clear(folder: Path) -> None:
+    """Remove what tapeback has put into a recording's directory, and that with it, unless there is
+    something else. What says it is a recording goes first: gone by half, it would pass for one
+    without a note."""
+    (folder / const.FILE_SESSION).unlink(missing_ok=True)
+    with contextlib.suppress(OSError):
+        for path in folder.iterdir():
+            if _OURS.fullmatch(path.name):
+                path.unlink(missing_ok=True)
+        folder.rmdir()
+
+
+def _left_by_an_older_version(folder: Path) -> SessionData | None:
+    """It said nothing of a recording but its sound, and not when a restarted recorder began."""
+    if any(folder.glob("m*.[0-9]*.wav")) or not all(
+        (folder / name).is_file() for name in _FIRST_TAKE.values()
+    ):
+        return None
+    return _one_take_each(folder.name, _FIRST_TAKE, dict.fromkeys(CHANNELS, 0), "")
+
+
+def command_for_its_note(folder: Path) -> str:
+    return shlex.join(["tapeback", "process", str(folder)])
+
+
+def still_to_make(folder: Path) -> str:
+    """What a person reads of a recording that got no note."""
+    return f"The recording is kept. To make its note, run `{command_for_its_note(folder)}`."
+
+
+def waits_for_its_note(folder: Path) -> bool:
+    """Whether the recording there has been stopped, and nobody is making its note."""
+    try:
+        with worked_on_alone(folder):
+            return (folder / const.FILE_SESSION).is_file()
+    except (OSError, TapebackError):
+        return False
+
+
+def waiting_in(sessions: Path) -> list[Path]:
+    """The recordings that got no note and that nobody is making one for."""
+    folders = sorted(sessions.iterdir()) if sessions.is_dir() else []
+    return [folder for folder in folders if waits_for_its_note(folder)]
+
+
+@contextlib.contextmanager
+def worked_on_alone(folder: Path) -> Iterator[None]:
+    """While one process makes the note of a recording, no other does."""
+    fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise TapebackError(f"The note of {folder} is being made already.") from None
+        yield
+    finally:
+        os.close(fd)
 
 
 def take_path(directory: Path, channel: Channel, index: int) -> Path:
@@ -154,21 +266,25 @@ def spawn_take(sample_rate: int, device: str, wav: Path) -> int:
     return spawn_recorder(command, log_path(wav))
 
 
+type Spawn = Callable[[int, str, Path, float], Take]
+
+
 @contextlib.contextmanager
-def interrupts_held() -> Iterator[None]:
-    """Hold a Ctrl+C until the block ends: a recorder spawned inside it must reach
-    session.json, or no stop would ever end it. Only the main thread gets SIGINT."""
-    if threading.current_thread() is not threading.main_thread():
-        yield
-        return
-    held: list[int] = []
-    previous = signal.signal(signal.SIGINT, lambda signum, _frame: held.append(signum))
+def recorders_for_a_session() -> Iterator[Spawn]:
+    """Starts recorders, and ends them when the block fails before a session names them: no stop
+    would find them, and the microphone would go on being recorded."""
+    spawned: list[int] = []
+
+    def spawn(rate: int, device: str, wav: Path, start: float) -> Take:
+        pid = spawn_take(rate, device, wav)
+        spawned.append(pid)
+        return {"path": str(wav), "pid": pid, "born": born(pid), "start": start}
+
     try:
-        yield
-    finally:
-        signal.signal(signal.SIGINT, previous)
-    if held:
-        raise KeyboardInterrupt
+        yield spawn
+    except BaseException:
+        end(spawned)
+        raise
 
 
 def process_running(pid: int) -> bool:
@@ -205,10 +321,18 @@ def is_zombie(pid: int) -> bool:
 
 
 def born(pid: int) -> str | None:
-    """When a process was started, by the kernel; None once it has exited. With its pid it names
-    that process and no other, whatever program it runs."""
+    """When a process was started, by the kernel, which counts from the boot, and on which boot;
+    None once it has exited. With its pid it names that process and no other, whatever program it
+    runs."""
     fields = _stat(pid)
-    return fields[22 - 3] if fields and fields[0] != "Z" else None
+    return f"{_boot_id()}:{fields[22 - 3]}" if fields and fields[0] != "Z" else None
+
+
+def _boot_id() -> str:
+    try:
+        return Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+    except OSError:  # a recorder that could not be noted would run on
+        return ""
 
 
 def _stat(pid: int) -> list[str]:
@@ -262,8 +386,11 @@ def write_session(session_file: Path, session: SessionData) -> None:
     """Replace session.json whole: a reader never sees half of it (ADR-022)."""
     partial = session_file.with_name(f".{session_file.name}.partial")
     fd = os.open(partial, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w") as f:
-        f.write(json.dumps(session, indent=2))
+    try:
+        with os.fdopen(fd, "w") as f:
+            f.write(json.dumps(session, indent=2))
+    except OSError as error:  # a full disk, which does not say where
+        raise OSError(error.errno, error.strerror, str(session_file)) from error
     os.replace(partial, session_file)
 
 
@@ -271,9 +398,12 @@ def recorder_runs(take: Take) -> bool:
     """Whether the recorder of a take still runs: a session can outlive it by days (ADR-022), and
     its pid may be another program's by then. Its command line does not tell: for a moment it is
     that of whoever spawned it, and then none until parecord is loaded."""
-    if "born" in take:
-        now = born(take["pid"])
-        return now is not None and now == take["born"]
+    noted = take.get("born", "")
+    if noted is None:
+        return False
+    if ":" in noted:
+        return born(take["pid"]) == noted
+    # An earlier version noted no time, or not on which boot: another process may have both.
     try:
         argv = Path(f"/proc/{take['pid']}/cmdline").read_bytes().split(b"\0")
     except OSError:
@@ -284,6 +414,13 @@ def recorder_runs(take: Take) -> bool:
 def claimed(session: SessionData) -> bool:
     claimant = session.get("stopping")
     return claimant is not None and process_running(claimant)
+
+
+def end(pids: list[int]) -> None:
+    """SIGTERM, then SIGKILL after 5 s."""
+    for pid in pids:
+        terminate_process(pid)
+    wait_and_kill(pids)
 
 
 def terminate_process(pid: int) -> None:

@@ -6,6 +6,7 @@ another person near 0.2.
 """
 
 import json
+import resource
 import stat
 from pathlib import Path
 
@@ -87,7 +88,7 @@ def test_the_file_and_its_directory_are_the_users_alone():
 def test_the_file_records_the_model_whose_voices_it_holds():
     path = save_profiles([_profile("Ann", A)])
 
-    assert json.loads(path.read_text())["model"] == "pyannote/speaker-diarization-3.1"
+    assert json.loads(path.read_text())["model"] == "Wespeaker/wespeaker-voxceleb-resnet34-LM"
 
 
 def test_no_file_no_profiles():
@@ -215,6 +216,51 @@ def test_two_speakers_may_take_one_name():
     )
 
     assert names == {"SPEAKER_00": "Ann", "SPEAKER_01": "Ann"}
+
+
+@pytest.mark.parametrize(("nudge", "people"), [(0, 1), (1, 2)], ids=["at", "above"])
+def test_who_was_two_by_a_capital_is_one_if_the_voices_are_alike(monkeypatch, nudge, people):
+    """0.12.0 told Ann from ann, and then named neither: each was as near as the other."""
+    edge = _cosine(A, NEAR_A)
+    monkeypatch.setattr(
+        voice_profiles, "PERSON_SIMILARITY", np.nextafter(edge, 2) if nudge else edge
+    )
+    known = [_profile("Ann", A), _profile("Boris", B), _profile("ann", NEAR_A)]
+    save_profiles(known)
+
+    ann, boris, *other = load_profiles()
+
+    assert (boris, len(other)) == (known[1], people - 1)
+    assert [s.vector for s in ann.samples] == ([A, NEAR_A] if people == 1 else [A])
+
+
+def test_one_stray_sample_does_not_make_two_people_one():
+    """A slip in 0.12.0 had put a voice of Ann's under ann, who is somebody else."""
+    known = [_profile("Ann", A), _profile("ann", B, NEAR_A)]
+    save_profiles(known)
+
+    assert load_profiles() == known
+
+
+def test_a_name_kept_by_an_earlier_version_is_read_one_way():
+    save_profiles([_profile("Jose\u0301", A)])
+
+    assert [profile.name for profile in load_profiles()] == ["Jos\u00e9"]
+
+
+def test_a_full_disk_leaves_the_profiles_as_they_were():
+    save_profiles([_profile("Ann", A)])
+    limits = resource.getrlimit(resource.RLIMIT_FSIZE)
+    resource.setrlimit(resource.RLIMIT_FSIZE, (100, limits[1]))
+    try:
+        with pytest.raises(ProfileError) as refused:
+            save_profiles([_profile("Ann", A), _profile("Boris", B)])
+    finally:
+        resource.setrlimit(resource.RLIMIT_FSIZE, limits)
+
+    assert str(refused.value) == f"{profiles_path()} cannot be written: File too large"
+    assert load_profiles() == [_profile("Ann", A)]
+    assert [path.name for path in profiles_path().parent.iterdir()] == ["profiles.json"]
 
 
 def test_two_profiles_of_one_name_are_one_person():

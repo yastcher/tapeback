@@ -9,20 +9,22 @@ description: |
   Local meeting recorder with transcription and speaker diarization.
   CLI tool for recording meeting audio (Google Meet, Zoom, Teams, Telegram)
   on Linux via PulseAudio/PipeWire system audio capture. Transcribes locally
-  with faster-whisper and saves markdown notes to an Obsidian vault.
+  with GigaAM, Parakeet or Whisper and saves markdown notes to an Obsidian vault.
 homepage: https://github.com/yastcher/tapeback
 license: Apache-2.0
 
 depends:
   - ffmpeg
   - pulseaudio-utils
-  # The bundled Python trusts the system store in /etc/ssl/certs, and the Whisper
+  # The bundled Python trusts the system store in /etc/ssl/certs, and the speech
   # model downloads over HTTPS on first use. Newer releases pull it in through
   # ffmpeg; Ubuntu 22.04 does not, and the download failed with CERTIFICATE_VERIFY_FAILED.
   - ca-certificates
 
 recommends:
   - nvidia-utils-560
+  # The speech models and the diarizer on the GPU. ffmpeg brings it everywhere but on Ubuntu 22.04.
+  - libvulkan1
 
 contents:
   - src: ./build/opt/tapeback

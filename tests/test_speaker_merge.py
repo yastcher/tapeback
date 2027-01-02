@@ -1,4 +1,4 @@
-"""The speakers a call's clusters make, decided by pyannote's voice embeddings.
+"""One person under one label, told by voice: pyannote's clusters, then Nemotron's speakers.
 
 Voices are a few dimensions wide here; the merge compares directions only. The cosines
 are chosen like those measured on recorded calls: different people near 0.2, a fragment
@@ -6,13 +6,20 @@ near 0.6 to its speaker, one person split in two near 0.95.
 """
 
 from collections.abc import Mapping
+from dataclasses import replace
 
 import numpy as np
 import pytest
 
 from tapeback import speaker_merge
 from tapeback.models import Diarization, DiarizationSegment
-from tapeback.speaker_merge import merge_speakers_by_voice, only_speaker
+from tapeback.speaker_merge import (
+    guessed_share,
+    join_same_voices,
+    merge_speakers_by_voice,
+    only_speaker,
+    own_speech,
+)
 
 A = (1.0, 0.0, 0.0)
 B = (0.25, 0.968, 0.0)  # 0.25 to A: a different person
@@ -20,7 +27,7 @@ B = (0.25, 0.968, 0.0)  # 0.25 to A: a different person
 
 def _merge(turns: list[tuple[str, float, float]], voices: Mapping[str, tuple[float, ...]]):
     segments = [DiarizationSegment(speaker=s, start=a, end=b) for s, a, b in turns]
-    merged = merge_speakers_by_voice(Diarization(segments=segments, voices=voices))
+    merged = merge_speakers_by_voice(Diarization(segments, voices, "pyannote"))
     return [(seg.speaker, seg.start) for seg in merged]
 
 
@@ -54,7 +61,7 @@ def test_a_relabeled_turn_keeps_its_times():
     ]
     voices = {"SPEAKER_00": (0.95, 0.312, 0.0), "SPEAKER_01": A}
 
-    assert merge_speakers_by_voice(Diarization(segments=segments, voices=voices)) == [
+    assert merge_speakers_by_voice(Diarization(segments, voices, "pyannote")) == [
         DiarizationSegment(speaker="SPEAKER_01", start=0.0, end=12.0),
         DiarizationSegment(speaker="SPEAKER_01", start=12.0, end=40.0),
     ]
@@ -277,6 +284,47 @@ def test_a_fragment_joins_from_the_margin_over_the_runner_up(monkeypatch, nudge,
     assert (("SPEAKER_00", 100.0) in merged) is joined
 
 
+# --- Nemotron's speakers are people already (ADR-023) ---
+
+
+def _join(turns: list[tuple[str, float, float]], voices: Mapping[str, tuple[float, ...]]):
+    segments = [DiarizationSegment(speaker=s, start=a, end=b) for s, a, b in turns]
+    joined = join_same_voices(Diarization(segments, voices, "nemotron"))
+    return [(seg.speaker, seg.start, seg.end) for seg in joined]
+
+
+def test_one_person_under_two_labels_keeps_the_larger_parts():
+    turns = [("SPEAKER_00", 0.0, 7.0), ("SPEAKER_01", 7.0, 20.0), ("SPEAKER_02", 20.0, 27.0)]
+    voices = {"SPEAKER_00": (0.95, 0.312, 0.0), "SPEAKER_01": A, "SPEAKER_02": B}
+
+    assert _join(turns, voices) == [
+        ("SPEAKER_01", 0.0, 7.0),
+        ("SPEAKER_01", 7.0, 20.0),
+        ("SPEAKER_02", 20.0, 27.0),
+    ]
+
+
+@pytest.mark.parametrize(("nudge", "people"), [(0, 1), (1, 2)], ids=["at", "above"])
+def test_the_same_voice_is_from_the_threshold_up(monkeypatch, nudge, people):
+    voices = {"SPEAKER_00": A, "SPEAKER_01": (0.8, 0.6, 0.0)}
+    alike = _cosine(*voices.values())
+    monkeypatch.setattr(
+        speaker_merge, "SAME_VOICE_SIMILARITY", np.nextafter(alike, 2) if nudge else alike
+    )
+
+    joined = _join([("SPEAKER_00", 0.0, 9.0), ("SPEAKER_01", 9.0, 16.0)], voices)
+
+    assert len({speaker for speaker, _, _ in joined}) == people
+
+
+def test_someone_who_said_one_word_in_an_hour_is_a_person():
+    """pyannote's rules would take their word away: under a twentieth of the speech, no
+    voice, no turn of ten seconds."""
+    turns = [("SPEAKER_00", 0.0, 3600.0), ("SPEAKER_01", 1800.0, 1800.4)]
+
+    assert _join(turns, {"SPEAKER_00": A}) == turns
+
+
 ANN, ANN_AGAIN, LIKE_ANN, BORIS, CLARA, ONE_ANN, OTHER_ANN = (f"SPEAKER_0{n}" for n in range(7))
 HEARD = {
     ANN: (1.0, 0.0, 0.0),
@@ -324,6 +372,40 @@ IN_SHORT_TURNS = [(ANN, float(start), start + 8.0) for start in range(0, 48, 8)]
 )
 def test_the_only_speaker_has_all_the_speech_but_a_fragment(turns, speaker):
     """Whoever the merge joined to a speaker without being sure, or left out, may be a stranger."""
-    heard = Diarization([DiarizationSegment(*turn) for turn in turns], HEARD)
+    clusters = Diarization([DiarizationSegment(*turn) for turn in turns], HEARD, "pyannote")
+    people = merge_speakers_by_voice(clusters)
+
+    heard = replace(clusters, segments=people, unsure=guessed_share(clusters))
 
     assert only_speaker(heard) == speaker
+
+
+@pytest.mark.parametrize(
+    ("turns", "alone"),
+    [
+        ([("A", 0.0, 4.0)], [(0.0, 4.0)]),
+        ([("A", 0.0, 4.0), ("B", 1.0, 2.0)], [(0.0, 1.0), (2.0, 4.0)]),
+        ([("A", 0.0, 4.0), ("B", 3.0, 6.0)], [(0.0, 3.0)]),
+        ([("A", 0.0, 4.0), ("B", 0.0, 4.0)], []),
+        ([("A", 2.0, 4.0), ("A", 0.0, 2.0)], [(0.0, 4.0)]),
+        ([("A", 0.0, 3.0), ("A", 2.0, 5.0)], [(0.0, 5.0)]),
+        ([("A", 0.0, 1.0), ("B", 1.0, 2.0), ("A", 2.0, 3.0)], [(0.0, 1.0), (2.0, 3.0)]),
+        ([("B", 0.0, 4.0)], []),
+        ([], []),
+    ],
+    ids=[
+        "alone",
+        "a reply inside",
+        "cut off",
+        "all of it over another",
+        "two turns that touch",
+        "two turns of one that overlap",
+        "taking turns",
+        "never spoke",
+        "nobody spoke",
+    ],
+)
+def test_own_speech_is_where_nobody_else_talks(turns, alone):
+    segments = [DiarizationSegment(speaker=s, start=a, end=b) for s, a, b in turns]
+
+    assert own_speech(segments, "A") == alone

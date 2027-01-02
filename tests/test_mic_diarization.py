@@ -62,7 +62,8 @@ def _model(audio, **_kwargs):
     if Path(audio).name == "mic_16k.wav":
         turns = [(0.0, 2.0, "SPEAKER_00"), (4.0, 6.0, "SPEAKER_01")]
         return pyannote_output(turns, {"SPEAKER_00": [1, 0], "SPEAKER_01": [0, 1]})
-    turns = [(2.0, 4.0, "SPEAKER_00")]
+    # After the words, enough speech to learn a voice from.
+    turns = [(2.0, 4.0, "SPEAKER_00"), (10.0, 30.0, "SPEAKER_00")]
     return pyannote_output(turns, {"SPEAKER_00": [1, 0]})
 
 
@@ -70,7 +71,7 @@ def _model(audio, **_kwargs):
 def _local_models(diarize=_model, whisper=None):
     model = whisper if whisper is not None else mock_whisper_by_channel(MIC, REMOTE)
     with (
-        patch("tapeback.transcriber.WhisperModel", return_value=model),
+        patch("tapeback._whisper.WhisperModel", return_value=model),
         patch("pyannote.audio.Pipeline.from_pretrained", return_value=diarize) as load,
     ):
         yield load
@@ -165,6 +166,7 @@ def test_a_different_terminal_keeps_the_start_choice(
     runner, vault_env, fake_audio, fake_parecord, monkeypatch, mode
 ):
     monkeypatch.setenv("TAPEBACK_HF_TOKEN", "hf_fake")
+    monkeypatch.setenv("TAPEBACK_STT_MODEL", "large-v3-turbo")
     monkeypatch.setenv("TAPEBACK_SUMMARIZE", "false")
     for i, device in enumerate(("mic", "monitor"), start=1):
         create_mono_wav_segments(
@@ -219,8 +221,8 @@ def test_room_labels_do_not_collide_with_old_profiles_or_remote_renames(
         assert "it is a room label" in renamed.output
         assert load.call_count == 2
         learned = _run(runner, "voices", "learn", str(_note(vault_env)), "Speaker 1=Ann")
-    assert "Not learned" not in learned.output
-    assert sorted(p.name for p in load_profiles()) == ["Ann", "Room 1"]
+    assert "Nobody is known as Room 1 now." in learned.output
+    assert [(p.name, len(p.samples)) for p in load_profiles()] == [("Ann", 2)]
     assert _transcript(vault_env) == [
         ROOM_1,
         "[00:00:02] **Ann:** Can you hear me?",
@@ -229,12 +231,15 @@ def test_room_labels_do_not_collide_with_old_profiles_or_remote_renames(
     ]
 
 
-def test_room_mode_without_hf_token_stays_anonymous(runner, vault_env, tmp_path):
+def test_room_mode_without_pyannotes_token_stays_anonymous(
+    runner, vault_env, tmp_path, monkeypatch
+):
+    monkeypatch.setenv("TAPEBACK_DIARIZE_ENGINE", "pyannote")
     audio = _stereo(tmp_path)
     model = mock_whisper_by_channel(MIC, REMOTE)
-    with patch("tapeback.transcriber.WhisperModel", return_value=model):
+    with patch("tapeback._whisper.WhisperModel", return_value=model):
         result = _run(runner, "process", str(audio), "--diarize-mic", "--no-summarize")
-    assert "set TAPEBACK_HF_TOKEN to diarize the microphone" in result.output
+    assert "speakers are not told apart: pyannote needs a Hugging Face token" in result.output
     assert _transcript(vault_env)[0] == "[00:00:00] **Room:** Bring the red folder."
 
 

@@ -108,6 +108,25 @@ def test_gate_wav_inactive_silences_listening_region(tmp_path):
     assert np.all(out[sr_16k:] == 0)
 
 
+@pytest.mark.parametrize(
+    ("mic", "monitor", "kept"),
+    [(129, 1000, False), (130, 1000, True), (131, 1000, True), (1, 0, True), (1, 7, True)],
+)
+def test_a_model_given_speech_alone_is_spared_only_the_loudspeakers(tmp_path, mic, monitor, kept):
+    """A quiet microphone is the user's, however quiet: this model makes nothing up over it."""
+    path = tmp_path / "mic_16k.wav"
+    with wave.open(str(path), "wb") as wf:
+        wf.setparams((1, 2, 16000, 0, "NONE", ""))
+        wf.writeframes(np.full(1600, 8000, dtype=np.int16).tobytes())
+    mic_raw, monitor_raw = (np.full(4800, level, dtype=np.int16) for level in (mic, monitor))
+
+    gate_wav_inactive(path, mic_raw, monitor_raw, 48000, given="speech")
+
+    with wave.open(str(path), "rb") as wf:
+        out = np.frombuffer(wf.readframes(wf.getnframes()), dtype=np.int16)
+    assert out.tolist() == [8000 if kept else 0] * 1600
+
+
 def test_takes_that_recorded_nothing_are_too_short_to_merge(tmp_path):
     """Recorders that died before writing a header leave empty files: neither channel
     holds a second, so there is nothing to transcribe."""

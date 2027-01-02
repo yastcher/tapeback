@@ -1,5 +1,12 @@
 """Regression test: re-processing a file already in the vault must not copy it again."""
 
+import errno
+import os
+import shutil
+from pathlib import Path
+
+import pytest
+
 from tapeback.settings import Settings
 from tapeback.vault import save_audio_to_vault
 
@@ -53,3 +60,29 @@ def test_a_different_recording_with_a_taken_name_still_gets_a_suffix(tmp_path):
 
     assert returned.name == "2026-08-06_12-00-00_1.wav"
     assert (attachments / "2026-08-06_12-00-00.wav").read_bytes() == b"first recording"
+
+
+def test_a_disk_that_fills_up_leaves_no_half_of_a_recording(tmp_path, monkeypatch):
+    """It lay there under the full name, and the next try was saved as `call_1.wav`."""
+    settings = Settings(vault_path=tmp_path / "vault")
+    recording = tmp_path / "call.wav"
+    recording.write_bytes(b"sound" * 100)
+    copy, names = shutil.copy2, []
+    audio = tmp_path / "vault" / "attachments" / "audio"
+
+    def half(source, target):
+        names.append(Path(target).name)
+        Path(target).write_bytes(Path(source).read_bytes()[:250])
+        raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC), str(target))
+
+    monkeypatch.setattr(shutil, "copy2", half)
+    with pytest.raises(OSError, match="No space left"):
+        save_audio_to_vault(recording, settings, "call")
+    assert names != ["call.wav"]  # a power cut then would leave it there
+    assert list(audio.iterdir()) == []
+    monkeypatch.setattr(shutil, "copy2", copy)
+
+    saved = save_audio_to_vault(recording, settings, "call")
+
+    assert list(audio.iterdir()) == [audio / "call.wav"]
+    assert saved.read_bytes() == b"sound" * 100

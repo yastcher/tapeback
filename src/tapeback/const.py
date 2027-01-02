@@ -20,6 +20,8 @@ FILE_MONITOR = "monitor.wav"
 FILE_SESSION = "session.json"
 # How often `tapeback start` and the tray look at the recorders while recording.
 RECORDER_POLL_SECONDS = 1.0
+# What the speech model lacks is mostly known at once, and then told among the first lines.
+ANSWERED_AT_ONCE_SECONDS = 1.0
 # Each channel as the person reads about it: a dead recorder, a gap in the note.
 CHANNEL_NAMES = {"mic": "the microphone", "monitor": "the system audio"}
 
@@ -70,6 +72,10 @@ CHANNEL_EPSILON = 1e-10
 SILENCE_WINDOW_SEC = 0.1
 SILENCE_ADAPTIVE_FACTOR = 0.4
 SILENCE_MONITOR_FACTOR = 0.3
+# The same for a model given speech alone, which makes nothing up where the user is quiet: no more
+# than what leaks out of the loudspeakers. On recorded calls that was an eighth at most in most of
+# a call, and a louder leak is told by its sound (ADR-025).
+LEAK_MONITOR_FACTOR = 0.13
 # RMS energy floor (raw int16 scale) below which audio counts as silence
 SILENCE_RMS_THRESHOLD = 200.0
 
@@ -85,6 +91,9 @@ MAX_BLOCK_SECONDS = 60.0
 
 # Pyannote
 PYANNOTE_MODEL = "pyannote/speaker-diarization-3.1"
+# The model that gives a speaker's voice, on the Hugging Face Hub. pyannote's pipeline runs the
+# same one, so voices learned with either compare (ADR-023).
+VOICE_MODEL = "Wespeaker/wespeaker-voxceleb-resnet34-LM"
 
 # PulseAudio/PipeWire
 PA_DEFAULT_MONITOR = "@DEFAULT_MONITOR@"
@@ -111,11 +120,18 @@ HALLUCINATION_MARKERS = (
     "подписывайтесь на канал",
 )
 
+# A status line of every speech model; the live note, which has a silent minute often, drops it.
+NO_SPEECH = "Warning: No speech detected in audio"
+
 # Live transcription
 FILE_LIVE_SUFFIX = "_live"
 WAV_HEADER_FALLBACK = 44
 WAV_CHUNK_HEADER_BYTES = 4  # RIFF chunk id / size fields are 4 bytes each
 RESAMPLE_FACTOR = 3  # 48000 / 16000
+
+# The two LLM providers that are no company's cloud; _llm.py says what each is.
+LLM_ENDPOINT = "openai_compatible"
+LLM_LOCAL = "local"
 
 # LLM providers (_llm.PROVIDERS): the OpenAI-compatible addresses, and the model each
 # provider uses when TAPEBACK_LLM_MODEL is not set. Vendors retire models; update here.

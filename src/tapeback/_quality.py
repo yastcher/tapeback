@@ -22,6 +22,40 @@ from tapeback import const
 # would let timecodes and numbers register as repeated "words".
 _WORD_RE = re.compile(r"[^\W\d_]+", re.UNICODE)
 
+# Subtitle credits and sign-offs as they stand in subtitle files. People say the same words at a
+# call, so a credit is one with its maker in it, and a sign-off is one that ends its sentence. A
+# maker known by two capitals alone may be somebody spoken of: there the credit is all the sentence.
+# Amara.org is credited by its community, in the language of the subtitles.
+_COMMUNITY = (
+    "communit|comuni|communaut|komunit|gemeenschap|gemeinschaft|społeczno|сообществ|спільнот"
+)
+_CREDITS = (
+    r"(?:субтит\w+\s+(?:\w+\s+)?)?dimatorzok",
+    r"субтит\w+\s+(?:сделал|делал|создал|создавал|подогнал|подготовил)\w*\s+«\w+»",
+    r"(?:^|(?<=[.!?…]))\s*(?:спасибо за\s+)?субтит\w+(?:\s+(?-i:[A-ZЁ-Я])\w+){2}(?=[.!?…]|$)",
+    r"редактор субтитров(?:\s+\w|\s*)\.\s*\w+(?:\s+корректор(?:\s+\w|\s*)\.\s*\w+)?",
+    r"корректор(?:\s+\w|\s*)\.\w+",
+    r"(?:^|(?<=[.!?…]))"
+    rf"(?=[^.!?…]*(?:\.org\b[^.!?…]*)?(?:{_COMMUNITY}))"
+    r"[^.!?…]{0,60}\bamara\.org\b[^.!?…]{0,20}(?:[.!?…]+|$)",
+    r"(?:продолжение следует|подписывайтесь на канал|thanks for watching|thank you for watching)"
+    r"(?:[.!?…]+|$)",
+)
+_SUBTITLES_RE = re.compile("|".join(_CREDITS), re.IGNORECASE)
+
+# What a person hums while listening or looking for a word, as the models write it, with every
+# run of one letter cut to a single one: "hmmm" is "hm". An answer in slang, "yeah", is a word.
+_HUMS = frozenset(
+    [
+        *("м", "мхм", "хм", "гм", "угу", "э", "эм", "а", "о", "у"),  # noqa: RUF001 -- Cyrillic
+        *("m", "mhm", "hm", "uh", "um", "uhm", "huh", "ah", "oh", "eh", "erm"),
+        *("äh", "ähm", "euh"),
+    ]
+)
+
+# In Russian these are also "but", "about" and "at": a hum by itself, and in a phrase a word.
+_LETTER_WORDS = frozenset("аоу")  # noqa: RUF001 -- Cyrillic
+
 # A repeated run this long is a decoding loop, not natural emphasis. Russian and
 # English both allow a doubled word ("да да", "very very"); three in a row is where
 # it stops being speech.
@@ -60,22 +94,16 @@ def count_hallucination_markers(text: str) -> int:
 def strip_hallucinations(text: str) -> str:
     """Remove subtitle-corpus phrases, leaving the surrounding speech intact.
 
-    The markers turn up mid-sentence, splitting real speech ("Ведь решение...
+    The phrases turn up mid-sentence, splitting real speech ("Ведь решение...
     Субтитры DimaTorzok штука, куда ты вставляешь summary"), so the phrase is cut out
-    rather than the segment being discarded — dropping the whole segment would lose
-    what was actually said. The trailing name a credit carries ("Корректор .Кулакова",
-    "Субтитры DimaTorzok") is removed with it, since it is part of the same artefact.
+    rather than the segment being discarded: dropping the whole segment would lose
+    what was actually said.
 
     Returns the cleaned text, which may be empty when the segment was nothing else.
     """
-    cleaned = text
-    for marker in const.HALLUCINATION_MARKERS:
-        # Optional trailing attribution: ".Кулакова", "DimaTorzok", "Семкин".
-        pattern = re.compile(rf"{re.escape(marker)}\s*\.?\s*[^\W\d_]*", re.IGNORECASE | re.UNICODE)
-        cleaned = pattern.sub(" ", cleaned)
-
+    cleaned = _SUBTITLES_RE.sub(" ", text)
     # Only tidy up when something was actually removed. Running the cleanup
-    # unconditionally rewrote every clean segment too — it stripped the closing full
+    # unconditionally rewrote every clean segment too: it stripped the closing full
     # stop off ordinary speech, which the formatter tests caught.
     if cleaned == text:
         return text
@@ -87,7 +115,13 @@ def strip_hallucinations(text: str) -> str:
 
 def has_speech(text: str) -> bool:
     """True if anything but punctuation and whitespace remains."""
-    return bool(_WORD_RE.search(text))
+    return any(char.isalnum() for char in text)
+
+
+def is_hum(text: str, *, cut_out: bool = False) -> bool:
+    """True when nothing in the text is a word: "Mm-hmm.". One letter cut out of a phrase is."""
+    sounds = {re.sub(r"(.)\1+", r"\1", word) for word in re.findall(r"\w+", text.lower())}
+    return bool(sounds) and sounds <= (_HUMS - _LETTER_WORDS if cut_out else _HUMS)
 
 
 def count_repeated_words(text: str, min_run: int = MIN_REPEAT_RUN) -> int:

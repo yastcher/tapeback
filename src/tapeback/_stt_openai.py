@@ -8,14 +8,17 @@ audio to OpenAI — see README privacy notes. Requires `tapeback[stt]` (or
 
 from __future__ import annotations
 
-import sys
 import tempfile
+import threading
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 from tapeback import _resume, const
+from tapeback._errors import TapebackError
+from tapeback._interrupts import interrupts_let_in
 from tapeback._stt_caps import (
+    NO_CLOUD_PACKAGE,
     OPENAI_LEGACY_STT_MODELS,
     LegacyOpenAIModelUnavailable,
     OpenAITranscriptionError,
@@ -64,7 +67,7 @@ def _public_info(info: dict[str, Any]) -> dict[str, str | float | bool]:
 def _resolve_api_key(settings: Settings) -> str:
     if key := settings.speech_key():
         return key
-    raise RuntimeError(
+    raise TapebackError(
         "OpenAI transcription requires TAPEBACK_STT_API_KEY "
         "(or OPENAI_API_KEY, or TAPEBACK_LLM_API_KEY with TAPEBACK_LLM_PROVIDER=openai)."
     )
@@ -80,6 +83,7 @@ class OpenAITranscriber:
         self._caps = openai_capabilities_for(self._model)
         self._legacy_notice = openai_stt_deprecation_notice(self._model)
         self._client: Any | None = None
+        self.given_up = threading.Event()
 
     def describe(self) -> str:
         if self._caps.remote_diarize:
@@ -89,6 +93,10 @@ class OpenAITranscriber:
         else:
             detail = "text; local diarize skipped"
         return f"OpenAI STT: {self._model} ({detail})"
+
+    def give_up(self) -> None:
+        """Send no other piece. What is on its way cannot be ended, and nobody waits for it."""
+        self.given_up.set()
 
     def transcribe(
         self,
@@ -114,21 +122,26 @@ class OpenAITranscriber:
 
         on_status(f"OpenAI STT ({self._model}): preparing upload for {stage}...")
         try:
-            segments, info = self._transcribe_file(
-                audio_path, language=language, on_status=on_status, stage=stage
-            )
+            with interrupts_let_in():
+                segments, info = self._transcribe_file(
+                    audio_path, language=language, on_status=on_status, stage=stage
+                )
         except KeyboardInterrupt:
-            on_status("OpenAI transcription interrupted.")
-            info = {
-                "language": language or "unknown",
-                "language_probability": 0.0,
-                "duration": 0.0,
-                "partial": True,
-            }
-            return [], info
+            segments, info = (
+                [],
+                {
+                    "language": language or "unknown",
+                    "language_probability": 0.0,
+                    "duration": _wav_duration(audio_path),
+                    "partial": True,
+                    "interrupted": True,
+                },
+            )
 
-        if not segments:
-            print("Warning: No speech detected in audio", file=sys.stderr)
+        if info.get("interrupted"):
+            on_status(f"Interrupted during '{stage}': keeping what came back.")
+        elif not segments:
+            on_status(const.NO_SPEECH)
 
         info = _public_info(info)
         self._store_resume(key, segments, info)
@@ -175,9 +188,10 @@ class OpenAITranscriber:
 
         mic_speech = sum(s.end - s.start for s in mic_segments)
         monitor_speech = sum(s.end - s.start for s in monitor_segments)
-        info = mic_info if mic_speech >= monitor_speech else monitor_info
+        info = mic_info if mic_info and mic_speech >= monitor_speech else monitor_info
         info = dict(info)
-        info["partial"] = bool(monitor_info.get("partial") or mic_info.get("partial"))
+        for cut in ("partial", "interrupted"):
+            info[cut] = bool(monitor_info.get(cut) or mic_info.get(cut))
         return mic_segments, monitor_segments, info
 
     def _resume_key(self, audio_path: Path, stage: str) -> _resume.ResumeKey | None:
@@ -232,9 +246,7 @@ class OpenAITranscriber:
             import httpx
             import openai
         except ImportError:
-            raise RuntimeError(
-                'openai package not installed. Install with: uv pip install "tapeback[stt]"'
-            ) from None
+            raise TapebackError(NO_CLOUD_PACKAGE) from None
         timeout = float(self._settings.stt_timeout)
         self._client = openai.OpenAI(
             api_key=self._api_key,
@@ -306,7 +318,7 @@ class OpenAITranscriber:
         _encode_mp3(job.wav_path, job.mp3_path, timeout=ffmpeg_timeout)
         size = job.mp3_path.stat().st_size
         if size > _MAX_UPLOAD:
-            raise RuntimeError(
+            raise TapebackError(
                 f"Encoded upload is {size} bytes, over the OpenAI limit of {_MAX_UPLOAD}. "
                 "Lower TAPEBACK settings that lengthen audio, or split the recording."
             )
@@ -320,6 +332,7 @@ class OpenAITranscriber:
                 base_delay=float(self._settings.stt_retry_base_delay),
                 heartbeat_seconds=float(self._settings.stt_heartbeat_seconds),
                 delay_cap=const.STT_REMOTE_RETRY_DELAY_CAP,
+                sleep=self.given_up.wait,
             ),
             on_status=on_status,
             label=status_label,
@@ -370,6 +383,8 @@ class OpenAITranscriber:
         return self._post_transcription(mp3_path, create_kwargs)
 
     def _post_transcription(self, mp3_path: Path, create_kwargs: dict[str, Any]) -> Any:
+        if self.given_up.is_set():
+            raise OpenAITranscriptionError("Nobody waits for it any more.")
         client = self._openai_client()
         from openai import APIConnectionError, APIError, APIStatusError, APITimeoutError
 

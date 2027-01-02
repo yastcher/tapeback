@@ -42,7 +42,7 @@ def test_a_preset_changes_the_focus_without_reformatting_the_note(
     monkeypatch.setenv("TAPEBACK_SUMMARY_TEMPLATE", "custom")
     monkeypatch.setenv("TAPEBACK_SUMMARY_TEMPLATE_FILE", str(tmp_path / "not-needed.md"))
     note = tmp_path / "meeting.md"
-    note.write_text(_FRONTMATTER + "## Summary\n\nOutdated summary.\n\n" + _TRANSCRIPT)
+    note.write_text(_FRONTMATTER + "## Summary\n\nOutdated summary.\n\n---\n" + _TRANSCRIPT)
 
     result = runner.invoke(cli, ["summarize", str(note), "--template", template])
 
@@ -58,7 +58,7 @@ def test_a_preset_changes_the_focus_without_reformatting_the_note(
     assert "The transcript is in ru (ISO 639-1)" in system["content"]
     assert user == {"role": "user", "content": _TRANSCRIPT}
     rewritten = note.read_text()
-    assert rewritten.startswith(_FRONTMATTER)
+    assert rewritten.startswith(_FRONTMATTER.removesuffix("---\n\n"))
     assert rewritten.endswith(_TRANSCRIPT)
     assert rewritten.count("## Summary\n") == 1
     assert "Outdated summary." not in rewritten
@@ -102,7 +102,7 @@ def test_the_configured_template_applies_when_processing_audio(
     create_silent_wav(audio, duration=2.0, sample_rate=48000)
     model = mock_whisper_transcribe([(0.0, 2.0, "We still need to decide who owns rollout.")])
 
-    with patch("tapeback.transcriber.WhisperModel", return_value=model):
+    with patch("tapeback._whisper.WhisperModel", return_value=model):
         result = runner.invoke(cli, ["process", str(audio), "--name", "call", "--no-diarize"])
 
     assert result.exit_code == 0, result.output
@@ -380,7 +380,7 @@ def _serve_unparsable_replies(monkeypatch, fake_llama_server):
 
 
 @pytest.mark.parametrize("custom", [False, True])
-def test_an_unparsable_reply_is_not_echoed_or_chained(
+def test_an_unparsable_reply_is_not_echoed(
     custom, runner, tmp_path, monkeypatch, fake_llama_server
 ):
     _serve_unparsable_replies(monkeypatch, fake_llama_server)
@@ -396,10 +396,10 @@ def test_an_unparsable_reply_is_not_echoed_or_chained(
 
     assert result.exit_code == 1
     assert len(fake_llama_server.requests()) == 2
-    assert result.exception is not None
-    assert str(result.exception) == "Failed to parse LLM response after retry (44 characters)."
-    assert result.exception.__cause__ is None
-    assert result.exception.__context__ is None
+    assert isinstance(result.exception, SystemExit)
+    assert result.stderr.splitlines()[-1] == (
+        "Error: Summarization failed: Failed to parse LLM response after retry (44 characters)."
+    )
     assert "release@example.test" not in result.output
     assert note.read_text() == _NOTE
 
@@ -414,7 +414,7 @@ def test_automatic_summary_warns_without_exposing_the_provider_reply(
     create_silent_wav(audio, duration=2.0, sample_rate=48000)
     model = mock_whisper_transcribe([(0.0, 2.0, "We still need to decide who owns rollout.")])
 
-    with patch("tapeback.transcriber.WhisperModel", return_value=model):
+    with patch("tapeback._whisper.WhisperModel", return_value=model):
         result = runner.invoke(cli, ["process", str(audio), "--name", "call", "--no-diarize"])
 
     assert result.exit_code == 0, result.output

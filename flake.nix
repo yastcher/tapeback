@@ -31,8 +31,8 @@
         #   nix run github:yastcher/tapeback            # base
         #   nix run github:yastcher/tapeback#tray       # + system tray icon
         #   nix run github:yastcher/tapeback#llm        # + summaries
-        #   nix run github:yastcher/tapeback#diarize    # + speaker diarization
-        #   nix run github:yastcher/tapeback#full       # everything
+        #   nix run github:yastcher/tapeback#diarize    # + pyannote, for more than 8 speakers
+        #   nix run github:yastcher/tapeback#full       # everything but pyannote
         packages = let
           mkWrapper = extras: pkgs.writeShellScriptBin "tapeback" ''
             export PATH="${pkgs.lib.makeBinPath [ pkgs.ffmpeg pkgs.pipewire.pulse ]}:$PATH"
@@ -43,7 +43,7 @@
           tray     = mkWrapper "[tray]";
           llm      = mkWrapper "[llm]";
           diarize  = mkWrapper "[diarize]";
-          full     = mkWrapper "[tray,llm,diarize]";
+          full     = mkWrapper "[tray,llm]";
         };
       }
     );

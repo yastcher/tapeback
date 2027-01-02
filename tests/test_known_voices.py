@@ -13,6 +13,7 @@ import pytest
 from tapeback import pipeline
 from tapeback.cli import cli
 from tapeback.models import Diarization, DiarizationSegment, VoiceProfile, VoiceSample
+from tapeback.settings import Settings
 from tapeback.voice_profiles import profiles_path, save_profiles
 from tests.fake_pyannote import pyannote_output
 from tests.fixtures import mock_whisper_by_channel, requires_pyannote
@@ -52,7 +53,7 @@ def test_the_mic_side_goes_by_your_name(
         monitor_segments=[(2.0, 4.0, "Thanks, see you Friday.")],
     )
 
-    with patch("tapeback.transcriber.WhisperModel", return_value=meeting):
+    with patch("tapeback._whisper.WhisperModel", return_value=meeting):
         result = runner.invoke(
             cli, ["start", SESSION, "--no-diarize", "--no-summarize", "--no-live"]
         )
@@ -98,7 +99,7 @@ def test_a_voice_the_profiles_know_is_named_and_the_rest_count_from_one(
     )
 
     with (
-        patch("tapeback.transcriber.WhisperModel", return_value=meeting),
+        patch("tapeback._whisper.WhisperModel", return_value=meeting),
         patch("pyannote.audio.Pipeline.from_pretrained", return_value=lambda *_a, **_k: output),
     ):
         result = runner.invoke(cli, ["start", SESSION, "--no-summarize", "--no-live"])
@@ -122,7 +123,9 @@ def test_the_pipeline_reports_matches_without_names():
     status: list[str] = []
 
     names = pipeline._known_speakers(
-        turns, Diarization(segments=turns, voices={"SPEAKER_00": A, "SPEAKER_01": B}), status.append
+        Diarization(turns, {"SPEAKER_00": A, "SPEAKER_01": B}, "nemotron"),
+        Settings(),
+        status.append,
     )
 
     assert names == {"SPEAKER_00": "Ann"}
@@ -135,13 +138,13 @@ def test_the_pipeline_goes_on_without_profiles_it_cannot_use():
     status: list[str] = []
 
     names = pipeline._known_speakers(
-        turns, Diarization(segments=turns, voices={"SPEAKER_00": A}), status.append
+        Diarization(turns, {"SPEAKER_00": A}, "nemotron"), Settings(), status.append
     )
 
     assert names == {}
     assert status == [
         f"Warning: voice profiles not used: {profiles_path()} holds voices of other/embedder, "
-        "not of pyannote/speaker-diarization-3.1"
+        "not of Wespeaker/wespeaker-voxceleb-resnet34-LM"
     ]
 
 
@@ -150,7 +153,7 @@ def test_without_profiles_the_pipeline_says_nothing():
     status: list[str] = []
 
     names = pipeline._known_speakers(
-        turns, Diarization(segments=turns, voices={"SPEAKER_00": A}), status.append
+        Diarization(turns, {"SPEAKER_00": A}, "nemotron"), Settings(), status.append
     )
 
     assert (names, status) == ({}, [])
@@ -162,6 +165,6 @@ def test_a_call_without_voices_reports_nothing():
     turns = _turns("SPEAKER_00")
     status: list[str] = []
 
-    names = pipeline._known_speakers(turns, Diarization(segments=turns, voices={}), status.append)
+    names = pipeline._known_speakers(Diarization(turns, {}, "nemotron"), Settings(), status.append)
 
     assert (names, status) == ({}, [])

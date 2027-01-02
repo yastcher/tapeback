@@ -12,18 +12,20 @@ import pytest
 from pydantic import SecretStr
 
 from tapeback._llm import PROVIDERS
+from tapeback._stopped import stop_and_process
 from tapeback.cli import cli
 from tapeback.models import Segment
-from tapeback.pipeline import _maybe_diarize_segments, process_stereo_file, stop_and_process
+from tapeback.pipeline import _maybe_diarize_segments, process_stereo_file
 from tapeback.settings import Settings
+from tests.fake_pyannote import FakeAnnotation
 from tests.fixtures import (
     SAMPLE_TRANSCRIPT_MD,
     VALID_LLM_RESPONSE_MINIMAL,
     create_session_file,
     create_silent_wav,
     create_stereo_wav_segments,
-    mock_pyannote_annotation,
     mock_whisper_transcribe,
+    requires_pyannote,
 )
 
 _stopped = partial(create_session_file, rate=48000)  # what `stop()` hands the pipeline
@@ -47,7 +49,7 @@ def test_process_mono_pipeline(runner, tmp_path, monkeypatch, vault_env):
         ]
     )
 
-    with patch("tapeback.transcriber.WhisperModel", return_value=mock_model):
+    with patch("tapeback._whisper.WhisperModel", return_value=mock_model):
         result = runner.invoke(cli, ["process", str(audio), "--no-diarize"])
 
     assert result.exit_code == 0, result.output + str(result.exception or "")
@@ -68,7 +70,7 @@ def test_process_mono_pipeline(runner, tmp_path, monkeypatch, vault_env):
     create_silent_wav(audio2, duration=2.0)
     mock_model2 = mock_whisper_transcribe([(0.0, 5.0, "Speech.")])
 
-    with patch("tapeback.transcriber.WhisperModel", return_value=mock_model2):
+    with patch("tapeback._whisper.WhisperModel", return_value=mock_model2):
         result2 = runner.invoke(
             cli, ["process", str(audio2), "--name", "my-meeting", "--no-diarize"]
         )
@@ -77,6 +79,7 @@ def test_process_mono_pipeline(runner, tmp_path, monkeypatch, vault_env):
     assert (vault_env / "meetings" / "my-meeting.md").exists()
 
 
+@requires_pyannote
 @pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg required")
 def test_process_with_diarization(runner, tmp_path, monkeypatch, vault_env):
     """process command with diarization: transcribe → diarize → speakers in markdown."""
@@ -85,21 +88,12 @@ def test_process_with_diarization(runner, tmp_path, monkeypatch, vault_env):
     audio = tmp_path / "2026-03-20_10-00-00.wav"
     create_silent_wav(audio, duration=2.0)
 
-    mock_model = mock_whisper_transcribe(
-        [
-            (0.0, 5.0, "First speaker."),
-            (5.0, 10.0, "Second speaker."),
-        ]
-    )
-    annotation = mock_pyannote_annotation(
-        [
-            (0.0, 5.0, "SPEAKER_00"),
-            (5.0, 10.0, "SPEAKER_01"),
-        ]
-    )
+    speech = [(0.0, 5.0, "First speaker."), (5.0, 10.0, "Second speaker.")]
+    mock_model = mock_whisper_transcribe(speech)
+    annotation = FakeAnnotation([(0.0, 5.0, "SPEAKER_00"), (5.0, 10.0, "SPEAKER_01")])
 
     with (
-        patch("tapeback.transcriber.WhisperModel", return_value=mock_model),
+        patch("tapeback._whisper.WhisperModel", return_value=mock_model),
         patch("pyannote.audio.Pipeline") as mock_pipeline_cls,
     ):
         mock_pipeline = MagicMock()
@@ -131,7 +125,7 @@ def test_process_stereo_dual_channel(runner, tmp_path, monkeypatch, vault_env):
         ]
     )
 
-    with patch("tapeback.transcriber.WhisperModel", return_value=mock_model):
+    with patch("tapeback._whisper.WhisperModel", return_value=mock_model):
         result = runner.invoke(cli, ["process", str(audio), "--no-diarize"])
 
     assert result.exit_code == 0, result.output + str(result.exception or "")
@@ -150,7 +144,7 @@ def test_process_stereo_dual_channel(runner, tmp_path, monkeypatch, vault_env):
 
 def test_status_command(runner, vault_env):
     """status command: shows 'Not recording' or session info."""
-    with patch("tapeback.cli.get_settings") as mock_settings:
+    with patch("tapeback.cli_status.get_settings") as mock_settings:
         mock_settings.return_value = Settings(vault_path=vault_env)
 
         # Not recording
@@ -175,14 +169,13 @@ def test_status_says_a_key_is_set_without_showing_it(runner, real_env_files):
     user_config, _ = real_env_files
     user_config.write_text(
         "TAPEBACK_LLM_PROVIDER=gemini\nTAPEBACK_LLM_API_KEY=fake-llm-key-0123\n"
-        "TAPEBACK_HF_TOKEN=fake-hf-token-0123\n"
+        "TAPEBACK_DIARIZE_ENGINE=pyannote\nTAPEBACK_HF_TOKEN=fake-hf-token-0123\n"
     )
 
     result = runner.invoke(cli, ["status"])
 
     assert result.exit_code == 0, result.exception
     assert "LLM: gemini, key set" in result.output
-    assert "HF token: set" in result.output
     assert "fake-llm-key-0123" not in result.output
     assert "fake-hf-token-0123" not in result.output
 
@@ -192,12 +185,12 @@ def test_status_says_when_no_key_is_set(runner, real_env_files):
 
     assert result.exit_code == 0, result.exception
     assert "LLM: anthropic, key not set" in result.output
-    assert "HF token: not set" in result.output
 
 
 # --- _stop_and_process (dual-channel pipeline) ---
 
 
+@requires_pyannote
 @pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg required")
 def test_stop_and_process_pipeline(tmp_vault, session_wavs):
     """_stop_and_process: full dual-channel pipeline with mocked ML models."""
@@ -205,13 +198,13 @@ def test_stop_and_process_pipeline(tmp_vault, session_wavs):
     session_dir, _monitor_wav, _mic_wav = session_wavs("2026-03-20_10-00-00")
 
     mock_recorder = MagicMock()
-    mock_recorder.stop.return_value = _stopped(session_dir / "s.json", wav_dir=session_dir)
+    mock_recorder.stop.return_value = _stopped(session_dir / "session.json", wav_dir=session_dir)
 
     mock_model = mock_whisper_transcribe([(0.0, 1.0, "Hello."), (1.0, 2.0, "World.")])
-    annotation = mock_pyannote_annotation([(0.0, 2.0, "SPEAKER_00")])
+    annotation = FakeAnnotation([(0.0, 2.0, "SPEAKER_00")])
 
     with (
-        patch("tapeback.transcriber.WhisperModel", return_value=mock_model),
+        patch("tapeback._whisper.WhisperModel", return_value=mock_model),
         patch("pyannote.audio.Pipeline") as mock_pipeline_cls,
     ):
         mock_pipeline = MagicMock()
@@ -230,21 +223,19 @@ def test_stop_and_process_pipeline(tmp_vault, session_wavs):
 
 @pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg required")
 def test_stop_and_process_no_diarize(tmp_vault, session_wavs):
-    """_stop_and_process with diarize=False skips pyannote entirely."""
+    """_stop_and_process with diarize=False runs no engine."""
     settings = Settings(vault_path=tmp_vault)
     session_dir, _monitor_wav, _mic_wav = session_wavs("2026-03-20_11-00-00")
 
     mock_recorder = MagicMock()
-    mock_recorder.stop.return_value = _stopped(session_dir / "s.json", wav_dir=session_dir)
+    mock_recorder.stop.return_value = _stopped(session_dir / "session.json", wav_dir=session_dir)
     mock_model = mock_whisper_transcribe([(0.0, 5.0, "No diarize.")])
+    said: list[str] = []
 
-    with (
-        patch("tapeback.transcriber.WhisperModel", return_value=mock_model),
-        patch("pyannote.audio.Pipeline") as mock_pipeline_cls,
-    ):
-        stop_and_process(mock_recorder, settings, diarize=False)
-        mock_pipeline_cls.from_pretrained.assert_not_called()
+    with patch("tapeback._whisper.WhisperModel", return_value=mock_model):
+        stop_and_process(mock_recorder, settings, diarize=False, on_status=said.append)
 
+    assert not [line for line in said if "diariz" in line.lower() or "speakers" in line]
     assert (tmp_vault / "meetings" / "2026-03-20_11-00-00.md").exists()
 
 
@@ -264,7 +255,7 @@ def test_process_stereo_file_function(tmp_path, tmp_vault):
 
     mock_model = mock_whisper_transcribe([(0.0, 1.0, "Speech.")])
 
-    with patch("tapeback.transcriber.WhisperModel", return_value=mock_model):
+    with patch("tapeback._whisper.WhisperModel", return_value=mock_model):
         segments, _info = process_stereo_file(stereo, output_dir, settings, diarize=False)
 
     assert len(segments) > 0
@@ -274,27 +265,18 @@ def test_process_stereo_file_function(tmp_path, tmp_vault):
     assert mock_model.transcribe.call_count == 2
 
 
-def test_maybe_diarize_skips_and_warns(tmp_path, tmp_vault):
-    """_maybe_diarize returns segments unchanged when disabled or token missing."""
+def test_maybe_diarize_leaves_the_segments_when_it_is_off(tmp_path, tmp_vault):
     segments = [Segment(start=0.0, end=5.0, text="Hello")]
 
-    # Disabled
-    settings_off = Settings(vault_path=tmp_vault)
     result = _maybe_diarize_segments(
-        segments, settings_off, tmp_path / "a.wav", None, diarize=False
+        segments, Settings(vault_path=tmp_vault), tmp_path / "a.wav", None, diarize=False
     )
-    assert result is segments
 
-    # No token
-    settings_no_token = Settings(vault_path=tmp_vault, hf_token=SecretStr(""), diarize=True)
-    result = _maybe_diarize_segments(
-        segments, settings_no_token, tmp_path / "a.wav", None, diarize=True
-    )
     assert result is segments
 
 
 def test_maybe_diarize_skips_for_remote_text_model(tmp_path, tmp_vault):
-    """gpt-transcribe has no timestamps — local pyannote is skipped."""
+    """gpt-transcribe has no timestamps — local diarization is skipped."""
     segments = [Segment(start=0.0, end=5.0, text="Hello")]
     settings = Settings(
         vault_path=tmp_vault,
@@ -367,7 +349,7 @@ def test_process_with_summarization(runner, tmp_path, monkeypatch, vault_env):
     mock_model = mock_whisper_transcribe([(0.0, 5.0, "Hello from the meeting.")])
 
     with (
-        patch("tapeback.transcriber.WhisperModel", return_value=mock_model),
+        patch("tapeback._whisper.WhisperModel", return_value=mock_model),
         patch("tapeback._llm.call", return_value=VALID_LLM_RESPONSE_MINIMAL),
     ):
         result = runner.invoke(cli, ["process", str(audio), "--no-diarize"])
@@ -389,7 +371,7 @@ def test_process_no_summarize_flag(runner, tmp_path, monkeypatch, vault_env):
     mock_model = mock_whisper_transcribe([(0.0, 5.0, "Speech.")])
 
     with (
-        patch("tapeback.transcriber.WhisperModel", return_value=mock_model),
+        patch("tapeback._whisper.WhisperModel", return_value=mock_model),
         patch("tapeback._llm.call") as mock_llm,
     ):
         result = runner.invoke(cli, ["process", str(audio), "--no-diarize", "--no-summarize"])
@@ -407,11 +389,11 @@ def test_stop_and_process_summarization_failure(tmp_vault, session_wavs):
     session_dir, _monitor_wav, _mic_wav = session_wavs("2026-03-20_12-00-00")
 
     mock_recorder = MagicMock()
-    mock_recorder.stop.return_value = _stopped(session_dir / "s.json", wav_dir=session_dir)
+    mock_recorder.stop.return_value = _stopped(session_dir / "session.json", wav_dir=session_dir)
     mock_model = mock_whisper_transcribe([(0.0, 5.0, "Important content.")])
 
     with (
-        patch("tapeback.transcriber.WhisperModel", return_value=mock_model),
+        patch("tapeback._whisper.WhisperModel", return_value=mock_model),
         patch("pyannote.audio.Pipeline"),
         patch("tapeback._llm.call", side_effect=RuntimeError("API error")),
     ):
@@ -515,7 +497,7 @@ def test_summarize_command_empty_transcript(runner, tmp_path, monkeypatch, vault
 def test_status_command_with_pactl(runner, vault_env):
     """status command: shows audio sources when pactl is available."""
     with (
-        patch("tapeback.cli.get_settings") as mock_settings,
+        patch("tapeback.cli_status.get_settings") as mock_settings,
         patch("tapeback.recorder.Recorder.get_session_info", return_value=None),
         patch("shutil.which", return_value="/usr/bin/pactl"),
         patch("subprocess.run") as mock_run,
@@ -573,7 +555,7 @@ def test_start_prints_the_remote_stt_notice(runner, vault_env, set_to, notice):
     with (
         patch("tapeback.cli.get_settings", return_value=Settings(vault_path=vault_env, **set_to)),
         patch("tapeback.live.LiveTranscriber"),
-        patch("tapeback.pipeline.stop_and_process"),
+        patch("tapeback._stopped.stop_and_process"),
     ):
         result = runner.invoke(cli, ["start", "call", "--no-summarize"])
 
@@ -583,16 +565,17 @@ def test_start_prints_the_remote_stt_notice(runner, vault_env, set_to, notice):
 
 @pytest.mark.parametrize(("started_with", "uploaded"), [("openai", True), ("local", False)])
 def test_stop_prints_the_remote_stt_notice_of_the_start(
-    runner, recording_started, monkeypatch, started_with, uploaded
+    runner, vault_env, recording_started, monkeypatch, started_with, uploaded
 ):
     recording_started("call", stt_backend=started_with)
     monkeypatch.setenv("TAPEBACK_STT_BACKEND", "openai")
 
-    with patch("tapeback.pipeline.stop_and_process"):
+    with patch("tapeback._stopped.stop_and_process"):
         result = runner.invoke(cli, ["stop"])
 
     assert result.exit_code == 0, result.output + str(result.exception or "")
-    assert ("Remote STT enabled: meeting audio will be uploaded" in result.stderr) is uploaded
+    notice = "Remote STT enabled: meeting audio will be uploaded to openai."
+    assert (notice in result.stderr.splitlines()) is uploaded
 
 
 def test_process_prints_remote_stt_notice(runner, tmp_path, vault_env):

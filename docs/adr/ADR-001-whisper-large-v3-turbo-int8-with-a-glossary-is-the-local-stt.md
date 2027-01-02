@@ -26,3 +26,6 @@ Measurements: `docs/spec/done/2026-08-05-transcription-speed-and-quality.md`.
 
 Now (2026-10-16): the long-term target is one model for transcript and speakers,
 ADR-016.
+
+Now (2026-12-27): Whisper is one of three local models and no longer the default, ADR-024.
+What is decided here holds when it runs.

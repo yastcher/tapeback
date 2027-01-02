@@ -6,13 +6,17 @@ from urllib.parse import SplitResult, urlsplit
 from warnings import warn
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from pydantic import Field, SecretStr, field_validator, model_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic import Field, SecretStr, ValidationError, field_validator, model_validator
+from pydantic_core import ErrorDetails
+from pydantic_settings import BaseSettings, SettingsConfigDict, SettingsError
 
 from tapeback import const
-from tapeback._speaker_name import other_name_problem, speaker_name_problem
+from tapeback._errors import TapebackError
+from tapeback._speaker_name import one_way, other_name_problem, speaker_name_problem
 from tapeback._stt_caps import OPENAI_MODEL_GPT_TRANSCRIBE, openai_capabilities_for
+from tapeback._stt_models import model_for, why_not
 from tapeback.glossary import DEFAULT_HOTWORDS
+from tapeback.models import DiarizeEngine
 
 # The cloud providers _llm.PROVIDERS describes, and two that stand alone:
 # "openai_compatible", an API named by TAPEBACK_LLM_BASE_URL (_llm.ENDPOINT), and
@@ -30,14 +34,16 @@ type LLMProvider = Literal[
     "local",
 ]
 
-# "local" = faster-whisper on this machine; other values are remote STT backends.
+# "local" = a model on this machine (_stt_models.py); other values are remote STT backends.
 # Today the only remote backend is "openai" (Audio Transcriptions API).
 # Remote STT uploads meeting audio off-machine — opt-in only.
 type SttBackend = Literal["local", "openai"]
 
+# "cuda" is the graphics card, whoever made it: the engines reach it through Vulkan (ADR-023).
+type Device = Literal["cuda", "cpu"]
+
 type SummaryTemplate = Literal["default", "standup", "customer-sync", "project-update", "custom"]
 
-DEFAULT_LOCAL_STT_MODEL = "large-v3-turbo"
 # The default only applies to users who already opted in to OpenAI file transcription.
 DEFAULT_REMOTE_STT_MODEL = OPENAI_MODEL_GPT_TRANSCRIBE
 
@@ -65,14 +71,14 @@ class Settings(BaseSettings):
     meetings_dir: str = "meetings"
     attachments_dir: str = "attachments/audio"
 
-    # STT backend. Default stays fully local (faster-whisper).
+    # STT backend. Default stays fully local.
     # Set TAPEBACK_STT_BACKEND=openai for the OpenAI remote backend — requires
     # tapeback[stt] (or tapeback[llm], which also installs the openai SDK) and
     # TAPEBACK_STT_API_KEY (or OPENAI_API_KEY). Meeting audio then leaves the
     # machine; see README privacy notes.
     stt_backend: SttBackend = "local"
-    # Model id for the active STT backend. Local default large-v3-turbo; OpenAI
-    # remote default gpt-transcribe. Empty resolves in the validator.
+    # Model id for the active STT backend. Empty, the language picks the local one
+    # (_stt_models.model_for), and OpenAI's is gpt-transcribe: the validator resolves it.
     stt_model: str = ""
     # Deprecated: prefer TAPEBACK_STT_MODEL. Still read so old .env files work.
     whisper_model: str = ""
@@ -96,7 +102,7 @@ class Settings(BaseSettings):
 
     # Decoding / device (local backend; remote ignores most of these)
     language: str = "auto"
-    device: str = "cuda"
+    device: Device = "cuda"
     compute_type: str = "auto"  # "int8"/"float16"
     beam_size: int = 4
     # Temperature fallback ladder. Decoding starts at 0.0 (deterministic, best
@@ -212,12 +218,16 @@ class Settings(BaseSettings):
     # None → the machine's own zone. An IANA name: Europe/Madrid, UTC, ...
     timezone: str | None = None
 
-    # HuggingFace (for pyannote). SecretStr prevents leakage in repr/str/model_dump.
-    hf_token: SecretStr = SecretStr("")
-
     # Diarization
     diarize: bool = True
     diarize_mic: bool = False
+    # "nemotron" comes with tapeback, needs no account and tells up to eight people on a side
+    # apart; "pyannote" is for more, with its own package and token (ADR-023).
+    diarize_engine: DiarizeEngine = "nemotron"
+    # pyannote only: a Hugging Face token whose account accepted the model's terms.
+    # SecretStr prevents leakage in repr/str/model_dump.
+    hf_token: SecretStr = SecretStr("")
+    # pyannote only: the most speakers it may find, and its clustering threshold.
     max_speakers: int | None = None
     clustering_threshold: float | None = Field(default=None, ge=0.0, le=1.0)
     # The mic side's label in notes and summaries: the user's own name in place of "You".
@@ -299,14 +309,31 @@ class Settings(BaseSettings):
             model = (
                 DEFAULT_REMOTE_STT_MODEL
                 if self.stt_backend == "openai"
-                else DEFAULT_LOCAL_STT_MODEL
+                else model_for(self.language)
             )
+        if model.startswith("~"):  # a folder with a Whisper of one's own, see _expand_home
+            model = str(Path(model).expanduser())
 
         object.__setattr__(self, "stt_model", model)
         object.__setattr__(self, "whisper_model", model)
         if self.stt_backend == "openai":
             openai_capabilities_for(model)
+        elif problem := why_not(model, self.language):
+            raise ValueError(problem)
         return self
+
+    @field_validator("language")
+    @classmethod
+    def _tidy_language(cls, value: str) -> str:
+        """Whisper knows its codes in lower case alone, and an empty variable is an unset one."""
+        return value.strip().lower() or "auto"
+
+    @field_validator("device", mode="before")
+    @classmethod
+    def _tidy_device(cls, value: object) -> object:
+        """The card by whatever name: the output says "on vulkan", and Whisper alone took "auto"."""
+        word = value.strip().lower() if isinstance(value, str) else value
+        return "cuda" if word in ("gpu", "vulkan", "auto", "") else word
 
     @field_validator("vault_path", "run_log_dir", "resume_cache_dir", "sessions_dir")
     @classmethod
@@ -314,6 +341,11 @@ class Settings(BaseSettings):
         """`~` is the home directory, as in a shell: README's quick start writes the vault
         that way, and neither a .env file nor pydantic expands it."""
         return value.expanduser() if value is not None else None
+
+    @field_validator("your_name", "other_name")
+    @classmethod
+    def _write_one_way(cls, value: str) -> str:
+        return one_way(value)
 
     @field_validator("your_name")
     @classmethod
@@ -341,8 +373,7 @@ class Settings(BaseSettings):
             ZoneInfo(value)
         except (ZoneInfoNotFoundError, ValueError) as exc:
             raise ValueError(
-                f"unknown time zone {value!r} in TAPEBACK_TIMEZONE; "
-                "use an IANA name such as Europe/Madrid or UTC"
+                f"unknown time zone {value!r}; use an IANA name such as Europe/Madrid or UTC"
             ) from exc
         return value
 
@@ -385,6 +416,28 @@ class Settings(BaseSettings):
             return False
 
 
-def get_settings() -> Settings:
-    """Load settings from env vars and .env files."""
-    return Settings()  # type: ignore[call-arg]
+class SettingsRefused(TapebackError):
+    """What is wrong with the user's settings, a line each, for them to read."""
+
+
+def env_name(field: str) -> str:
+    return f"{Settings.model_config['env_prefix']}{field.upper()}"
+
+
+def get_settings(stt_model: str | None = None) -> Settings:
+    """Load settings from env vars and .env files; a model given here comes before theirs.
+    Raises SettingsRefused."""
+    try:
+        return Settings(stt_model=stt_model) if stt_model else Settings()
+    except ValidationError as exc:
+        raise SettingsRefused("\n".join(map(_refusal, exc.errors()))) from None
+    except SettingsError:
+        # Only a list is read as JSON first, and this is the one there is.
+        why = "TAPEBACK_TEMPERATURE: Input should be a list in brackets, as [0.0, 0.2]"
+        raise SettingsRefused(why) from None
+
+
+def _refusal(error: ErrorDetails) -> str:
+    """A rule over several settings names them itself; one setting's error has its field."""
+    field = "".join(f"{env_name(str(name))}: " for name in error["loc"][:1])
+    return field + error["msg"].removeprefix("Value error, ")

@@ -25,6 +25,7 @@ SESSION = "2026-10-06_10-30-00"
 def test_what_start_was_told_of_the_summary_holds_for_a_stop_elsewhere(
     runner, vault_env, fake_parecord, llm_endpoint, monkeypatch, refusal
 ):
+    monkeypatch.setenv("TAPEBACK_STT_MODEL", "large-v3-turbo")
     monkeypatch.setenv("TAPEBACK_DIARIZE", "false")
     monkeypatch.setenv("TAPEBACK_LLM_PROVIDER", "openai_compatible")
     monkeypatch.setenv("TAPEBACK_LLM_BASE_URL", llm_endpoint.url)
@@ -44,7 +45,7 @@ def test_what_start_was_told_of_the_summary_holds_for_a_stop_elsewhere(
         try:
             assert wait_until(lambda: len(fake_parecord()) == 2 or started.poll() is not None)
             assert started.poll() is None, started.communicate()
-            with patch("tapeback.transcriber.WhisperModel", return_value=heard):
+            with patch("tapeback._whisper.WhisperModel", return_value=heard):
                 result = runner.invoke(cli, ["stop"])
             started.communicate(timeout=5)
         finally:

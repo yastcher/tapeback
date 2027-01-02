@@ -9,11 +9,21 @@ from string import Template
 import click
 
 from tapeback import _llm, const
+from tapeback._errors import TapebackError
 from tapeback._mask import Masker
 from tapeback._speaker_name import is_room_label, speaker_name_problem
-from tapeback.formatter import ROOM_SPEAKERS_FIELD, SPEAKER_LINE
+from tapeback.formatter import (
+    FRONT_MATTER,
+    ROOM_SPEAKERS_FIELD,
+    RUN_AGAIN,
+    SPEAKER_LINE,
+    remember_summary,
+    summary_of,
+    transcript_of,
+)
 from tapeback.models import ActionItem, Summary
 from tapeback.settings import Settings, SummaryTemplate
+from tapeback.vault import read_note, rewrite_note
 
 _SYSTEM_PROMPT = Template("""\
 You analyze meeting transcripts and extract structured information.
@@ -64,15 +74,11 @@ _LANGUAGE_RULE = (
     "- The transcript is in {language} (ISO 639-1): write the brief, the actions and the "
     "decisions in that language, whatever the language of these instructions"
 )
-_FRONTMATTER = re.compile(r"\A---\n(.*?)^---\n", re.MULTILINE | re.DOTALL)
 # A language code as Whisper writes it; anything else in the field is not passed on.
 _LANGUAGE_CODE = re.compile(r"^language: ([a-z]{2,3})$", re.MULTILINE)
 
-# A diarized note used to print the raw You/Other transcript and then the diarized
-# copy of the same text. Only the copy is sent: the raw half doubled the input.
-_RAW_TRANSCRIPT = re.compile(
-    r"^## Transcript\n.*?^## Diarized Transcript\n+", re.MULTILINE | re.DOTALL
-)
+# A title that is more than the date and time tapeback names a recording by.
+_NAMED_TITLE = re.compile(r"\A# (?!Meeting \d{4}-\d\d-\d\d \d\d:\d\d$).*", re.MULTILINE)
 
 
 def _strip_markdown_fences(raw: str) -> str:
@@ -165,7 +171,7 @@ def masked_preview(
     from the outside.
     """
     masker = _masker(transcript, settings, room_speakers=room_speakers)
-    masked = masker.mask(transcript)
+    masked = _masked_transcript(transcript, settings, masker)
     if settings.summary_template == "custom":
         _, custom = _masked_prompt_and_custom_template(
             settings, masker, room_speakers=room_speakers
@@ -182,6 +188,14 @@ def _masker(transcript: str, settings: Settings, *, room_speakers: bool) -> Mask
     names = {n for n in names if speaker_name_problem(n, reserved=[const.SPEAKER_YOU]) is None}
     terms = ",".join([settings.mask_terms, *sorted(names)])
     return Masker(enabled=settings.mask_pii, terms=terms)
+
+
+def _masked_transcript(transcript: str, settings: Settings, masker: Masker) -> str:
+    """A name given to the recording goes whole: made into a file's name, it has dashes where the
+    terms have spaces, and the mask would not know it."""
+    if settings.mask_pii:
+        transcript = _NAMED_TITLE.sub("# Meeting", transcript)
+    return masker.mask(transcript)
 
 
 def _read_template(filename: str) -> str:
@@ -267,7 +281,7 @@ def summarize(
     text. The real values are restored only in the parsed summary.
     """
     masker = _masker(transcript, settings, room_speakers=room_speakers)
-    masked = masker.mask(transcript)
+    masked = _masked_transcript(transcript, settings, masker)
     prompt, custom = _masked_prompt_and_custom_template(
         settings, masker, room_speakers=room_speakers
     )
@@ -295,20 +309,21 @@ def summarize(
 
 def format_summary_markdown(summary: Summary) -> str:
     """Convert Summary to markdown string for insertion into transcript file."""
-    lines = ["\n## Summary\n", summary.brief, ""]
+    # Nothing of the LLM's passes for a heading or a rule of the note: below, a task is a line.
+    lines = ["\n## Summary\n", re.sub(r"^(?=#|---)", r"\\", summary.brief, flags=re.M), ""]
 
     if not summary.is_trivial:
         if summary.action_items:
             lines.append("\n### Action Items\n")
             for item in summary.action_items:
                 deadline = f" by {item.deadline}" if item.deadline else ""
-                lines.append(f"- [ ] **{item.assignee}:** {item.action}{deadline}")
+                task = f"- [ ] **{item.assignee}:** {item.action}{deadline}"
+                lines.append(" ".join(task.split()))
             lines.append("")
 
         if summary.key_decisions:
             lines.append("\n### Key Decisions\n")
-            for decision in summary.key_decisions:
-                lines.append(f"- {decision}")
+            lines += [" ".join(f"- {decision}".split()) for decision in summary.key_decisions]
             lines.append("")
 
     lines.append("\n---\n")
@@ -317,7 +332,7 @@ def format_summary_markdown(summary: Summary) -> str:
 
 def note_language(md_content: str) -> str | None:
     """The language code in a note's frontmatter, or None."""
-    frontmatter = _FRONTMATTER.match(md_content)
+    frontmatter = FRONT_MATTER.match(md_content)
     if frontmatter is None:
         return None
     code = _LANGUAGE_CODE.search(frontmatter.group(1))
@@ -326,7 +341,7 @@ def note_language(md_content: str) -> str | None:
 
 def note_has_room_speakers(md_content: str) -> bool:
     """Recognize generated Room labels only in notes that record their origin."""
-    frontmatter = _FRONTMATTER.match(md_content)
+    frontmatter = FRONT_MATTER.match(md_content)
     return frontmatter is not None and ROOM_SPEAKERS_FIELD in frontmatter.group(1).splitlines()
 
 
@@ -340,44 +355,34 @@ def summarize_note(md_content: str, transcript: str, settings: Settings) -> Summ
 
 
 def extract_transcript_from_markdown(md_content: str) -> str:
-    """Extract the transcript portion (from '# Meeting ...' onward).
+    """Extract the transcript portion.
 
-    Skips YAML frontmatter, any existing summary section, and the raw half of an
-    older diarized note.
+    Skips YAML frontmatter, any existing summary section, the raw half of an older
+    diarized note, and the command that runs the recording again: its --with may name
+    somebody who never spoke, and masking knows the names of those who did.
     """
-    # Find the transcript header
-    match = re.search(r"^# Meeting .+", md_content, re.MULTILINE)
-    if match:
-        return _RAW_TRANSCRIPT.sub("", md_content[match.start() :])
-    return ""
+    return RUN_AGAIN.sub("", transcript_of(md_content))
 
 
 def inject_summary_into_markdown(existing_md: str, summary_md: str) -> str:
-    """Insert or replace summary section in existing transcript markdown.
+    """The note with this summary between its front matter and its transcript, in the place of the
+    one it had. What a person has written there stays, a summary they have changed among it."""
+    frontmatter = FRONT_MATTER.match(existing_md)
+    start = end = frontmatter.end() if frontmatter else 0
+    had = summary_of(existing_md)
+    if had and had.as_written:
+        start, end = had.start, had.end
+    return remember_summary(existing_md[:start] + summary_md + existing_md[end:], start)
 
-    Summary goes after YAML frontmatter (after closing ---),
-    before the transcript header (# Meeting ...).
-    If summary section already exists — replace it.
-    """
-    # Find frontmatter end (second ---)
-    fm_pattern = re.compile(r"^---\n.*?^---\n", re.MULTILINE | re.DOTALL)
-    fm_match = fm_pattern.match(existing_md)
-    if not fm_match:
-        # No frontmatter — prepend summary
-        return summary_md + existing_md
 
-    frontmatter = existing_md[: fm_match.end()]
-    rest = existing_md[fm_match.end() :]
-
-    # Check if summary section already exists
-    transcript_match = re.search(r"^# Meeting .+", rest, re.MULTILINE)
-    if transcript_match:
-        # Everything between frontmatter end and transcript header gets replaced
-        transcript_part = rest[transcript_match.start() :]
-        return frontmatter + summary_md + transcript_part
-
-    # No transcript header found — append summary before remaining content
-    return frontmatter + summary_md + rest
+def put_summary(path: Path, summary: Summary) -> None:
+    """Into the note as it is now: the minutes the LLM took somebody may have worked on it."""
+    text = format_summary_markdown(summary)
+    if not rewrite_note(path, lambda now: inject_summary_into_markdown(now, text)):
+        raise TapebackError(
+            f"{path} is not there any more. To add a summary, run `tapeback summarize` on the "
+            "note where it is now."
+        )
 
 
 def maybe_summarize(md_path: Path | str | None, settings: Settings) -> None:
@@ -402,7 +407,7 @@ def maybe_summarize(md_path: Path | str | None, settings: Settings) -> None:
         return
 
     try:
-        md_content = path.read_text()
+        md_content = read_note(path)
         transcript = extract_transcript_from_markdown(md_content)
         if not transcript.strip():
             click.echo("Warning: No transcript content found, skipping summarization.", err=True)
@@ -410,10 +415,7 @@ def maybe_summarize(md_path: Path | str | None, settings: Settings) -> None:
 
         # No "Summarizing..." here: the pipeline reports the stage through its status
         # callback, which is what reaches the run record; printing it again doubled it.
-        summary = summarize_note(md_content, transcript, settings)
-        summary_md = format_summary_markdown(summary)
-        new_content = inject_summary_into_markdown(md_content, summary_md)
-        path.write_text(new_content)
+        put_summary(path, summarize_note(md_content, transcript, settings))
         click.echo("Summary added.", err=True)
     except Exception as exc:
         click.echo(f"Warning: Summarization failed: {exc}", err=True)

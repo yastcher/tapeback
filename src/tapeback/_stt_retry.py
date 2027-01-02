@@ -34,7 +34,7 @@ class RetryPolicy:
     base_delay: float
     heartbeat_seconds: float
     delay_cap: float
-    sleep: Callable[[float], None] = time.sleep
+    sleep: Callable[[float], object] = time.sleep
 
 
 def is_retryable_stt_error(exc: BaseException) -> bool:

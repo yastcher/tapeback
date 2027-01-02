@@ -40,9 +40,10 @@ Status: scope agreed with the maintainer on Dec 26. Decision: [ADR-021](../adr/A
   ten people known in 0.4% of calls, and is named by hand then.
 - `tapeback voices learn` does not add a voice to a person it is nothing like, by the same 0.5: the
   command tapeback prints with the refusal would otherwise put two people into one profile, and
-  both would go by its name in every later note. The note takes the name typed all the same, and
-  tapeback says how to go on: another name, or `voices forget` when the voice known is the wrong
-  one. A name in other letters is the same person, so a note that has both Ann and ann is refused
+  both would go by its name in every later note. The note takes the name typed all the same, unless
+  the one known speaks there too, and tapeback says how to go on: another name, or `voices forget`
+  when the voice known is the wrong one. What else becomes of a name typed:
+  [whose voice it is](2027-01-02-whose-voice-a-name-is.md). A name in other letters is the same person, so a note that has both Ann and ann is refused
   before it is diarized: which of two voices would be hers nobody can tell.
 - The speakers a cloud model labels itself keep its labels, and speech it gave none stays
   "Other". The labels start anew in every upload, about ten minutes of a call, so whose they are
@@ -108,7 +109,7 @@ Scenario: A known person answers over a new service
   Then nobody is Ann, and tapeback says the voice is more like one known by another name
 
 Scenario: Two people of one name
-  Given the voice profiles know an Ann, and Speaker 2 of the note is nothing like her
+  Given the voice profiles know an Ann who is not in the call, and Speaker 2 is nothing like her
   When I run tapeback voices learn NOTE "Speaker 2=Ann"
   Then the note says Ann, her profile keeps the voice it had, and tapeback says how to go on
 

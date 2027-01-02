@@ -19,6 +19,7 @@ def _timecodes(segments: list[Segment], duration: float) -> list[str]:
             audio_rel_path="attachments/audio/x.wav",
             duration_seconds=duration,
             language="ru",
+            stt_model="gigaam-v4",
         ),
     )
     return [line.split("]")[0] + "]" for line in markdown.splitlines() if line.startswith("[")]

@@ -124,7 +124,7 @@ def get_free_vram_mib() -> int | None:
     if not values:
         return None
     try:
-        return int(values[0])
+        return int(float(values[0]))
     except ValueError:
         return None
 
@@ -227,9 +227,8 @@ def _parse_gpu_sample(values: list[str]) -> tuple[int, int, int, int] | None:
     if len(values) < expected_fields:
         return None
     try:
-        sm_mhz = int(values[0])
-        temp_c = int(values[1])
-        vram_mib = int(values[2])
+        # Whole numbers until driver 620, which gives the temperature as 56.75.
+        sm_mhz, temp_c, vram_mib = (round(float(value)) for value in values[:3])
         # The bitmask comes back as "0x0000000000000004".
         reasons = int(values[3], 16)
     except ValueError:

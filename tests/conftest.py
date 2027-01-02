@@ -1,5 +1,6 @@
 import importlib.util
 import os
+import signal
 import tempfile
 from pathlib import Path
 
@@ -22,12 +23,23 @@ _HOME = _TMP / "home"
 _HOME.mkdir(exist_ok=True)
 os.environ["HOME"] = str(_HOME)
 
+# A shell starts what runs in its background with Ctrl+C ignored, and every process below inherits
+# that: a gate begun with `&` failed on the tests that press it.
+signal.signal(signal.SIGINT, signal.default_int_handler)
+
 # No test records the developer's microphone, and nor does a thread that outlives a failed one, once
 # its own fake `parecord` is off PATH again.
 os.environ["PATH"] = f"{Path(__file__).parent / 'no_sound_server'}{os.pathsep}{os.environ['PATH']}"
 
+# mutmut counts which tests reach which function in this process alone, and goes by a copy of this
+# word when it is gone. A tapeback started in another directory took it for its own and, with no
+# configuration of mutmut's there, ended.
+if os.environ.get("MUTANT_UNDER_TEST") == "stats":
+    del os.environ["MUTANT_UNDER_TEST"]
+
 pytest_plugins = [
     "tests.fixtures",
+    "tests.kept_recordings",
 ]
 
 

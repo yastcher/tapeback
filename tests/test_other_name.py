@@ -54,7 +54,8 @@ WORDS = [
 NOT_USED = "\nThe name given for the other side is not used: "
 TO_NAME = ' To name Speaker 1 and save their voice: tapeback voices learn NOTE "Speaker 1=NAME"\n'
 TWO_VOICES = f"{NOT_USED}more than one voice there.{TO_NAME}"
-UNSURE = f"{NOT_USED}some of the speech there may be somebody else's.{TO_NAME}"
+NOT_TO_SAVE = ' To name Speaker 1: tapeback voices learn NOTE "Speaker 1=NAME"\n'
+UNSURE = f"{NOT_USED}some of the speech there may be somebody else's.{NOT_TO_SAVE}"
 NOT_HERS = f"{NOT_USED}the voice there is nothing like the one you know by that name.{TO_NAME}"
 ANOTHERS = f"{NOT_USED}the voice there is more like one you know by another name.{TO_NAME}"
 SILENT = f"{NOT_USED}no line of the note is theirs.\n"
@@ -84,7 +85,7 @@ def _run_records() -> str:
 def test_a_call_recorded_with_a_name_gives_it_to_the_other_side(
     runner, vault_env, fake_parecord, ctrl_c_while_recording
 ):
-    with patch("tapeback.transcriber.WhisperModel", return_value=_meeting()):
+    with patch("tapeback._whisper.WhisperModel", return_value=_meeting()):
         result = runner.invoke(cli, ["start", SESSION, "--with", "Ann", *QUIET_RUN])
 
     assert result.exit_code == 0, result.output + repr(result.exception)
@@ -104,7 +105,7 @@ def test_a_stop_from_another_terminal_keeps_the_name(
     monkeypatch.setenv("TAPEBACK_SUMMARIZE", "false")
     recording_started(SESSION, other_name="Ann")
 
-    with patch("tapeback.transcriber.WhisperModel", return_value=_meeting()):
+    with patch("tapeback._whisper.WhisperModel", return_value=_meeting()):
         result = runner.invoke(cli, ["stop"])
 
     assert result.exit_code == 0, result.output + repr(result.exception)
@@ -124,7 +125,7 @@ def test_a_stop_in_a_terminal_with_names_of_its_own_leaves_the_recordings(
     monkeypatch.setenv("TAPEBACK_DIARIZE", "false")
     monkeypatch.setenv("TAPEBACK_SUMMARIZE", "false")
 
-    with patch("tapeback.transcriber.WhisperModel", return_value=_meeting()):
+    with patch("tapeback._whisper.WhisperModel", return_value=_meeting()):
         result = runner.invoke(cli, ["stop"])
 
     assert result.exit_code == 0, result.output + repr(result.exception)
@@ -153,7 +154,7 @@ def process_call(runner, vault_env, monkeypatch):
         heard = pyannote_output(turns, VOICES)
 
         with (
-            patch("tapeback.transcriber.WhisperModel", return_value=model),
+            patch("tapeback._whisper.WhisperModel", return_value=model),
             patch("pyannote.audio.Pipeline.from_pretrained", return_value=lambda *_a, **_k: heard),
         ):
             result = runner.invoke(
@@ -343,7 +344,7 @@ def test_the_other_side_has_a_label_when_the_diarizer_heard_nobody(
     nobody = pyannote_output([], {"SPEAKER_00": [1.0, 0.0]})
 
     with (
-        patch("tapeback.transcriber.WhisperModel", return_value=_meeting()),
+        patch("tapeback._whisper.WhisperModel", return_value=_meeting()),
         patch("pyannote.audio.Pipeline.from_pretrained", return_value=lambda *_a, **_k: nobody),
     ):
         result = runner.invoke(cli, ["process", str(audio), "--no-summarize", *options])
@@ -450,7 +451,7 @@ def test_a_forgotten_name_does_not_take_the_next_option(
     audio = vault_env / "call.wav"
     create_stereo_wav_segments(audio, 16000, [(2, 0.8, 0.0), (2, 0.0, 0.8)])
 
-    with patch("tapeback.transcriber.WhisperModel", return_value=_meeting()):
+    with patch("tapeback._whisper.WhisperModel", return_value=_meeting()):
         result = runner.invoke(
             cli, ["process", str(audio), "--no-diarize", "--with", "--no-summarize"]
         )
@@ -471,7 +472,7 @@ def test_a_mono_file_is_refused_before_transcribing(
         monkeypatch.setenv(given, "Ann")
     options = ["--with", "Ann"] if given == "--with" else []
 
-    with patch("tapeback.transcriber.WhisperModel") as model:
+    with patch("tapeback._whisper.WhisperModel") as model:
         result = runner.invoke(cli, ["process", str(audio), "--no-summarize", *options])
 
     assert result.exit_code == 2, result.output

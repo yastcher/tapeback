@@ -14,24 +14,18 @@ from typing import Self
 from zoneinfo import ZoneInfo
 
 from tapeback import _session, const
+from tapeback._errors import TapebackError
+from tapeback._interrupts import interrupts_held
 from tapeback._session import SessionData
 from tapeback._told import at_the_start
 from tapeback.settings import Settings
 
 
-class NoActiveRecording(RuntimeError):
+class NoActiveRecording(TapebackError):
     """Raised when stop() is called with no session in progress."""
 
 
-class ProcessingFailed(RuntimeError):
-    """A stopped recording whose processing failed; its audio stays for another try."""
-
-    def __init__(self, directory: Path, error: Exception) -> None:
-        reason = str(error) or type(error).__name__
-        super().__init__(f"Processing failed: {reason}. Its audio stays in {directory}.")
-
-
-class RecordingTooShort(RuntimeError):
+class RecordingTooShort(TapebackError):
     """Neither channel holds a second of audio: a stop came that soon, or no sound did."""
 
     def __init__(self, directory: Path) -> None:
@@ -42,6 +36,8 @@ class RecordingTooShort(RuntimeError):
 
 
 _SESSION_NAME_RE = re.compile(r"^[\w-]+$")
+# A file name takes 255 bytes, and this one gets `_12`, `_live.md` or `.wav.1a2b3c4d.partial` too.
+LONGEST_NAME_BYTES = 200
 
 _SESSIONS_DIR_NAME = "sessions"
 
@@ -70,15 +66,24 @@ def ensure_private_dir(path: Path) -> None:
     path.mkdir(parents=True, exist_ok=True, mode=0o700)
     info = path.lstat()
     if stat.S_ISLNK(info.st_mode):
-        raise RuntimeError(f"Refusing to use {path}: it is a symlink, not a directory")
+        raise TapebackError(f"Refusing to use {path}: it is a symlink, not a directory")
     if info.st_uid != os.geteuid():
-        raise RuntimeError(f"Refusing to use {path}: owned by uid {info.st_uid}, not this user")
+        raise TapebackError(f"Refusing to use {path}: owned by uid {info.st_uid}, not this user")
     if info.st_mode & 0o077:
-        raise RuntimeError(
+        raise TapebackError(
             f"Refusing to use {path}: reachable by other users "
             f"(mode {stat.S_IMODE(info.st_mode):04o}, expected 0700). "
             f"If it is yours, run: chmod 700 {path}"
         )
+
+
+def sessions_folder(settings: Settings) -> Path:
+    return settings.sessions_dir or default_state_dir() / _SESSIONS_DIR_NAME
+
+
+def without_a_note(settings: Settings) -> list[Path]:
+    """The directories of the recordings that were stopped and got none (ADR-022)."""
+    return _session.waiting_in(sessions_folder(settings))
 
 
 def session_root(settings: Settings) -> Path:
@@ -103,7 +108,7 @@ def session_root(settings: Settings) -> Path:
     the runtime directory was, without its size limit or its lifetime. A session is
     removed once it has been processed; one that failed stays to be recovered.
     """
-    root = settings.sessions_dir or default_state_dir() / _SESSIONS_DIR_NAME
+    root = sessions_folder(settings)
     ensure_private_dir(root)
     return root
 
@@ -135,10 +140,21 @@ def validate_session_name(session_name: str) -> None:
     names safe to use as path components in the vault.
     """
     if not _SESSION_NAME_RE.match(session_name):
-        raise ValueError(
+        raise TapebackError(
             f"Invalid session name: {session_name!r}. "
             "Only alphanumerics, dashes, and underscores are allowed."
         )
+
+
+def as_session_name(text: str) -> str:
+    """What somebody calls a recording, or a file its owner has named, fit to be a path."""
+    name = re.sub(r"[^\w-]+", "-", text).strip("-")
+    if not name:
+        raise TapebackError(
+            f"{text!r} cannot name a note: it has no letter and no digit. For a file, give a name "
+            "with --name."
+        )
+    return name.encode()[:LONGEST_NAME_BYTES].decode(errors="ignore")
 
 
 def detect_devices(settings: Settings) -> tuple[str, str]:
@@ -153,14 +169,14 @@ def detect_devices(settings: Settings) -> tuple[str, str]:
         Use @DEFAULT_SOURCE@ (follows the current default source).
         Falls back to pactl info -> default_source.
 
-    Raises RuntimeError if pactl is not available or devices not found.
+    Raises TapebackError if pactl is not available or devices not found.
     """
     monitor = settings.monitor_source
     mic = settings.mic_source
 
     if monitor == "auto" or mic == "auto":
         if not shutil.which("pactl"):
-            raise RuntimeError("pactl not found. Install: sudo apt install pulseaudio-utils")
+            raise TapebackError("pactl not found. Install: sudo apt install pulseaudio-utils")
 
         # Try dynamic references first (PipeWire / PulseAudio 14+).
         # They follow the current default device, so recording survives
@@ -217,7 +233,7 @@ def _resolve_monitor_via_pactl() -> str:
     info: dict[str, str] = json.loads(result.stdout)
     default_sink = info.get("default_sink_name") or info.get("default_sink", "")
     if not default_sink:
-        raise RuntimeError(
+        raise TapebackError(
             "No default sink found. Run 'pactl list sources short' to check devices."
         )
     return f"{default_sink}{const.PA_MONITOR_SUFFIX}"
@@ -234,7 +250,7 @@ def _resolve_source_via_pactl() -> str:
     info: dict[str, str] = json.loads(result.stdout)
     default_source = info.get("default_source_name") or info.get("default_source", "")
     if not default_source:
-        raise RuntimeError(
+        raise TapebackError(
             "No default source found. Run 'pactl list sources short' to check devices."
         )
     return default_source
@@ -313,7 +329,7 @@ class Recorder:
         """
         self._refuse_while_recording()
         if not shutil.which("parecord"):
-            raise RuntimeError("parecord not found. Install: sudo apt install pulseaudio-utils")
+            raise TapebackError("parecord not found. Install: sudo apt install pulseaudio-utils")
 
         monitor_source, mic_source = detect_devices(settings)
 
@@ -328,7 +344,11 @@ class Recorder:
         self._state_dir.mkdir(parents=True, exist_ok=True)
         session: SessionData | None = None
         try:
-            with _session.interrupts_held(), _session.locked(self._lock_file):
+            with (
+                interrupts_held(),
+                _session.locked(self._lock_file),
+                _session.recorders_for_a_session() as spawn,
+            ):
                 # Another one may have started while this one looked for the devices.
                 self._refuse_while_recording()
                 directory = _new_session_dir(settings, session_name)
@@ -336,9 +356,7 @@ class Recorder:
                 takes: dict[_session.Channel, list[_session.Take]] = {}
                 for channel in _session.CHANNELS:
                     wav = _session.take_path(directory, channel, 0)
-                    pid = _session.spawn_take(settings.sample_rate, devices[channel], wav)
-                    born = _session.born(pid)
-                    takes[channel] = [{"path": str(wav), "pid": pid, "born": born, "start": 0.0}]
+                    takes[channel] = [spawn(settings.sample_rate, devices[channel], wav, 0.0)]
                 session = {
                     "session_name": session_name,
                     "started_at": started.isoformat(),
@@ -360,13 +378,14 @@ class Recorder:
 
     def _refuse_while_recording(self) -> None:
         if self.is_recording():
-            raise RuntimeError(
+            raise TapebackError(
                 "Recording already in progress. Run 'tapeback stop' to finish it first."
             )
 
+    @interrupts_held()
     def stop(self) -> SessionData:
-        """Claim the session, stop its recorders (SIGTERM, then SIGKILL after 5 s) and
-        remove session.json: the only place that removes it (ADR-022).
+        """Claim the session, stop its recorders (SIGTERM, then SIGKILL after 5 s), leave what is
+        known of it with its sound and remove session.json: the only place that does (ADR-022).
 
         Returns the session it stopped. Raises NoActiveRecording when there is no
         session or another stop has claimed it.
@@ -375,22 +394,16 @@ class Recorder:
         with _session.locked(self._lock_file):
             session = self.session_to_stop()
             session["stopping"] = os.getpid()
-            _session.write_session(self._session_file, session)
+            with contextlib.suppress(OSError):  # a full disk does not keep the microphone on
+                _session.write_session(self._session_file, session)
 
         stopped, epoch = self.ticks(), time.time()
         recorders = [take for channel in session["takes"].values() for take in channel]
         live = [recorder["pid"] for recorder in recorders if _session.recorder_runs(recorder)]
-        for pid in live:
-            _session.terminate_process(pid)
-        _session.wait_and_kill(live)
+        _session.end(live)
         for recorder in recorders:
-            # One that died earlier may be our zombie: a zombie has no cmdline to match.
+            # One that died earlier may be our zombie, which does not run.
             _session.reap(recorder["pid"], os.WNOHANG)
-
-        with _session.locked(self._lock_file):
-            # A recording started after the claim is not this stop's to remove.
-            if _session.read_session(self._session_file) == session:
-                self._session_file.unlink()
 
         if "ticks" in session:
             second = stopped - session["ticks"]
@@ -399,6 +412,12 @@ class Recorder:
                 alive = last["pid"] in live
                 last["until"] = second if alive else _ended_at(last, session, second, epoch)
             session["stopped"] = max((last["until"] for last in lasts), default=second)
+        _session.keep(session)
+
+        with _session.locked(self._lock_file):
+            # A recording started after the claim is not this stop's to remove.
+            if self.of(session).is_unfinished():
+                self._session_file.unlink()
         return session
 
     def session_to_stop(self) -> SessionData:
@@ -414,20 +433,19 @@ class Recorder:
     def restart(self, channel: _session.Channel) -> _session.Take | None:
         """Start a new recorder for `channel`, recording into its next take; None once a
         stop has claimed the session (ADR-022). Raises OSError when it cannot start."""
-        with _session.interrupts_held(), _session.locked(self._lock_file):
+        with (
+            interrupts_held(),
+            _session.locked(self._lock_file),
+            _session.recorders_for_a_session() as spawn,
+        ):
             session = self.get_session_info()
             if session is None:
                 return None
             takes = session["takes"][channel]
             directory = Path(takes[0]["path"]).parent
             wav = _session.take_path(directory, channel, len(takes))
-            pid = _session.spawn_take(session["rate"], session["devices"][channel], wav)
-            take: _session.Take = {
-                "path": str(wav),
-                "pid": pid,
-                "born": _session.born(pid),
-                "start": self.ticks() - session["ticks"],
-            }
+            start = self.ticks() - session["ticks"]
+            take = spawn(session["rate"], session["devices"][channel], wav, start)
             takes.append(take)
             _session.write_session(self._session_file, session)
         return take

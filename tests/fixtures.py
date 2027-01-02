@@ -19,6 +19,7 @@ import numpy as np
 import pytest
 from anthropic.types import TextBlock, ThinkingBlock
 from click.testing import CliRunner
+from huggingface_hub import constants as hub
 from pydantic import SecretStr
 
 from tapeback import _gpu
@@ -26,6 +27,7 @@ from tapeback import cli as cli_module
 from tapeback._llm import PROVIDERS
 from tapeback.recorder import Recorder
 from tapeback.settings import Settings
+from tests import fake_engine
 from tests import fake_parecord as fake_parecord_module
 from tests.fake_parecord import process_state
 from tests.simulated_call import Said, Seconds, SimulatedCall
@@ -37,21 +39,11 @@ PROJECT_ENV = REPO_ROOT / ".env"
 
 
 # A marker, not a skipif, so a run can leave these tests out with `-m "not pyannote"`;
-# tests/conftest.py skips them where pyannote is absent.
+# tests/conftest.py skips them where pyannote is absent. It chooses pyannote as well.
 requires_pyannote = pytest.mark.pyannote
 
-
-def _dbus_next_available() -> bool:
-    try:
-        import dbus_next  # noqa: F401, PLC0415
-
-        return True
-    except ImportError:
-        return False
-
-
 requires_dbus_next = pytest.mark.skipif(
-    not _dbus_next_available(),
+    importlib.util.find_spec("dbus_next") is None,
     reason="dbus-next not installed (install tapeback[tray])",
 )
 
@@ -85,7 +77,29 @@ def isolate_gpu(monkeypatch, tmp_path_factory):
 
 
 @pytest.fixture(autouse=True)
-def isolate_settings_sources(monkeypatch):
+def isolate_models(request, monkeypatch, tmp_path_factory):
+    """A model nobody faked is neither in the cache nor downloaded, as on a first run without
+    a network, so a forgotten fake fails instead of loading gigabytes. The e2e suite runs the
+    real models."""
+    if "e2e_settings" not in request.fixturenames:
+        monkeypatch.setattr(hub, "HF_HUB_CACHE", str(tmp_path_factory.getbasetemp() / "no-models"))
+        monkeypatch.setattr(hub, "HF_HUB_OFFLINE", True)
+
+
+@pytest.fixture
+def nemotron(tmp_path, monkeypatch):
+    """The engine and the voice model faked where tapeback ends, people being tones
+    (tests/fake_engine). Returns the calls the faked Hub got."""
+    return fake_engine.install(tmp_path, monkeypatch)
+
+
+@pytest.fixture
+def engines(monkeypatch):
+    return fake_engine.watched(monkeypatch)
+
+
+@pytest.fixture(autouse=True)
+def isolate_settings_sources(request, monkeypatch):
     """Cut Settings off from the developer's real configuration.
 
     Settings reads ~/.config/tapeback/.env and ./.env, so without this every test
@@ -112,6 +126,11 @@ def isolate_settings_sources(monkeypatch):
     # spawn a real worker, which loads a real model and ignores the mock entirely.
     # Tests for the isolated path opt back in and mock the subprocess instead.
     monkeypatch.setenv("TAPEBACK_ISOLATE_TRANSCRIPTION", "false")
+    # And for the model: the stand-in most tests give is a WhisperModel's.
+    if not request.node.get_closest_marker("default_model"):
+        monkeypatch.setattr("tapeback.settings.model_for", lambda _language: "large-v3-turbo")
+    if request.node.get_closest_marker("pyannote"):
+        monkeypatch.setenv("TAPEBACK_DIARIZE_ENGINE", "pyannote")
 
 
 @pytest.fixture
@@ -369,7 +388,7 @@ def recorded(runner, vault_env, fake_audio, fake_parecord, cpu_only, monkeypatch
         call = SimulatedCall(fake_parecord, said, seconds, **troubles)
         call.plays(monkeypatch)
         model = mock_whisper_by_channel(call.words("mic"), call.words("monitor"))
-        with patch("tapeback.transcriber.WhisperModel", return_value=model):
+        with patch("tapeback._whisper.WhisperModel", return_value=model):
             result = runner.invoke(cli_module.cli, call.START)
         assert [process_state(it.pid) for it in fake_parecord()] == [None] * len(fake_parecord())
         note = vault_env / "meetings" / f"{call.NAME}.md"
@@ -661,25 +680,6 @@ language: en
 [00:00:05] **Speaker 1:** Hi, let's discuss the plan.
 """
 
-SAMPLE_MD_WITH_SUMMARY = """\
----
-date: 2026-03-20
-time: "14:30"
-duration: "00:10:00"
-language: en
----
-
-## Summary
-
-Old summary here.
-
----
-
-# Meeting 2026-03-20 14:30
-
-[00:00:01] **You:** Hello there.
-"""
-
 SAMPLE_TRANSCRIPT_MD = """\
 ---
 date: 2026-03-20
@@ -948,8 +948,8 @@ def create_session_file(session_file, pids=(99998, 99999), wav_dir=None, **overr
 def mock_whisper_transcribe(segments_data):
     """Create a mock WhisperModel that returns given segments.
 
-    segments_data: (start, end, text) tuples, or (start, end, text, words) with words
-    as (start, end, word) tuples for a test that needs word timestamps.
+    segments_data: (start, end, text) tuples, or (start, end, text, words) with words as
+    (start, end, word) or (start, end, word, probability) for a test that needs them.
     """
     mock_model = MagicMock()
 
@@ -967,8 +967,8 @@ def mock_whisper_transcribe(segments_data):
         # faster-whisper words carry their leading space; probability stays clear of
         # the italic threshold.
         seg.words = [
-            SimpleNamespace(start=w_start, end=w_end, word=f" {word}", probability=0.9)
-            for w_start, w_end, word in (rest[0] if rest else [])
+            SimpleNamespace(start=w_start, end=w_end, word=f" {word}", probability=(*sure, 0.9)[0])
+            for w_start, w_end, word, *sure in (rest[0] if rest else [])
         ]
         mock_segments.append(seg)
 
@@ -976,19 +976,6 @@ def mock_whisper_transcribe(segments_data):
     mock_model.transcribe.side_effect = lambda *a, **kw: (iter(list(mock_segments)), mock_info)
 
     return mock_model
-
-
-def mock_pyannote_annotation(tracks):
-    """Create a mock pyannote annotation from (start, end, speaker) tuples."""
-    mock_annotation = MagicMock()
-    itertracks_result = []
-    for start, end, speaker in tracks:
-        turn = MagicMock()
-        turn.start = start
-        turn.end = end
-        itertracks_result.append((turn, None, speaker))
-    mock_annotation.itertracks.return_value = itertracks_result
-    return mock_annotation
 
 
 def mock_whisper_by_channel(mic_segments, monitor_segments):

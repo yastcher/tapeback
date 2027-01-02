@@ -12,7 +12,8 @@ from tapeback.audio import _QuietSpeech, filter_monitor_segments, split_channels
 from tapeback.channel import load_stereo_channels
 from tapeback.cli import cli
 from tapeback.models import Segment
-from tests.fixtures import mock_pyannote_annotation, mock_whisper_by_channel, requires_pyannote
+from tests.fake_pyannote import FakeAnnotation
+from tests.fixtures import mock_whisper_by_channel, requires_pyannote
 
 pytestmark = [
     pytest.mark.usefixtures("cpu_only"),
@@ -63,7 +64,7 @@ def _write_recording(
 def _process(runner, vault, path, monitor, *, diarize=False, pad=0):
     mic = [(start + pad, end + pad, text) for start, end, text in MIC]
     model = mock_whisper_by_channel(mic_segments=mic, monitor_segments=monitor)
-    with patch("tapeback.transcriber.WhisperModel", return_value=model):
+    with patch("tapeback._whisper.WhisperModel", return_value=model):
         args = ["process", str(path), "--name", "quiet-test", "--no-summarize"]
         result = runner.invoke(cli, args if diarize else [*args, "--no-diarize"])
     assert result.exit_code == 0, result.output + repr(result.exception)
@@ -85,7 +86,7 @@ def test_cloud_upload_keeps_quiet_speech_only_in_its_own_block(tmp_path, volume,
     first = Segment(0, 5, "Guess from a silent upload.")
     second = Segment(5, len(raw) / rate, "Second upload.")
     kept, missing = filter_monitor_segments(
-        [first, second], raw, rate, normalized, lambda _: None, upload_spans=True
+        [first, second], raw, rate, normalized, lambda _: None, given="uploads"
     )
     assert kept == ([second] if audible else [])
     assert missing is not audible
@@ -212,7 +213,7 @@ def test_the_quiet_monitor_can_be_diarized(runner, vault_env, tmp_path, monkeypa
     path = tmp_path / "diarize-quiet.wav"
     _write_recording(path, 0.04)
     monkeypatch.setenv("TAPEBACK_HF_TOKEN", "hf_fake")
-    annotation = mock_pyannote_annotation([(4.4, 6.4, "S0")])
+    annotation = FakeAnnotation([(4.4, 6.4, "S0")])
     with patch("pyannote.audio.Pipeline.from_pretrained") as pipeline:
         pipeline.return_value.return_value = annotation
         output, note = _process(

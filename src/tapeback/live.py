@@ -2,28 +2,40 @@
 
 from __future__ import annotations
 
+import math
 import os
 import struct
 import sys
 import threading
+import traceback
 import wave
-from collections.abc import Callable
-from dataclasses import dataclass, field
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import numpy as np
 
 from tapeback import _session, const
+from tapeback._errors import TapebackError
 from tapeback._gpu import free_gpu_memory
 from tapeback._lazy import TranscriberLike, load_transcriber
 from tapeback._other_side import whole_side
-from tapeback.formatter import format_live_markdown
+from tapeback._stt_models import ENGINE_MODELS
+from tapeback._timing import is_stage_progress
+from tapeback.formatter import IN_PROGRESS, format_live_markdown
 from tapeback.models import Segment, Word
 from tapeback.settings import Settings
 from tapeback.vault import save_live_markdown
 
-# Tolerance for deduplication: segments within this many seconds are considered duplicates
-DEDUP_TOLERANCE_SEC = 0.5
+# A word heard twice, with other sound around it, does not begin at the same moment.
+SAME_WORD_SECONDS = 0.3
+# No more of a take is read at once: with no model for it, an hour of a call was 1.2 GB of memory.
+MOST_OF_A_PIECE_SECONDS = 300
+# The thread is waited for so long once its model has ended. One that downloads the model goes on,
+# and the note waits for the same file.
+_ENDS_IN_SECONDS = 5.0
+# A Whisper in this process cannot be ended, and two of them do not fit a small card.
+_PIECE_SECONDS = 120.0
 
 
 def find_data_offset(path: Path) -> int:
@@ -96,33 +108,40 @@ def adjust_timestamps(segments: list[Segment], offset_seconds: float) -> list[Se
     return result
 
 
-def deduplicate_overlap(
-    existing: list[Segment],
-    new_segments: list[Segment],
-    overlap_start: float,
-) -> list[Segment]:
-    """Remove segments from new_segments that duplicate existing ones in the overlap zone.
-
-    A new segment is considered a duplicate if its start time is within
-    DEDUP_TOLERANCE_SEC of any existing segment's start time AND it falls
-    within the overlap region (before overlap_start + tolerance).
-    """
-    if not existing or overlap_start <= 0:
-        return new_segments
-
-    existing_starts = {s.start for s in existing}
-
-    kept: list[Segment] = []
-    for seg in new_segments:
-        # Segments clearly past the overlap zone — always keep
-        if seg.start >= overlap_start + DEDUP_TOLERANCE_SEC:
-            kept.append(seg)
+def splice(heard: list[Segment], again: list[Segment], middle: float) -> list[Segment]:
+    """One side's phrases out of two pieces of its sound that share some. A word at the end of the
+    first may be cut, and so may one at the beginning of the second, so the second takes over at
+    its first word past the middle of what they share, or past the last one the first has heard.
+    A phrase that came without its words stays when it goes on past what was heard."""
+    last = max((phrase.end for phrase in heard), default=-math.inf)
+    line = min(middle, last + SAME_WORD_SECONDS)
+    turn = min(
+        (word.start for phrase in again for word in phrase.words or () if word.start >= line),
+        default=math.inf,
+    )
+    said = [left for one in heard for left in _where(one, lambda w: (w.start + w.end) / 2 < turn)]
+    for phrase in again:
+        if not phrase.words and phrase.end <= last:
             continue
-        # Check if this segment duplicates an existing one
-        is_dup = any(abs(seg.start - es) < DEDUP_TOLERANCE_SEC for es in existing_starts)
-        if not is_dup:
-            kept.append(seg)
-    return kept
+        for rest in _where(phrase, lambda w: w.start >= turn):
+            if said and rest is not phrase and said[-1].end > phrase.start:  # one, in two goes
+                said[-1] = said[-1].cut_to([*(said[-1].words or ()), *(rest.words or ())])
+            else:
+                said.append(rest)
+    return said
+
+
+def _where(phrase: Segment, stays: Callable[[Word], bool]) -> Iterator[Segment]:
+    """The phrase with the words that stay, if any do; one without words is left as it is."""
+    words = [word for word in phrase.words or () if stays(word)]
+    if len(words) == len(phrase.words or ()):
+        yield phrase
+    elif words:
+        yield phrase.cut_to(words)
+
+
+def _unheard(_line: str) -> None:
+    pass
 
 
 @dataclass
@@ -182,6 +201,7 @@ class LiveTranscriber:
         # Backend is created lazily on the first chunk to avoid blocking
         # the main thread with a model / SDK load.
         self._transcriber: TranscriberLike | None = None
+        self._said = {const.NO_SPEECH}
 
     @property
     def live_md_path(self) -> Path:
@@ -197,9 +217,16 @@ class LiveTranscriber:
         self._thread.start()
 
     def stop(self) -> None:
-        """Stop the background thread, process final chunk, free GPU memory."""
+        """End the background thread and its model: the finished note needs no more of the draft.
+        Free GPU memory."""
         self._stop_event.set()
-        self._thread.join(timeout=120)
+        if self._transcriber is not None:
+            self._transcriber.give_up()
+        if self._settings.stt_backend == "local":
+            self._thread.join(
+                timeout=_ENDS_IN_SECONDS if self._model_is_apart() else _PIECE_SECONDS
+            )
+        self._try(lambda: self._write_live_markdown("recorded, no note yet"))
 
         # Free GPU memory so the full pipeline can use it (no-op for remote STT).
         if self._transcriber is not None:
@@ -207,38 +234,44 @@ class LiveTranscriber:
             self._transcriber = None
             free_gpu_memory()
 
+    def _model_is_apart(self) -> bool:
+        """In a process of its own, which has ended by now."""
+        return self._settings.stt_model in ENGINE_MODELS or self._settings.isolate_transcription
+
     def _ensure_transcriber(self) -> TranscriberLike:
         """Lazily create the configured transcription backend."""
         if self._transcriber is None:
-            self._transcriber = load_transcriber(self._settings)
+            # Nobody asks for a piece again, and a long call has more of them than the cache holds.
+            uncached = self._settings.model_copy(update={"resume_cache": False})
+            self._transcriber = load_transcriber(uncached)
         return self._transcriber
+
+    def _say(self, line: str) -> None:
+        """To the terminal, once: with every piece it would be the same. How far a piece has got is
+        nobody's business while the call goes on, nor anything of the draft after it."""
+        if line not in self._said and not is_stage_progress(line) and not self._is_over():
+            self._said.add(line)
+            print(line, file=sys.stderr)
+
+    def _is_over(self) -> bool:
+        return self._stop_event.is_set() or not self._is_recording()
 
     def _transcription_loop(self) -> None:
         """Main loop: wait for interval, then process a chunk."""
-        # Write initial "waiting" markdown
-        self._write_live_markdown()
-
+        self._try(self._write_live_markdown)  # with nothing in it yet
         while not self._stop_event.wait(timeout=self._settings.live_interval):
-            try:
-                self._process_chunk()
-            except Exception:
-                import traceback  # noqa: PLC0415 — only on error
+            self._try(self._process_chunk)
 
-                print(
-                    f"Warning: Live transcription error:\n{traceback.format_exc()}",
-                    file=sys.stderr,
-                )
-
-        # Process final chunk on stop
+    def _try(self, step: Callable[[], None]) -> None:
+        """A piece that fails is read again with the next, and the recording goes on."""
         try:
-            self._process_chunk()
+            step()
+        except TapebackError as exc:
+            self._say(f"Warning: the live note gets no words: {exc}")
+        except OSError as exc:
+            self._say(f"Warning: the live note is not written: {exc}")
         except Exception:
-            import traceback  # noqa: PLC0415 — only on error
-
-            print(
-                f"Warning: Live transcription final chunk error:\n{traceback.format_exc()}",
-                file=sys.stderr,
-            )
+            self._say(f"Warning: Live transcription error:\n{traceback.format_exc()}")
 
     def _process_chunk(self) -> None:
         """Read new audio from both channels, transcribe, update markdown."""
@@ -261,61 +294,52 @@ class LiveTranscriber:
             for reader in readers:
                 # A take a restart has replaced is read to its end, however little is left.
                 least = min_bytes if reader is readers[-1] else const.BYTES_PER_SAMPLE
-                chunks.append((channel, reader, *self._read_new_pcm(reader, least, overlap_bytes)))
-        if all(pcm is None for _channel, _reader, pcm, _offset in chunks):
+                chunks.append((channel, reader, self._read_new_pcm(reader, least, overlap_bytes)))
+        if all(pcm is None for _channel, _reader, pcm in chunks):
             return
 
+        # The first piece may wait for a download; those after it have nothing new to say.
+        report = self._say if self._transcriber is None else _unheard
         transcriber = self._ensure_transcriber()
-        new_segments: list[Segment] = []
-        for channel, reader, pcm, new_offset in chunks:
-            if pcm is None or not self._is_recording():
+        for channel, reader, pcm in chunks:
+            if pcm is None or self._is_over():
                 continue
-            new_segments.extend(
-                self._transcribe_chunk(
-                    transcriber, pcm, reader, overlap_bytes, is_mic=channel == "mic"
-                )
+            heard, heard_to = self._transcribe_chunk(
+                transcriber, pcm, reader, overlap_bytes, report, is_mic=channel == "mic"
             )
-            reader.byte_offset = new_offset
+            self._take_in(heard, reader, overlap_bytes, is_mic=channel == "mic")
+            reader.byte_offset = max(reader.byte_offset, heard_to)
+            self._write_live_markdown()  # before the other side, which may fail
 
-        if new_segments:
-            self._segments.extend(new_segments)
-            self._segments.sort(key=lambda s: s.start)
-
-        self._write_live_markdown()
-
-    def _read_new_pcm(
-        self, reader: _Reader, min_bytes: int, overlap_bytes: int
-    ) -> tuple[bytes | None, int]:
-        """Read new raw PCM bytes from a growing WAV file.
-
-        Returns (pcm_bytes_including_overlap, new_byte_offset) or (None, byte_offset)
-        if not enough new data.
-        """
+    def _read_new_pcm(self, reader: _Reader, min_bytes: int, overlap_bytes: int) -> bytes | None:
+        """Read new raw PCM bytes from a growing WAV file, and the overlap before them; None when
+        there is not enough new data."""
         if not reader.path.exists():
-            return None, reader.byte_offset
+            return None
 
         if reader.data_offset is None:
             data_offset = find_data_offset(reader.path)
             # A take just spawned may have no header yet: its offset is not known.
             if reader.path.stat().st_size <= data_offset:
-                return None, reader.byte_offset
+                return None
             reader.data_offset = data_offset
 
         available_pcm = reader.path.stat().st_size - reader.data_offset
         if available_pcm - reader.byte_offset < min_bytes:
-            return None, reader.byte_offset
+            return None
 
         # Include overlap from previous chunk
         read_start = max(0, reader.byte_offset - overlap_bytes)
+        most = MOST_OF_A_PIECE_SECONDS * self._settings.sample_rate * const.BYTES_PER_SAMPLE
         with open(reader.path, "rb") as f:
             f.seek(reader.data_offset + read_start)
-            pcm_bytes = f.read(available_pcm - read_start)
+            pcm_bytes = f.read(min(available_pcm - read_start, most))
 
         # Ensure even number of bytes (s16le = 2 bytes per sample)
         if len(pcm_bytes) % const.BYTES_PER_SAMPLE != 0:
             pcm_bytes = pcm_bytes[: len(pcm_bytes) - (len(pcm_bytes) % const.BYTES_PER_SAMPLE)]
 
-        return pcm_bytes, available_pcm
+        return pcm_bytes
 
     def _transcribe_chunk(
         self,
@@ -323,45 +347,46 @@ class LiveTranscriber:
         pcm_bytes: bytes,
         reader: _Reader,
         overlap_bytes: int,
+        report: Callable[[str], None],
         *,
         is_mic: bool,
-    ) -> list[Segment]:
-        """Resample, write temp WAV, transcribe, adjust timestamps, deduplicate."""
+    ) -> tuple[list[Segment], int]:
+        """What was said in the piece, on the recording's time, and to which byte of the take it
+        was heard."""
         samples_16k = resample_48k_to_16k(pcm_bytes)
+        read_start = max(0, reader.byte_offset - overlap_bytes)
+        heard_to = read_start + len(pcm_bytes)
         if len(samples_16k) == 0:
-            return []
+            return [], heard_to
 
-        # Write temp WAV for faster-whisper, under a name no other process writes
+        # Under a name no other process writes: the next recording may have the same directory.
         suffix = "mic" if is_mic else "monitor"
         chunk_path = reader.path.parent / f"chunk_{suffix}.{os.getpid()}.wav"
-        self._write_chunk_wav(samples_16k, chunk_path)
+        try:
+            self._write_chunk_wav(samples_16k, chunk_path)
+            segments, info = transcriber.transcribe(chunk_path, on_status=report)
+        finally:
+            chunk_path.unlink(missing_ok=True)
 
-        # Transcribe
-        segments, _info = transcriber.transcribe(chunk_path)
+        if info.get("partial"):  # the engine died after these, and the rest is for the next piece
+            samples = int(segments[-1].end * self._settings.sample_rate) if segments else 0
+            heard_to = read_start + samples * const.BYTES_PER_SAMPLE
+        return adjust_timestamps(segments, self._heard_at(reader, read_start)), heard_to
 
-        # Clean up temp file
-        chunk_path.unlink(missing_ok=True)
-
-        read_start = max(0, reader.byte_offset - overlap_bytes)
-        segments = adjust_timestamps(segments, self._heard_at(reader, read_start))
-
-        # Assign speaker
+    def _take_in(
+        self, heard: list[Segment], reader: _Reader, overlap_bytes: int, *, is_mic: bool
+    ) -> None:
+        """Add the piece to what its side has said by now."""
         speaker = self._settings.your_name if is_mic else whole_side(self._settings)
-        segments = [
-            Segment(
-                start=s.start,
-                end=s.end,
-                text=s.text,
-                words=s.words,
-                speaker=speaker,
-            )
-            for s in segments
-        ]
-
-        if not reader.byte_offset:
-            return segments  # the take's first chunk: no overlap was read
-        overlap_boundary = self._heard_at(reader, reader.byte_offset)
-        return deduplicate_overlap(self._segments, segments, overlap_boundary)
+        heard = [replace(segment, speaker=speaker) for segment in heard]
+        said = [s for s in self._segments if s.speaker == speaker]
+        others = [s for s in self._segments if s.speaker != speaker]
+        if reader.byte_offset:
+            shared = min(reader.byte_offset, overlap_bytes)
+            said = splice(said, heard, self._heard_at(reader, reader.byte_offset - shared // 2))
+        else:  # the take's first piece, which shares nothing
+            said += heard
+        self._segments = sorted(others + said, key=lambda s: s.start)
 
     def _heard_at(self, reader: _Reader, byte: int) -> float:
         bytes_per_second = self._settings.sample_rate * const.BYTES_PER_SAMPLE
@@ -376,13 +401,16 @@ class LiveTranscriber:
             wf.setframerate(const.SAMPLE_RATE_16K)
             wf.writeframes(samples_16k.tobytes())
 
-    def _write_live_markdown(self) -> None:
-        """Write (or overwrite) the live markdown file in the vault."""
+    def _write_live_markdown(self, status: str = IN_PROGRESS) -> None:
+        """Write (or overwrite) the live markdown file in the vault, until the finished note takes
+        its place."""
         if not self._is_recording():
             return
         markdown = format_live_markdown(
             self._segments,
             self._session_name,
             self._settings.language,
+            self._settings.stt_model,
+            status,
         )
         save_live_markdown(markdown, self._settings, self._session_name)

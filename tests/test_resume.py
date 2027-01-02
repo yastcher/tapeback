@@ -1,21 +1,25 @@
 """Tests for reusing an already-transcribed channel."""
 
+import hashlib
 import os
+import shutil
+import stat
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
 
 from tapeback import _resume
+from tapeback.cli import cli
 from tapeback.models import Segment, Word
-from tapeback.settings import Settings
 from tapeback.transcriber import Transcriber
+from tests.fixtures import create_mono_wav, create_stereo_wav, mock_whisper_transcribe
 
 
 @pytest.fixture
 def audio(tmp_path):
     path = tmp_path / "monitor_16k.wav"
-    path.write_bytes(b"not really audio, but it has a size and an mtime")
+    path.write_bytes(b"not really audio, but it has a size and a sound")
     return path
 
 
@@ -41,32 +45,38 @@ def _whisper_segment(start: float, end: float, text: str):
     return seg
 
 
-def test_key_changes_when_the_audio_changes(cached_settings, audio, tmp_path):
-    first = _resume.resume_key(audio, cached_settings, "transcribe monitor")
-    audio.write_bytes(b"different content, different size")
-    second = _resume.resume_key(audio, cached_settings, "transcribe monitor")
-    assert first is not None
-    assert first != second
-
-
-def test_key_follows_the_audios_path_size_and_mtime_each(cached_settings, audio, tmp_path):
+def test_the_key_follows_the_sound_and_not_the_file(cached_settings, audio, tmp_path):
+    """Every run writes its 16 kHz copy anew: another folder, another time, the same sound."""
     stamp = (1_700_000_000, 1_700_000_000)
     os.utime(audio, stamp)
     base = _resume.resume_key(audio, cached_settings, "transcribe")
     assert base is not None
     assert len(base.digest) == 32
 
-    twin = tmp_path / "twin.wav"
-    twin.write_bytes(audio.read_bytes())
-    os.utime(twin, stamp)
-    assert _resume.resume_key(twin, cached_settings, "transcribe") != base
+    copy = tmp_path / "another run" / "copy.wav"
+    copy.parent.mkdir()
+    copy.write_bytes(audio.read_bytes())
+    assert _resume.resume_key(copy, cached_settings, "transcribe") == base
 
-    os.utime(audio, (stamp[0] + 1, stamp[1] + 1))
-    assert _resume.resume_key(audio, cached_settings, "transcribe") != base
+    copy.write_bytes(audio.read_bytes().replace(b"size", b"SIZE"))
+    os.utime(copy, stamp)
+    assert _resume.resume_key(copy, cached_settings, "transcribe") != base
 
-    audio.write_bytes(audio.read_bytes() + b"!")
-    os.utime(audio, stamp)
-    assert _resume.resume_key(audio, cached_settings, "transcribe") != base
+
+def test_the_sound_is_read_once_for_all_chunks(cached_settings, audio, monkeypatch):
+    """An hour is a hundred megabytes, and a cloud upload asks for a key twice a chunk."""
+    read = MagicMock(side_effect=hashlib.file_digest)
+    monkeypatch.setattr("tapeback._resume.hashlib.file_digest", read)
+
+    keys = [
+        _resume.chunk_resume_key(
+            audio, cached_settings, "mic", chunk_index=i, time_offset=60.0 * i, piece_duration=60.0
+        )
+        for i in range(3)
+    ]
+
+    assert len(set(keys)) == 3
+    assert read.call_count == 1
 
 
 def test_a_chunk_key_is_as_long_as_a_channel_key(cached_settings, audio):
@@ -75,48 +85,6 @@ def test_a_chunk_key_is_as_long_as_a_channel_key(cached_settings, audio):
     )
     assert key is not None
     assert len(key.digest) == 32
-
-
-def test_upgrade_reuses_v011_channel_and_chunk_entries(tmp_path):
-    # Freeze just the file metadata: the cache contains no copy of the WAV.
-    audio = MagicMock(spec=Path)
-    audio.resolve.return_value = Path("/recordings/sample.wav")
-    audio.stat.return_value.st_size = 16_000
-    audio.stat.return_value.st_mtime_ns = 1_000_000_000
-    # Pin the old inputs independently of changes to the application's defaults.
-    settings = Settings(
-        stt_backend="openai",
-        stt_model="whisper-1",
-        device="cpu",
-        compute_type="int8",
-        language="en",
-        beam_size=1,
-        temperature=(0.0,),
-        batch_size=1,
-        hotwords="",
-        vad_filter=True,
-        chunk_length=30,
-        condition_on_previous_text=False,
-        no_speech_threshold=0.4,
-        language_detection_segments=1,
-        multilingual=False,
-        hallucination_silence_threshold=None,
-    )
-    # Filenames produced by v0.11.0 for the synthetic recording above.
-    (tmp_path / "d8ac723718cb2bc76b1ab265e140955b.json").write_text(
-        '{"info":{"duration":75.5},"segments":[]}'
-    )
-    (tmp_path / "3176bf6b3a7edc0dce4ec597a8eaff28.json").write_text(
-        '{"info":{"duration":15.5},"segments":[]}'
-    )
-
-    channel = _resume.resume_key(audio, settings, "monitor")
-    chunk = _resume.chunk_resume_key(
-        audio, settings, "monitor", chunk_index=1, time_offset=60.0, piece_duration=15.5
-    )
-
-    assert channel is not None and _resume.load(channel, tmp_path) == ([], {"duration": 75.5})
-    assert chunk is not None and _resume.load(chunk, tmp_path) == ([], {"duration": 15.5})
 
 
 def test_key_changes_per_channel(cached_settings, audio):
@@ -184,10 +152,37 @@ def test_corrupt_entry_is_ignored(cached_settings, audio, tmp_path):
     assert _resume.load(key, directory) is None
 
 
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg required")
+@pytest.mark.parametrize("channels", [1, 2], ids=["mono", "stereo"])
+def test_processing_a_recording_again_does_not_transcribe_it_again(
+    runner, tmp_path, vault_env, channels
+):
+    """The whole path: each run makes its own 16 kHz copy, and knows the sound by itself."""
+    audio = tmp_path / "call.wav"
+    if channels == 1:
+        create_mono_wav(audio, 2.0, 48000, 0.5)
+    else:
+        create_stereo_wav(audio, 2.0, 48000, 0.5, 0.5)
+    model = mock_whisper_transcribe([(0.0, 1.0, "Hello there.")])
+    command = ["process", str(audio), "--name", "call", "--no-diarize", "--no-summarize"]
+
+    with patch("tapeback._whisper.WhisperModel", return_value=model):
+        first = runner.invoke(cli, command)
+        again = runner.invoke(cli, command)
+
+    assert (first.exit_code, again.exit_code) == (0, 0), first.output + again.output
+    assert model.transcribe.call_count == channels
+    assert again.output.count("result from an earlier run.") == channels
+    # Whole notes but for the recording each links: every run stores a copy of its own.
+    notes = [(vault_env / "meetings" / name).read_text() for name in ("call.md", "call_1.md")]
+    assert "Hello there." in notes[0]
+    assert notes[1] == notes[0].replace("audio/call.wav", "audio/call_1.wav")
+
+
 def test_second_run_reuses_the_first(cached_settings, audio):
     """The point: an interrupted run must not redo a channel it already finished."""
     messages: list[str] = []
-    with patch("tapeback.transcriber.WhisperModel") as mock_model_cls:
+    with patch("tapeback._whisper.WhisperModel") as mock_model_cls:
         instance = mock_model_cls.return_value
         instance.transcribe.return_value = (
             iter([_whisper_segment(0.0, 5.0, "готово")]),
@@ -213,7 +208,7 @@ def test_partial_results_are_not_cached(cached_settings, audio, tmp_path):
         yield _whisper_segment(0.0, 5.0, "начало")
         raise KeyboardInterrupt
 
-    with patch("tapeback.transcriber.WhisperModel") as mock_model_cls:
+    with patch("tapeback._whisper.WhisperModel") as mock_model_cls:
         instance = mock_model_cls.return_value
         instance.transcribe.return_value = (_interrupting(), _info())
         segments, info = Transcriber(cached_settings).transcribe(audio, stage="transcribe")
@@ -227,7 +222,7 @@ def test_cache_can_be_disabled(settings, audio, tmp_path):
     s = settings.model_copy(
         update={"device": "cpu", "resume_cache": False, "resume_cache_dir": tmp_path / "resume"}
     )
-    with patch("tapeback.transcriber.WhisperModel") as mock_model_cls:
+    with patch("tapeback._whisper.WhisperModel") as mock_model_cls:
         instance = mock_model_cls.return_value
         instance.transcribe.return_value = (iter([_whisper_segment(0.0, 5.0, "x")]), _info())
         Transcriber(s).transcribe(audio)
@@ -313,3 +308,43 @@ def test_default_dir_falls_back_to_home(monkeypatch, tmp_path, xdg):
     monkeypatch.setenv("HOME", str(tmp_path))
 
     assert _resume.default_resume_dir() == tmp_path / ".local/share/tapeback/resume"
+
+
+@pytest.fixture
+def _everybody_may_read():
+    before = os.umask(0o022)
+    yield
+    os.umask(before)
+
+
+def _modes(*paths: Path) -> list[int]:
+    return [stat.S_IMODE(path.stat().st_mode) for path in paths]
+
+
+@pytest.mark.usefixtures("_everybody_may_read")
+@pytest.mark.parametrize("before", [None, 0o755], ids=["a first run", "an earlier version's"])
+def test_the_words_of_a_call_are_the_users_alone(cached_settings, audio, before):
+    """Every note's words are kept here, whoever else uses the machine."""
+    folder = _resume.default_resume_dir()
+    if before:
+        folder.mkdir(parents=True, mode=before)
+    key = _resume.resume_key(audio, cached_settings, "transcribe")
+    assert key is not None
+
+    kept = _resume.store(key, folder, [], {})
+
+    assert kept is not None
+    assert _modes(folder, kept) == [0o700, 0o600]
+
+
+@pytest.mark.usefixtures("_everybody_may_read")
+def test_a_folder_of_the_users_own_choice_stays_as_open_as_it_was(cached_settings, audio):
+    folder = cached_settings.resume_cache_dir
+    folder.mkdir(mode=0o755)
+    key = _resume.resume_key(audio, cached_settings, "transcribe")
+    assert key is not None
+
+    kept = _resume.store(key, folder, [], {})
+
+    assert kept is not None
+    assert _modes(folder, kept) == [0o755, 0o600]

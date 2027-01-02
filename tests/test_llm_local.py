@@ -5,7 +5,6 @@ is asserted is how tapeback started it, what reached it and whether it is gone a
 """
 
 import fcntl
-import hashlib
 import io
 import json
 import subprocess
@@ -14,18 +13,19 @@ import threading
 import time
 import urllib.error
 from email.message import Message
-from pathlib import Path
 from unittest.mock import patch
 
 import pytest
-from huggingface_hub.errors import LocalEntryNotFoundError
 
 from tapeback import _gpu, _llama_server
-from tapeback._llama_server import PinnedModel, model_path
+from tapeback._llama_server import model_path
+from tapeback._models import PinnedModel
+from tapeback._session import born
 from tapeback.cli import cli
 from tapeback.recorder import default_state_dir
 from tapeback.settings import Settings
 from tapeback.summarizer import maybe_summarize, summarize
+from tests.fake_hub import hub, pinned_weights
 from tests.fixtures import SAMPLE_MD, VALID_LLM_RESPONSE, process_state
 
 TRANSCRIPT = "We ship on Friday."
@@ -293,13 +293,17 @@ def test_a_server_deaf_to_sigterm_is_killed(tmp_vault, fake_llama_server, monkey
     assert _gone(start["pid"])
 
 
+@pytest.mark.parametrize("version", ["this one", "0.12.0"])
 def test_a_server_left_by_a_crashed_run_is_stopped_before_the_next_one(
-    tmp_vault, fake_llama_server
+    tmp_vault, fake_llama_server, version
 ):
     crash = [sys.executable, "-c", CRASH_WHILE_SERVING, str(tmp_vault)]
     subprocess.run([*crash, str(fake_llama_server.binary), str(fake_llama_server.model)])
     [orphan] = fake_llama_server.starts()
     assert process_state(orphan["pid"]) in ("R", "S")
+    if version == "0.12.0":  # it noted when the server was started and not on which boot
+        noted = default_state_dir() / "llama-server" / "pid"
+        noted.write_text(f"{orphan['pid']} {noted.read_text().rpartition(':')[2]}")
 
     summarize(TRANSCRIPT, _settings(tmp_vault, fake_llama_server))
 
@@ -307,16 +311,29 @@ def test_a_server_left_by_a_crashed_run_is_stopped_before_the_next_one(
     assert len(fake_llama_server.starts()) == 2
 
 
-def test_a_pid_file_naming_another_process_is_left_alone(tmp_vault, fake_llama_server):
+@pytest.mark.parametrize(
+    ("whose", "noted"),
+    [
+        ("the user's", "at another time"),
+        ("the user's", "by 0.12.0, before a reboot"),
+        ("root's", "by 0.12.0, before a reboot"),
+    ],
+)
+def test_a_pid_file_naming_another_process_is_left_alone(
+    tmp_vault, fake_llama_server, whose, noted
+):
+    """The server it named is long gone. 0.12.0 noted no boot, and another one may have given a
+    process the same PID at the same time."""
     bystander = subprocess.Popen(["sleep", "30"])
+    pid = bystander.pid if whose == "the user's" else 1
     home = default_state_dir() / "llama-server"
     home.mkdir(parents=True, mode=0o700)
-    # The same PID, another start time: the server it named is long gone.
-    (home / "pid").write_text(f"{bystander.pid} 1\n")
+    started = "1" if noted == "at another time" else (born(pid) or "").rpartition(":")[2]
+    (home / "pid").write_text(f"{pid} {started}\n")
     try:
         summarize(TRANSCRIPT, _settings(tmp_vault, fake_llama_server))
 
-        assert process_state(bystander.pid) == "S"
+        assert process_state(pid) == "S"
     finally:
         bystander.kill()
         bystander.wait()
@@ -372,6 +389,7 @@ def test_a_missing_model_file_is_refused(tmp_vault, tmp_path, fake_llama_server)
 def test_the_default_model_is_pinned_by_commit_and_checksum():
     assert (
         PinnedModel(
+            what="summary model",
             repo="unsloth/Qwen3.5-4B-GGUF",
             filename="Qwen3.5-4B-Q4_K_M.gguf",
             revision="e87f176479d0855a907a41277aca2f8ee7a09523",
@@ -382,78 +400,15 @@ def test_the_default_model_is_pinned_by_commit_and_checksum():
     )
 
 
-def _pin(tmp_path, monkeypatch) -> tuple[Path, PinnedModel]:
-    """A seven-byte stand-in for the pinned GGUF, pinned in place of the real one."""
-    blob = tmp_path / "hub" / "model.gguf"
-    blob.parent.mkdir()
-    blob.write_bytes(b"weights")
-    pin = PinnedModel(
-        repo="org/model-GGUF",
-        filename="model.gguf",
-        revision="0123456789abcdef0123456789abcdef01234567",
-        sha256=hashlib.sha256(b"weights").hexdigest(),
-        size=7,
-    )
-    monkeypatch.setattr(_llama_server, "DEFAULT_MODEL", pin)
-    return blob, pin
-
-
-def _hub(monkeypatch, blob: Path, *, cached: bool) -> list[tuple[str, str, str, bool]]:
-    """hf_hub_download, the network boundary: the calls it got."""
-    calls: list[tuple[str, str, str, bool]] = []
-
-    def download(repo: str, filename: str, *, revision: str, local_files_only: bool = False):
-        calls.append((repo, filename, revision, local_files_only))
-        if local_files_only and not cached:
-            raise LocalEntryNotFoundError("not in the cache")
-        return str(blob)
-
-    monkeypatch.setattr(_llama_server, "hf_hub_download", download)
-    return calls
-
-
-def test_the_pinned_model_is_downloaded_once_at_its_revision(
+def test_without_a_model_of_ones_own_the_pinned_one_is_downloaded(
     tmp_path, tmp_vault, monkeypatch, capsys
 ):
-    blob, _ = _pin(tmp_path, monkeypatch)
-    calls = _hub(monkeypatch, blob, cached=False)
+    blob, pin = pinned_weights(tmp_path)
+    monkeypatch.setattr(_llama_server, "DEFAULT_MODEL", pin)
+    hub(monkeypatch, blob, cached=False)
 
     assert model_path(Settings(vault_path=tmp_vault)) == blob
-
-    revision = "0123456789abcdef0123456789abcdef01234567"
-    assert calls == [
-        ("org/model-GGUF", "model.gguf", revision, True),
-        ("org/model-GGUF", "model.gguf", revision, False),
-    ]
     assert "Downloading the summary model model.gguf" in capsys.readouterr().err
-
-
-def test_a_cached_pinned_model_is_not_downloaded_again(tmp_path, tmp_vault, monkeypatch, capsys):
-    blob, _ = _pin(tmp_path, monkeypatch)
-    calls = _hub(monkeypatch, blob, cached=True)
-
-    assert model_path(Settings(vault_path=tmp_vault)) == blob
-
-    assert [call[3] for call in calls] == [True]
-    assert "Downloading" not in capsys.readouterr().err
-
-
-def test_a_download_that_fails_its_checksum_is_refused(tmp_path, tmp_vault, monkeypatch):
-    blob, _ = _pin(tmp_path, monkeypatch)
-    blob.write_bytes(b"weighed")  # the size it should have, other bytes
-    _hub(monkeypatch, blob, cached=False)
-
-    with pytest.raises(RuntimeError, match="does not match its pinned checksum"):
-        model_path(Settings(vault_path=tmp_vault))
-
-
-def test_a_cached_model_of_the_wrong_size_is_refused(tmp_path, tmp_vault, monkeypatch):
-    blob, _ = _pin(tmp_path, monkeypatch)
-    blob.write_bytes(b"weig")  # an interrupted copy
-    _hub(monkeypatch, blob, cached=True)
-
-    with pytest.raises(RuntimeError, match="has 4 bytes, not the 7 pinned"):
-        model_path(Settings(vault_path=tmp_vault))
 
 
 # --- The CLI ---

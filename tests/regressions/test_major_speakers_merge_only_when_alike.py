@@ -23,6 +23,6 @@ def test_a_speaker_alike_to_one_part_of_a_person_and_not_another_stays_apart():
         DiarizationSegment(speaker="SPEAKER_02", start=50.0, end=70.0),
     ]
 
-    merged = merge_speakers_by_voice(Diarization(segments=segments, voices=voices))
+    merged = merge_speakers_by_voice(Diarization(segments, voices, "pyannote"))
 
     assert [segment.speaker for segment in merged] == ["SPEAKER_00", "SPEAKER_00", "SPEAKER_02"]

@@ -5,13 +5,13 @@ from unittest.mock import MagicMock, patch
 
 from pydantic import SecretStr
 
+from tapeback._pyannote import Diarizer
 from tapeback.diarizer import (
-    Diarizer,
     assign_speakers,
 )
 from tapeback.models import DiarizationSegment, Segment
 from tapeback.settings import Settings
-from tests.fake_pyannote import pyannote_output
+from tests.fake_pyannote import by_pyannote, pyannote_output
 from tests.fixtures import create_stereo_wav_segments, requires_pyannote
 
 
@@ -157,7 +157,9 @@ def test_monitor_speech_not_attributed_to_you(tmp_path):
     ]
 
     # identify_user_speaker would return SPEAKER_00 (mic energy is high overall)
-    result = assign_speakers(segments, dsegs, user_speaker="SPEAKER_00", stereo_wav=wav_path)
+    result = assign_speakers(
+        segments, by_pyannote(dsegs), user_speaker="SPEAKER_00", stereo_wav=wav_path
+    )
 
     # Channel override: first segment is monitor-dominant → NOT "You"
     assert result[0].speaker != "You"

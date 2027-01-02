@@ -12,6 +12,7 @@ from tapeback.channel import (
     identify_user_speaker,
     load_stereo_channels,
     split_on_silence,
+    times_louder,
 )
 from tapeback.models import DiarizationSegment, Segment, Word
 from tests.fixtures import create_mono_wav, create_stereo_wav
@@ -318,6 +319,38 @@ def test_gate_windows_are_mapped_by_time():
     gated = gate_inactive_regions(target_16k, target_raw, other_raw, 48000)
 
     assert gated.tolist() == [0.0] * 1600 + [1000.0] * 3200
+
+
+def test_one_channel_is_measured_against_the_other_where_the_spans_lie():
+    """Quiet outside them, and the spans weigh by their length, as one stretch would."""
+    mic = np.concatenate([_level(1.0, 9000), _level(3.0, 400), _level(1.0, 0)])
+    monitor = np.concatenate([_level(1.0, 10), _level(3.0, 100), _level(1.0, 5000)])
+    spans = [DiarizationSegment("SPEAKER_00", 1.0, 3.0), _word(3.5, 4.0, "yes")]
+
+    assert times_louder(spans, mic, monitor, SR) == pytest.approx(4.0)
+    assert times_louder(spans, monitor, mic, SR) == pytest.approx(0.25)
+
+
+@pytest.mark.parametrize("where", [[], [(5.0, 9.0)], [(-2.0, -1.0)]], ids=["", "after", "before"])
+def test_nothing_is_louder_where_there_is_no_recording(where):
+    spans = [DiarizationSegment("SPEAKER_00", start, end) for start, end in where]
+
+    assert times_louder(spans, _level(5.0, 400), _level(5.0, 100), SR) == 0.0
+
+
+def test_a_word_without_a_length_is_heard_a_tenth_of_a_second_around_it():
+    mic = np.concatenate([_level(0.9, 400), _level(0.2, 50), _level(1.0, 400)])
+
+    assert times_louder([_word(1.0, 1.0, "yes")], mic, _level(2.1, 100), SR) == pytest.approx(0.5)
+
+
+def test_any_sound_is_louder_than_digital_silence():
+    """A muted microphone records zeros, which nothing can be divided by."""
+    spans = [DiarizationSegment("SPEAKER_00", 1.0, 3.0)]
+    sound, silence = _level(5.0, 400), _level(5.0, 0)
+
+    assert times_louder(spans, sound, silence, SR) == pytest.approx(400 / 1e-10)
+    assert times_louder(spans, silence, sound, SR) == 0.0
 
 
 def test_load_stereo_channels_rejects_mono(tmp_path):

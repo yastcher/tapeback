@@ -1,18 +1,124 @@
+import hashlib
 import re
 from dataclasses import dataclass, replace
+from statistics import fmean
 
 from tapeback import const
-from tapeback._quality import has_speech, strip_hallucinations
+from tapeback._quality import has_speech, is_hum, strip_hallucinations
+from tapeback._stt_models import ENGINE_MODELS
 from tapeback.models import Gap, GapCause, Segment
 
 # Words with probability below this are marked as uncertain (italic in markdown).
 # 0.35 is tuned for multilingual speech: English loanwords inside Russian sentences
 # (code-switching) often come back with 0.3-0.5 probability even when correct.
 WORD_LOW_CONFIDENCE = 0.35
+# How sure Whisper has to be, on average, of the words of a line under const.MIN_SEGMENT_DURATION.
+# On recorded calls it was that sure of 70% of such lines and of 95% of the longer ones.
+SURE_OF_A_SHORT_LINE = 0.7
+# A pause this long starts a new line of the same speaker. Whisper hides the pauses inside its
+# segments, and the engine's models end one at each: at Whisper's second their speech falls to bits,
+# at two it has as many lines as Whisper's (docs/spec/2026-12-27-speech-models.md).
+LINE_PAUSE_SECONDS = 1.0
+ENGINE_LINE_PAUSE_SECONDS = 2.0
 # A transcript line as _format_segments_block writes it, `[01:02:03] **Name:** text`:
 # its hours, minutes, seconds and speaker, for the code that reads a note back.
 ROOM_SPEAKERS_FIELD = "room_speakers: true"
 SPEAKER_LINE = re.compile(r"^\[(\d{2}):(\d{2}):(\d{2})\] \*\*([^*\n]+):\*\* ", re.MULTILINE)
+# What stands above the transcript: the front matter, then a summary if there is one, and the title.
+FRONT_MATTER = re.compile(r"\A---\n(.*?)^---\n", re.MULTILINE | re.DOTALL)
+# To the rule under it, the next heading or the transcript.
+_SUMMARY_SECTION = re.compile(r"\n?^## Summary\n(?:(?!#{1,2} |---\n).*\n)*(?:---\n)?", re.MULTILINE)
+_SUMMARY_HASH = re.compile(r"""^summary_hash: *["']?(\w+)["']? *\n""", re.MULTILINE)
+# Since the version that leaves a hash of every summary, a note says this too.
+_MODEL_FIELD = re.compile(r"^stt_model: ", re.MULTILINE)
+# A summary as the versions before that wrote it, and a part of it that somebody has changed.
+_OLDER_SUMMARY = re.compile(
+    r"\n?## Summary\n\n(?:(?!#).*\n)+?"
+    r"(?:\n### Action Items\n\n(?:- \[ \] \*\*.+?:\*\* .+\n)+\n)?"
+    r"(?:\n### Key Decisions\n\n(?:- .+\n)+\n)?"
+    r"\n---\n"
+)
+_OLDER_PARTS = re.compile(r"^(?:### Action Items|### Key Decisions|---)$", re.MULTILINE)
+# What the transcript begins with: its title, whatever that says by now and whatever somebody has
+# written under it, told by the line about its length, or by the first thing said; or that alone.
+_WORDS = r"(?:(?!#{1,6} |---\n).*\n)*?"
+_LENGTH, _SAID = r"\*\*Duration:\*\* .+ \| \*\*Language:\*\* ", r"\[\d{2}:\d{2}:\d{2}\] "
+_BEGINNINGS = tuple(
+    re.compile(f"^{beginning}", re.MULTILINE)
+    for beginning in (
+        rf"# .+\n{_WORDS}{_LENGTH}",
+        _LENGTH,
+        rf"# .+\n{_WORDS}(?:---\n{_WORDS})?{_SAID}",
+        _SAID,
+    )
+)
+# Notes of 0.9 had the transcript twice, as You and Other first. The second has the speakers.
+_RAW_TRANSCRIPT = re.compile(
+    r"^## Transcript\n.*?^## Diarized Transcript\n+", re.MULTILINE | re.DOTALL
+)
+# The notice with the command that runs a recording again, as format_markdown writes it.
+RUN_AGAIN = re.compile(
+    r"^> \[!warning\] .* To try again, run `.*` in the vault.*\n\n", re.MULTILINE
+)
+
+
+def transcript_start(markdown: str) -> int:
+    """Where the transcript of a note begins; the end of a note that has none."""
+    found = (beginning.search(markdown) for beginning in _BEGINNINGS)
+    return next((match.start() for match in found if match), len(markdown))
+
+
+def transcript_of(markdown: str) -> str:
+    """A note from its transcript on, and of two halves the one with the speakers."""
+    return _RAW_TRANSCRIPT.sub("", markdown[transcript_start(markdown) :])
+
+
+@dataclass(frozen=True)
+class WrittenSummary:
+    """The summary tapeback has put into a note."""
+
+    start: int
+    end: int
+    as_written: bool  # nobody has changed a word of it
+
+
+def summary_of(markdown: str) -> WrittenSummary | None:
+    """Told by the hash in the front matter (ADR-026): what else stands under such a heading is
+    somebody's own, unless a part of it is in tapeback's form. The notes of older versions have no
+    hash, and there the form alone tells."""
+    front = FRONT_MATTER.match(markdown)
+    about = front[0] if front else ""
+    sections = list(_SUMMARY_SECTION.finditer(markdown, len(about), transcript_start(markdown)))
+    left = _SUMMARY_HASH.search(about)
+    if left is None and _MODEL_FIELD.search(about):
+        return None
+    same = [
+        section
+        for section in sections
+        if (_hash(section[0]) == left[1] if left else _OLDER_SUMMARY.fullmatch(section[0]))
+    ]
+    found = same or [section for section in sections if _OLDER_PARTS.search(section[0])]
+    return WrittenSummary(*found[0].span(), bool(same)) if found else None
+
+
+def remember_summary(markdown: str, start: int) -> str:
+    """The note with the hash of the summary that begins there."""
+    front = FRONT_MATTER.match(markdown)
+    section = _SUMMARY_SECTION.match(markdown, start, transcript_start(markdown))
+    if not front or not section:
+        return markdown
+    about = _SUMMARY_HASH.sub("", front[0]).removesuffix("---\n")
+    return f'{about}summary_hash: "{_hash(section[0])}"\n---\n{markdown[front.end() :]}'
+
+
+def _hash(section: str) -> str:
+    """Of its words alone: an editor moves empty lines and spaces about."""
+    words = [line.strip() for line in section.splitlines() if line.strip() not in ("", "---")]
+    return hashlib.sha256("\n".join(words).encode()).hexdigest()[:8]
+
+
+IN_PROGRESS = "recording in progress"
+LIVE_TITLE = "# Live Transcript "
 
 
 def _hms(seconds: float) -> tuple[int, int, int]:
@@ -48,7 +154,7 @@ def _format_duration_hms(seconds: float) -> str:
 
 def _merge_consecutive_speakers(
     segments: list[Segment],
-    pause_threshold: float = 1.0,
+    pause_threshold: float = LINE_PAUSE_SECONDS,
     max_block_seconds: float = const.MAX_BLOCK_SECONDS,
 ) -> list[tuple[float, str | None, str]]:
     """Merge consecutive segments from the same speaker into one block.
@@ -140,26 +246,38 @@ def _strip_hallucinated_text(segment: Segment) -> Segment:
     return replace(segment, text=cleaned, words=None)
 
 
-def _is_vad_artifact(segment: Segment) -> bool:
-    """Shorter than MIN_SEGMENT_DURATION as Whisper returned it.
+def _is_noise(segment: Segment) -> bool:
+    """A hum, or a guess too short to be believed.
 
     A piece diarization rebuilt from a segment's words is measured by that segment:
-    the words of a longer segment can span less than a second.
+    the words of a longer segment can span less than a second. Text without words comes
+    from a cloud model, which does not say how sure it is.
     """
-    duration = max(segment.end - segment.start, segment.source_duration or 0.0)
-    return duration < const.MIN_SEGMENT_DURATION
+    own = segment.end - segment.start
+    duration = max(own, segment.source_duration or 0.0)
+    if is_hum(segment.text, cut_out=duration > own):
+        return True
+    words = segment.words
+    return (
+        duration < const.MIN_SEGMENT_DURATION
+        and bool(words)
+        and fmean(w.probability for w in words) < SURE_OF_A_SHORT_LINE
+    )
 
 
-def _format_segments_block(segments: list[Segment]) -> list[str]:
+def _format_segments_block(segments: list[Segment], stt_model: str) -> list[str]:
     """Format a list of segments into timecoded markdown lines.
 
     Low-confidence words (probability < WORD_LOW_CONFIDENCE) are marked with *italics*.
     """
-    kept = [s for s in segments if not _is_vad_artifact(s)]
-    kept = [_strip_hallucinated_text(s) for s in kept]
+    by_engine = stt_model in ENGINE_MODELS
+    kept = [s for s in segments if not _is_noise(s)]
+    if not by_engine:  # these make up no subtitles over silence
+        kept = [_strip_hallucinated_text(s) for s in kept]
     kept = [s for s in kept if has_speech(s.text)]
     kept = [_mark_low_confidence_words(s) for s in kept]
-    merged = _merge_consecutive_speakers(kept)
+    pause = ENGINE_LINE_PAUSE_SECONDS if by_engine else LINE_PAUSE_SECONDS
+    merged = _merge_consecutive_speakers(kept, pause)
 
     lines: list[str] = []
     for start_time, speaker, text in merged:
@@ -187,15 +305,20 @@ class TranscriptMeta:
     audio_rel_path: str
     duration_seconds: float
     language: str
+    # As TAPEBACK_STT_MODEL and `process --model` take it: two notes of one recording may differ
+    # by nothing else.
+    stt_model: str
     # True when transcription was interrupted and the note covers only part of the
     # recording. A partial transcript that looks complete is worse than none, because
-    # nothing prompts a re-run.
+    # nothing prompts a re-run: `run_again` tells the reader of it.
     partial: bool = False
     # True when the system audio held no sound for the whole recording: the note then
     # carries the user's side only, which nothing else in it would say.
     monitor_silent: bool = False
     gaps: tuple[Gap, ...] = ()
     room_speakers: bool = False
+    # What went wrong and another run may mend, each with that run's command.
+    run_again: tuple[tuple[str, str], ...] = ()
 
 
 _GAP_CAUSES: dict[GapCause, str] = {
@@ -223,7 +346,7 @@ def _session_date_time(session_name: str) -> tuple[str, str]:
 def format_markdown(segments: list[Segment], meta: TranscriptMeta) -> str:
     """Generate markdown with YAML front matter and one transcript.
 
-    Segments Whisper returned shorter than 1 second are filtered out (VAD artifacts).
+    Left out are hums, and guesses under a second (_is_noise).
     Each segment starts with [HH:MM:SS] timecode.
     """
     date_str, time_display = _session_date_time(meta.session_name)
@@ -237,14 +360,13 @@ def format_markdown(segments: list[Segment], meta: TranscriptMeta) -> str:
         f'time: "{time_display}"',
         f'duration: "{duration_hms}"',
         f"language: {meta.language}",
+        f"stt_model: {meta.stt_model}",
         f'audio: "[[{meta.audio_rel_path}]]"',
         "tags:",
         "  - meeting",
         "  - transcript",
     ]
     if meta.partial:
-        # Both machine- and human-visible: a partial transcript that looks complete is
-        # worse than no transcript, because nothing prompts you to re-run it.
         lines.append("  - partial")
         lines.append("partial: true")
     if meta.room_speakers:
@@ -257,12 +379,6 @@ def format_markdown(segments: list[Segment], meta: TranscriptMeta) -> str:
         f"**Duration:** {duration_human} | **Language:** {meta.language}",
         "",
     ]
-    if meta.partial:
-        lines.append(
-            "> [!warning] Interrupted — this transcript covers only part of the "
-            "recording. Re-run to complete it."
-        )
-        lines.append("")
     if meta.monitor_silent and not _never_recorded("monitor", meta):
         lines.append(
             "> [!warning] The system audio was silent for the whole recording, so only your "
@@ -270,13 +386,16 @@ def format_markdown(segments: list[Segment], meta: TranscriptMeta) -> str:
             "did not record."
         )
         lines.append("")
+    for wrong, again in meta.run_again:
+        lines.append(f"> [!warning] {wrong}. To try again, {again}.")
+        lines.append("")
     for gap in meta.gaps:
         name = const.CHANNEL_NAMES[gap.channel].capitalize()
         span = f"{_format_duration_hms(gap.start)} to {_format_duration_hms(gap.end)}"
         lines.append(f"> [!warning] {name} was not recorded from {span}: {_GAP_CAUSES[gap.cause]}.")
         lines.append("")
     lines += ["---", ""]
-    lines.extend(_format_segments_block(segments))
+    lines.extend(_format_segments_block(segments, meta.stt_model))
 
     return "\n".join(lines)
 
@@ -285,6 +404,8 @@ def format_live_markdown(
     segments: list[Segment],
     session_name: str,
     language: str,
+    stt_model: str,
+    status: str = IN_PROGRESS,
 ) -> str:
     """Generate a simplified live markdown transcript (no duration).
 
@@ -294,16 +415,16 @@ def format_live_markdown(
     date_str, time_display = _session_date_time(session_name)
 
     lines = [
-        f"# Live Transcript {date_str} {time_display}",
+        f"{LIVE_TITLE}{date_str} {time_display}",
         "",
-        f"**Language:** {language} | **Status:** recording in progress",
+        f"**Language:** {language} | **Status:** {status}",
         "",
         "---",
         "",
     ]
 
     if segments:
-        lines.extend(_format_segments_block(segments))
+        lines.extend(_format_segments_block(segments, stt_model))
     else:
         lines.append("*Waiting for first transcription cycle...*")
         lines.append("")

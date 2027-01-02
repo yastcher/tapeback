@@ -18,12 +18,12 @@ scripts/aur-publish.sh <version>  # once the GitHub release is up
 ```
 
 `aur-publish.sh` publishes every PKGBUILD under `packaging/`:
-- `tapeback` — base (recording + transcription)
+- `tapeback` — base (recording, transcription, speaker diarization)
 - `tapeback-tray` — system tray icon (dbus-next)
 - `tapeback-llm` — LLM summarization (anthropic + openai SDKs)
 - `tapeback-llm-local` — summaries on this machine (Arch's `llama-cpp`)
-- `tapeback-diarize` — speaker diarization (pyannote + PyTorch)
-- `tapeback-cuda` — CUDA 12 cuBLAS/cuDNN for GPU transcription on CUDA 13 systems
+- `tapeback-diarize` — pyannote + PyTorch, for more than eight speakers on one side
+- `tapeback-cuda` — CUDA 12 cuBLAS/cuDNN, for Whisper on the graphics card of a CUDA 13 system
 
 A package AUR already holds in this state is skipped, so a rerun for the same version
 publishes only what is new.

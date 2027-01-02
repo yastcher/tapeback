@@ -188,7 +188,7 @@ def test_a_call_with_no_sound_at_all_does_not_end_as_one_shorter_than_a_second(r
         *WHAT_HELPS,
     ]
     assert call.result.output.splitlines()[-1] == (
-        "Less than a second of sound was recorded: nothing to transcribe. "
+        "Error: Less than a second of sound was recorded: nothing to transcribe. "
         f"Its audio stays in {session_file().parent / 'sessions' / call.NAME}."
     )
     assert call.note == ""

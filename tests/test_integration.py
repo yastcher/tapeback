@@ -5,7 +5,6 @@ import wave
 from unittest.mock import patch
 
 import pytest
-from pydantic import SecretStr
 
 from tapeback.audio import get_channel_count, merge_channels, split_channels_16k
 from tapeback.channel import (
@@ -19,8 +18,8 @@ from tapeback.diarizer import (
     merge_channel_segments,
 )
 from tapeback.formatter import TranscriptMeta, format_markdown
-from tapeback.models import DiarizationSegment, Segment
-from tapeback.pipeline import _get_stereo_source, _maybe_diarize_segments
+from tapeback.models import Diarization, DiarizationSegment, Segment
+from tapeback.pipeline import _get_stereo_source
 from tapeback.settings import Settings
 from tapeback.vault import save_markdown_to_vault
 from tests.fixtures import create_mono_wav, create_stereo_wav, create_stereo_wav_segments
@@ -96,7 +95,9 @@ def test_assign_speakers_then_format():
         DiarizationSegment(speaker="SPEAKER_00", start=10.0, end=15.0),
     ]
 
-    labeled = assign_speakers(segments, dsegs, user_speaker="SPEAKER_00")
+    labeled = assign_speakers(
+        segments, Diarization(dsegs, {}, "nemotron"), user_speaker="SPEAKER_00"
+    )
 
     assert labeled[0].speaker == "You"
     assert labeled[1].speaker == "Speaker 1"
@@ -109,6 +110,7 @@ def test_assign_speakers_then_format():
             audio_rel_path="attachments/audio/2026-03-20_10-00-00.wav",
             duration_seconds=15.0,
             language="en",
+            stt_model="gigaam-v4",
         ),
     )
 
@@ -161,6 +163,7 @@ def test_stereo_pipeline_to_markdown(tmp_path):
             audio_rel_path="audio.wav",
             duration_seconds=3.0,
             language="en",
+            stt_model="gigaam-v4",
         ),
     )
 
@@ -196,7 +199,7 @@ def test_identify_and_assign_with_real_stereo(stereo_wav):
 
     labeled = assign_speakers(
         segments,
-        dsegs,
+        Diarization(dsegs, {}, "nemotron"),
         user_speaker=user_speaker,
         stereo_wav=wav_path,
     )
@@ -257,29 +260,6 @@ def test_get_stereo_source_detection(tmp_path):
     assert _get_stereo_source(mono) is None
     # Non-existent file returns None (no crash)
     assert _get_stereo_source(tmp_path / "nonexistent.wav") is None
-
-
-# --- Optional diarization ---
-
-
-def test_diarization_unavailable_warning(tmp_vault):
-    """Pipeline should warn when diarize=True but pyannote not installed."""
-    settings = Settings(vault_path=tmp_vault, diarize=True, hf_token=SecretStr("hf_fake"))
-    segments = [Segment(start=0.0, end=5.0, text="Hello.")]
-    messages: list[str] = []
-
-    with patch("tapeback.pipeline.diarization_available", return_value=False):
-        result = _maybe_diarize_segments(
-            segments,
-            settings,
-            mono_16k_path=tmp_vault / "fake.wav",
-            stereo_path=None,
-            diarize=True,
-            on_status=messages.append,
-        )
-
-    assert result == segments
-    assert any("uv pip install tapeback[diarize]" in m for m in messages)
 
 
 # --- Atomic markdown write ---

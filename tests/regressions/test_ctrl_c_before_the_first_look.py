@@ -16,7 +16,7 @@ import click
 import pytest
 
 import tapeback
-from tapeback import _monitor_watch, _session
+from tapeback import _monitor_watch, _session, recorder
 from tapeback import live as live_module
 from tapeback.cli import cli
 from tapeback.recorder import Recorder
@@ -114,7 +114,7 @@ def test_ctrl_c_before_the_first_look_makes_the_note(
         mic_segments=[(0.0, 2.0, "I will send the report.")], monitor_segments=[]
     )
 
-    with patch("tapeback.transcriber.WhisperModel", return_value=words):
+    with patch("tapeback._whisper.WhisperModel", return_value=words):
         result = runner.invoke(cli, ["start", "daily", "--no-diarize", "--no-summarize"])
 
     assert result.exit_code == 0, result.output + repr(result.exception)
@@ -127,7 +127,7 @@ def test_ctrl_c_right_before_the_recorders_are_spawned_says_aborted(
     runner, fake_parecord, monkeypatch
 ):
     """It was a traceback: there was no recording yet to end."""
-    monkeypatch.setattr(_session, "interrupts_held", MagicMock(side_effect=KeyboardInterrupt))
+    monkeypatch.setattr(recorder, "interrupts_held", MagicMock(side_effect=KeyboardInterrupt))
 
     result = runner.invoke(cli, ["start", "daily"])
 

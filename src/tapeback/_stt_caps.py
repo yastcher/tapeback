@@ -1,6 +1,6 @@
 """Remote STT model capabilities — behaviour derived from backend + model id.
 
-Local transcription always allows pyannote afterward. Remote backends declare
+Local transcription always allows local diarization afterward. Remote backends declare
 what their models provide (timestamps, remote speaker labels, duration caps, …).
 Today only the OpenAI backend is implemented; its model ids drive the matrix.
 """
@@ -8,8 +8,11 @@ Today only the OpenAI backend is implemented; its model ids drive the matrix.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Literal
 
 from tapeback import const
+from tapeback._errors import TapebackError
+from tapeback._stt_models import ENGINE_MODELS
 
 # OpenAI Audio model ids (TAPEBACK_STT_BACKEND=openai).
 OPENAI_MODEL_WHISPER_1 = "whisper-1"
@@ -25,7 +28,17 @@ _OPENAI_SUPPORTED_MODELS = (
 )
 
 
-class OpenAITranscriptionError(RuntimeError):
+NO_CLOUD_PACKAGE = (
+    "transcription in the cloud needs its package: tapeback-llm, or tapeback[stt] with pip or uv"
+)
+
+# What a model is given, and so what its text rests on: the sound of a channel, over whose silence
+# Whisper makes words up; the speech a detector found there, and nothing else; or uploads, whose
+# text has no times inside them.
+type Given = Literal["sound", "speech", "uploads"]
+
+
+class OpenAITranscriptionError(TapebackError):
     """A safe public message, without the SDK response or its exception chain."""
 
     def __init__(self, message: str, *, retryable: bool = False) -> None:
@@ -67,10 +80,10 @@ class RemoteSttCapabilities:
 
     @property
     def allows_local_diarize(self) -> bool:
-        """Whether local pyannote should run after this model.
+        """Whether local diarization should run after this model.
 
         Remote diarize already labels speakers. Text-only models lack timings, so
-        overlapping pyannote onto one blob per chunk is not useful — skip it.
+        laying its turns over one blob per chunk is not useful — skip it.
         """
         if self.remote_diarize:
             return False
@@ -113,11 +126,26 @@ def labels_speakers(stt_backend: str, stt_model: str) -> bool:
     return stt_backend == "openai" and openai_capabilities_for(stt_model).remote_diarize
 
 
+def given_to(stt_backend: str, stt_model: str) -> Given:
+    if stt_backend == "openai" and stt_model == OPENAI_MODEL_GPT_TRANSCRIBE:
+        return "uploads"
+    return "speech" if stt_model in ENGINE_MODELS else "sound"
+
+
 def allows_local_diarize(stt_backend: str, stt_model: str) -> bool:
-    """Whether the pipeline should attempt local pyannote after transcription."""
+    """Whether the pipeline should attempt local diarization after transcription."""
     if stt_backend == "local":
         return True
     if stt_backend == "openai":
         return openai_capabilities_for(stt_model).allows_local_diarize
     # Unknown remote backend: do not assume local diarize is useful.
     return False
+
+
+def speakers_elsewhere(stt_backend: str, stt_model: str) -> str | None:
+    """Why local diarization does not run with this model, for a person to read; None if it does."""
+    if allows_local_diarize(stt_backend, stt_model):
+        return None
+    if labels_speakers(stt_backend, stt_model):
+        return f"speakers come from the STT model {stt_model}"
+    return f"the STT model {stt_model} gives no timings to tell speakers apart"

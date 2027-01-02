@@ -7,6 +7,8 @@ import tempfile
 from pathlib import Path
 
 import pytest
+from huggingface_hub import constants, hf_hub_download
+from huggingface_hub.errors import LocalEntryNotFoundError
 
 from tapeback._llm import provider_chain
 from tapeback._resume import default_resume_dir
@@ -96,6 +98,15 @@ def test_code_that_stops_reading_xdg_still_writes_inside_the_suite(monkeypatch):
     assert default_run_log_dir().is_relative_to(suite)
     assert Recorder().session_file.is_relative_to(suite)
     assert Settings().vault_path.is_relative_to(suite)
+
+
+@pytest.mark.parametrize("cache_only", [True, False], ids=["from the cache", "from the network"])
+def test_a_model_nobody_faked_is_not_loaded(tmp_path_factory, cache_only):
+    """A forgotten fake must fail, not read the developer's cache or fetch gigabytes: the
+    diarizer needs no token, so nothing else stops a flow that reaches it."""
+    assert Path(constants.HF_HUB_CACHE).is_relative_to(tmp_path_factory.getbasetemp())
+    with pytest.raises(LocalEntryNotFoundError):
+        hf_hub_download("org/model", "model.gguf", revision="0" * 40, local_files_only=cache_only)
 
 
 @pytest.mark.parametrize("program", ["parecord", "pactl"])

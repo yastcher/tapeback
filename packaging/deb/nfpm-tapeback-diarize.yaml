@@ -6,9 +6,11 @@ section: sound
 priority: optional
 maintainer: "Yast <yastcher@gmail.com>"
 description: |
-  Speaker diarization support for tapeback (pyannote-audio + PyTorch).
-  Meta-package: PyTorch wheels are ~2 GB and pulled in by the post-install
-  hook into /opt/tapeback/'s virtualenv.
+  pyannote for tapeback: more than eight speakers on one side of a call.
+  tapeback tells up to eight apart without this package. To use pyannote, set
+  TAPEBACK_DIARIZE_ENGINE=pyannote and TAPEBACK_HF_TOKEN. Meta-package: PyTorch
+  wheels are ~2 GB and pulled in by the post-install hook into /opt/tapeback/'s
+  virtualenv.
 homepage: https://github.com/yastcher/tapeback
 license: Apache-2.0
 

@@ -10,6 +10,7 @@ import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
+from importlib.util import find_spec
 from typing import TYPE_CHECKING, Literal
 
 import click
@@ -63,12 +64,24 @@ PROVIDERS: dict[str, Provider] = {
 # it has no key variable of its own and no default model, and it stands alone. A failing
 # endpoint never falls back to a key the environment happens to hold for one of
 # PROVIDERS, and none of them falls back to it.
-ENDPOINT = "openai_compatible"
+ENDPOINT = const.LLM_ENDPOINT
 
 # A llama-server tapeback starts for a summary and stops after it (_llama_server). Like
 # ENDPOINT it stands alone: the transcript stays on this machine, so a failure never
 # falls back to a cloud provider.
-LOCAL = "local"
+LOCAL = const.LLM_LOCAL
+
+
+NO_PACKAGE = "summaries need their package: tapeback-llm, or tapeback[llm] with pip or uv"
+
+
+def lacks_package(settings: Settings) -> str | None:
+    """What has to be installed before a summary can be made, for a person to read: nothing when
+    some provider with a key can be asked."""
+    asked = [name for name, _, _ in provider_chain(settings)] or [settings.llm_provider]
+    clouds = (PROVIDERS.get(name) for name in asked)
+    here = (find_spec(cloud.sdk if cloud else "openai") for cloud in clouds)
+    return None if any(here) else NO_PACKAGE
 
 
 def endpoint_url(settings: Settings) -> str:
@@ -256,9 +269,7 @@ def _call_once(
         try:
             import anthropic
         except ImportError:
-            raise RuntimeError(
-                "anthropic package not installed. Install with: uv pip install tapeback[llm]"
-            ) from None
+            raise RuntimeError(NO_PACKAGE) from None
 
         ant_client = anthropic.Anthropic(api_key=key, timeout=settings.llm_timeout)
         ant_response = ant_client.messages.create(
@@ -292,9 +303,7 @@ def _openai_client(
     try:
         import openai
     except ImportError:
-        raise RuntimeError(
-            "openai package not installed. Install with: uv pip install tapeback[llm]"
-        ) from None
+        raise RuntimeError(NO_PACKAGE) from None
     if retries:
         return openai.OpenAI(api_key=key, base_url=base_url, timeout=timeout)
     return openai.OpenAI(api_key=key, base_url=base_url, timeout=timeout, max_retries=0)

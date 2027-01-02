@@ -204,7 +204,9 @@ warnings that bypassed the run record. 0.9.9 fixed only the bridging defect; the
 check, the telemetry and the warnings came on 2026-10-16. The rest belongs with
 pluggable diarization models, chosen from a bench table. Now (2026-11-23): pyannote's
 voice embeddings replaced the spectral merge (ADR-020); the bench and the pluggable
-models remain.
+models remain. Now (2026-12-26): Nemotron is the default and pyannote an option (ADR-023).
+The meetings with a known speaker for every word are what to measure the next engine on; a
+bench script that builds them from public recordings remains.
 
 Measured on 2026-10-16 with a recording of about an hour, before that check: the clamp
 latched three minutes into the first channel's transcription and held for the next
@@ -225,16 +227,9 @@ the recording. A check made before a stage cannot see a clamp that latches durin
   the pacman-owned `/opt/tapeback`, and the AUR venv borrows undeclared system
   packages through `--system-site-packages`. Redesign undecided: build from the lock,
   or create the venv in `post_install`.
-- **The user's own short replies are dropped.** The VAD-artifact rule
-  (`formatter.py:138`, under a second) measures diarization's pieces by the segment
-  they were cut from, but not the mic's: pause splitting (`channel.py:249`) and the
-  trim to loud words (`channel.py:41`) leave a "Да." between the other side's turns
-  shorter than a second, and it is dropped. Needs a decision, not a fix: shown as lines
-  of their own, the user's backchannels cut the other side's speech into more blocks,
-  and noise Whisper took for a word would show as well.
 - **A note can open with Speaker 2.** Labels are numbered as diarization assigns them
-  (`diarizer.py:384`), before the formatter drops artifacts under a second, so an
-  artifact that carried a new voice first takes "Speaker 1" with it. Numbering by first
+  (`diarizer.py:384`), before the formatter leaves out hums and guesses under a second,
+  so one that carried a new voice first takes "Speaker 1" with it. Numbering by first
   appearance in the note would fix it.
 - The setup and local-LLM work and the defects it turned up: `2026-10-15-setup-and-local-llm.md`.
 
@@ -317,7 +312,7 @@ the recording. A check made before a stage cannot see a clamp that latches durin
   `gpt-4o-transcribe-diarize` remain pinned and warn about the 2027-02-26 shutdown.
 - Still open: word alignment or speaker labels for cloud text. `gpt-transcribe`
   returns neither, and adding Realtime would not restore them. Use local
-  Whisper and pyannote for now.
+  Whisper and diarization for now.
 - Found 2026-12-27, not planned: `gpt-4o-transcribe-diarize` letters its speakers anew in every
   upload, and `_stt_openai_chunks` joins them by letter, so ten minutes into a call "Speaker 1"
   can be somebody else. Voice samples in the request (`known_speaker_references`) would match
@@ -328,11 +323,12 @@ the recording. A check made before a stage cannot see a clamp that latches durin
   [stray from the phrases](https://community.openai.com/t/707497) by up to a second and a half,
   into a pause or another's turn. Read that way, made-up calls lost short answers and swapped
   lines that the phrases alone keep.
-- Found 2026-12-27, open: on the microphone a phrase without times of words is judged between the
-  middles of its pauses (`filter_mic_segments`), so half of the other side's question counts
-  against a short answer after it, and the answer is dropped as an echo. Cut at the edges of the
-  pauses, it is kept: the user's phrases lost fall from 6 % to 2 % on recorded calls, though a
-  little more echo stays.
+- Found 2026-12-27, not planned: on the microphone a phrase without times of words is judged
+  between the middles of its pauses (`filter_mic_segments`), so half of the other side's
+  question counts against a short answer after it, and the answer is dropped as an echo. Cut at
+  the edges of the pauses, it is kept: the user's phrases lost fall from 6 % to 2 % on recorded
+  calls, though a little more echo stays. Only the two models above give such phrases, and they
+  have two months left.
 
 ## 12. Found 2026-10-28, while turning warnings into errors
 
@@ -371,10 +367,11 @@ the recording. A check made before a stage cannot see a clamp that latches durin
   digitally silent. `tapeback start` warns in the terminal (`_monitor_watch.py`: the app
   and the command that moves it, or silence alone after a longer wait), the note says so,
   and diarization is skipped; the tray runs no watch, and has only its tooltip and icon to
-  say it with. Needs a decision: those, or a desktop notification. Also needs a decision:
-  whether to record the meeting app's own stream or every output's monitor (the latter
-  also takes music and notifications). Same class as §12: one side lost, the user not
-  told.
+  say it with. Planned 2027-01-02: a desktop notification that stays until it is closed,
+  since a desktop may hide a usual one during a full-screen call, and that gives way to
+  "hears them again" once the sound is back. Needs a decision: whether to record the
+  meeting app's own stream or every output's monitor (the latter also takes music and
+  notifications). Same class as §12: one side lost, the user not told.
 
 ## 15. Found 2026-11-21, surveying diarization on real notes
 
@@ -417,6 +414,9 @@ the recording. A check made before a stage cannot see a clamp that latches durin
 
 ## 18. Found 2026-11-24, naming known voices (ADR-021)
 
+Now (2026-12-26): the first point is pyannote's alone. Nemotron keeps everyone who spoke
+(ADR-023), and a mono file joins one person's labels, still without names.
+
 - **A participant under a twentieth of the speech loses their words** (ADR-020) even
   when a profile knows the voice: the voice merge drops the fragment before naming sees
   it. Naming could run first and keep a fragment that is clearly a known person.
@@ -424,6 +424,9 @@ the recording. A check made before a stage cannot see a clamp that latches durin
   names.** The mono path does no voice merge, and the live note does not diarize.
 
 ## 19. Found 2026-11-25, reprocessing a recorded call on the test laptop
+
+Now (2026-12-26): what is said of diarization here is pyannote's, an option since ADR-023.
+Nemotron loads the card for half a minute an hour and does the hour in three on the CPU.
 
 - **The clamp latches inside diarization and holds to its end.** The check runs once, as
   a stage starts (ADR-004). The embedded controller latched about a minute into
@@ -452,7 +455,7 @@ the recording. A check made before a stage cannot see a clamp that latches durin
   hook runs between batches, so a pause in it leaves the GPU without kernels; whether the
   controller counts a loaded CUDA context as idle is not measured.
 - **The run record cannot say why a channel left the GPU.** The transcription worker
-  reports its device choice to stderr (`transcriber.py`), which `_isolated.py` does not
+  reports its device choice to stderr (`_whisper.py`), which `_isolated.py` does not
   capture. Telemetry's "throttled" counts the power cap (0x4) with the thermal bits, so
   "throttled 100%" does not tell a latch from ordinary power limiting, and the P-state is
   not recorded.
@@ -489,17 +492,6 @@ the recording. A check made before a stage cannot see a clamp that latches durin
 
 ## 21. Found 2027-01-01, reviewing the fixes for 0.12.0
 
-- **A full disk can leave a recorder running.** When `session.json` cannot be written and the
-  audio goes to another disk (`TAPEBACK_SESSIONS_DIR`), a stop fails at its claim, in the tray
-  too, and both recorders go on, the microphone's included; a recorder restarted then runs outside
-  the session, one more at each attempt (`Recorder.stop`, `Recorder.restart`). A start that fails
-  there leaves both running with no session to stop them by, and one that cannot spawn the
-  second recorder leaves the first, as in 0.12.0 (`Recorder.start`). Owed: end the recorders
-  whatever becomes of the claim, and those no session could be told of.
-- **A model named only where the recording starts is not the one a stop in the same place
-  uses.** With `TAPEBACK_LLM_PROVIDER=local` on both sides and `TAPEBACK_LLM_LOCAL_MODEL` on the
-  start's alone, the stop downloads the default model; 0.12.0 did the same. Owed: what the stop
-  has not set is the start's, when both name one provider (`_told.at_the_stop`).
 - **The tray does not show a recording begun elsewhere while it runs.** It looks for one when it
   is run (`TrayApp._find_recording`), and not again: idle, it offers Start, which is refused.
   0.12.0 did the same. Owed: a decision whether it shows whatever this machine records.
@@ -510,15 +502,287 @@ the recording. A check made before a stage cannot see a clamp that latches durin
   fails after its claim holds it too: the tray shows the recording until it is quit, where 0.12.0
   went idle and could begin the next. Owed: the birth beside `owner` and `stopping`
   (`_session.born`), and a claim given back by a stop that fails.
-- **A summary loses what was written into the note while it was being made.** The note is read
-  before the LLM is asked and written whole when it answers, minutes later
-  (`summarizer.maybe_summarize`, `cli.summarize`): an edit made by then is gone, and a note
-  renamed by then is back under its old name. 0.12.0 did the same. Owed: read the note again
-  before the write, and make none anew.
+- **A summary keeps the labels it was made from.** When the speakers are named while it is being
+  made, in the editor or by `voices learn`, the transcript says Anna and the summary Speaker 1, until
+  `tapeback summarize` writes it anew. Owed, if it gets in the way: rename in the summary what was
+  renamed in the note since, told by the lines' times (`summarizer.put_summary`).
 - **A Ctrl+C in the first microseconds of a recording is only "Aborted!".** Nothing catches it
   between the return of `Recorder.start` and the `try` of `cli.start`: the recording goes on with
   nobody at it, and `tapeback status` tells of it. In 0.12.0 that lasted up to the first look.
   Owed: a handler of SIGINT the loop asks, in place of an exception between any two lines.
-- **The tray quits in silence while a note is being made.** There is no note then, and nothing
-  says where the audio stays, as `tapeback start` does (`TrayApp._end_recording`,
-  `cli._echo_aborted`). 0.12.0 did the same. Owed: the same line in the tray's log.
+
+## 22. Found 2026-12-26, choosing Nemotron for diarization (ADR-023)
+
+- **The diarizer hears a room better before its loudness is levelled.** On three AMI meetings
+  14–23% of the speech went to the wrong person instead of 17–24%, and all six rooms tried
+  were better or the same (`2026-12-26-nemotron-diarization.md`). It is given the 16 kHz files
+  made for Whisper, which `loudnorm` has been through; a file of its own costs half a second
+  of ffmpeg for 16 minutes. Calls were not compared, and a quiet one may lose by it.
+- **An integrated graphics card is not used.** The engine reaches one through Vulkan too, but
+  none could be measured here, and the CPU does an hour in three minutes.
+- **Diarization on the GPU is measured on one card**, a GTX 1650 Ti. Any other failure falls
+  back to the CPU and is quoted in the output; what users report there comes here.
+
+## 23. Found 2026-12-26: a reply under a second was dropped. Fixed 2026-12-27
+
+What a note leaves out now, and the counts behind the rule: `2026-12-27-speech-models.md`.
+
+## 24. Found 2026-12-26: under half of the tests cross a real boundary, and nothing measures it
+
+Counted once by Python's audit events, test by test: a quarter of them start a process or open a
+socket, a fifth more work with files, and the rest call functions alone. The aim is seven in ten
+crossing one. Open: a check with a floor that only rises, as coverage has.
+
+## 25. Found 2026-12-26, looking at mutants no test caught
+
+- **A mono file never has the two channels its path still looks for.** `process_file` sends every
+  stereo WAV the other way by the same check, so `_maybe_diarize_segments` gets no stereo source,
+  and `identify_user_speaker` and what `assign_speakers` does with `user_speaker` and `stereo_wav`
+  run in tests alone. They can go, with those tests, in a refactoring of their own.
+
+## 26. Found 2026-12-26: a session folder outlives its note. Fixed 2027-01-02
+
+The command that makes the note takes the folder and removes it: `2027-01-02-what-a-stop-leaves.md`.
+Open: the folders of 0.12.0 and older. Their note may have been made by hand from `stereo.wav`, so
+nothing lists them, 1.6 GB an hour each. `tapeback status` could name those whose recording lies in
+the vault byte for byte.
+
+## 27. Found 2026-12-27: the silence filter judges the other side word by word
+
+`channel.filter_silent_segments` drops a silent word out of a segment that is loud as a whole. On the
+microphone that takes out the other side heard through it, which is told by its sound as well (ADR-025).
+On the other side the check can only catch what Whisper invented; on recorded calls it
+dropped 0.6% of the words there, and Whisper was sure of four in five of these: it had timed them into
+a pause. Whole segments of a cloud model are kept or dropped whole, and the words of GigaAM and Parakeet
+are not judged so since 2026-12-28 (spec of 2026-12-27, decision 11). Open: do the same for local
+Whisper, once it is measured how many invented words would come back; and spare its phrases on the
+microphone the comparison by loudness (`filter_mic_segments`), by which a loud "yes" takes a short one
+along.
+
+## 28. Found 2026-12-27: a space between every two words where the language has none
+
+Local Whisper gives Chinese, Japanese, Thai and a few more languages in pieces without a space before
+them, and a stereo note joins the pieces with one (`filter_silent_segments` and `_build_sub_segments`
+in `channel.py`, `_mark_low_confidence_words` in `formatter.py`). Joined as they come, the words would
+be right in every language: Whisper puts a leading space where one belongs. The tests' words have none
+and would have to get it. With `whisper-1` a phrase without spaces is one word to tapeback, so two
+people inside it are not told apart.
+
+## 29. To look at: the lazy imports of Python 3.15
+
+tapeback imports its slow and its optional packages (faster-whisper, torch, pyannote, the LLM SDKs)
+inside functions, so that `tapeback --help` does not load them, and each such place is excused from
+ruff's PLC0415 by hand. Python 3.15 lets them stand at the top of the file: `lazy import x` loads the
+module at its first use ([PEP 810](https://peps.python.org/pep-0810/)). Tried on 3.13, 3.14 and
+3.15.0rc3:
+
+- `lazy` is a syntax error before 3.15, so it waits until 3.15 is the oldest Python supported.
+- `__lazy_modules__ = ["x"]` above a plain `import x` makes it lazy on 3.15 and means nothing before:
+  there the package would load at every start, and a missing optional one would stop it.
+- An import inside `try` is never lazy, and a missing module raises where it is first used. The
+  messages naming the extra to install are an `except ImportError` around the import, and would move.
+
+Open: what `PYTHON_LAZY_IMPORTS=all` gives with no code changed (`time tapeback --help` is half a
+second now); the `.deb` brings its own Python and could have it first. Then what is left of `_lazy.py`
+and of the exceptions from PLC0415. The tray has to run on 3.15 before any of it (§7).
+
+## 30. Found 2026-12-28: the mic gate silences the user. Fixed the same day for GigaAM and Parakeet
+
+What the gate leaves them now, and the counts: ADR-025. Whisper keeps the old bars, 0.3 of the other
+side's level and the level of silence, since it makes words up over what is quiet: a quiet microphone
+loses words there, and so does whoever talks over a loud call. Open: how many words Whisper invents
+with the lower bars, on calls with a quiet microphone.
+
+## 31. Found 2026-12-28: the filter of made-up subtitles knows two languages
+
+Whisper signs silence with subtitle credits in the language it transcribes. Since the language picks
+the model, it is left with those Parakeet does not know, while `_SUBTITLES_RE` in `_quality.py` has
+Russian and English credits, and Amara.org's where its community is named in one of a dozen European
+languages. Open: what Whisper writes there over silence with the silence detector on. Nothing is
+measured: it takes a recording with long pauses, processed with `--language` for Japanese, Chinese,
+Korean, Arabic, Turkish and Hindi.
+
+## 32. Found 2026-12-28: a note by Parakeet does not know its language
+
+Parakeet Ultra writes 25 languages and does not say which one it heard, so unless `TAPEBACK_LANGUAGE`
+names it the note has `language: unknown` and the summary's prompt only its general rule, "the same
+language as the transcript". A 4B local model followed the language of the prompt instead and wrote in
+English (`_LANGUAGE_RULE` in `summarizer.py`). `tapeback setup` and README say to name the language.
+Open: tell it by the commonest words, as `_foreign.py` tells that a text is neither Russian nor
+English. FLEURS has all 25 languages to check it on. Its hums are one list for all of them as well:
+"um" is "one" in Portuguese, and a line of that word alone is left out.
+
+## 33. Found 2026-12-28: GigaAM and Parakeet leave half of some processors idle
+
+`_transducer_worker._cores` halves the number of processors the system counts, since most cores are
+counted twice. Where they are counted once (a chip without SMT, most virtual machines), half of them
+stand idle, and transcription without a graphics card may take up to twice as long. Not measured. A
+thread for every processor is no answer: beside other work they wait for one another (the spec of
+2026-12-27, "Threads"). Open: read the real cores from `/proc/cpuinfo`, and measure on such a machine,
+idle and busy.
+
+## 34. Idea, 2026-12-28: take the loudspeakers out of the microphone before it is transcribed
+
+Whoever has no headset is recorded together with the other side, out of the loudspeakers. Today the
+mic gate silences the moments when only the other side sounds (§30), and the copies of its words that
+get through are left out by their sound (ADR-025). Words said over the other side are heard badly by
+the model or not at all. But the way from the loudspeakers to the microphone can be measured on the
+call itself: on 18 recorded calls the delay stayed within 0.1 ms for the whole call, and a filter of
+64 ms explained the copy. The other side's sound put through that filter can be subtracted from the
+microphone, and the gate's bar can follow the measured leak instead of a fixed share of the level.
+Open: how much of a loud leak is left after the subtraction, and whether the models hear the words
+under it better; to be measured on the mixed calls the rule of ADR-025 was measured on.
+
+## 35. Found 2026-12-28: the check of a sound source cannot say no, and delays every recording
+
+Before a recording `detect_devices` tries `@DEFAULT_MONITOR@` and `@DEFAULT_SOURCE@` with a `parecord`
+of 0.2 s each (`_probe_source` in `recorder.py`), so the first 0.4 s of a call are not recorded;
+0.8 until 2027-01-02, when it was asked twice. The answer is always yes: it is read from the exit code after the process
+was stopped, which is there in any case; a source that does not exist gets a yes, too. So the names
+from `pactl info`, meant for a sound server that does not know those two, are never used, and a source
+that is not there shows as a recorder that dies and is restarted (ADR-022). Two ways out: read whether
+`parecord` is still alive before stopping it, and ask once; or drop the check with the names from
+`pactl info`, since every PulseAudio and PipeWire of the last ten years knows the two. The second
+begins to record 0.4 s sooner still. With the first, a computer without a microphone would not record at
+all, where today it records the other side.
+
+## 36. Found 2026-12-28: a file that was not transcribed left a copy in the vault. Fixed 2027-01-02
+
+The sound is copied with the note: `2027-01-02-what-a-stop-leaves.md`.
+
+## 37. Found 2026-12-31: `voices learn` renamed the note first and then looked for the voices by the new names. Fixed 2027-01-02
+
+What becomes of each name typed: [2027-01-02-whose-voice-a-name-is.md](2027-01-02-whose-voice-a-name-is.md).
+
+## 38. Found 2026-12-31: the note of a named recording does not say when it was
+
+- `tapeback start standup` writes `date: standup` and `time: "00:00"` into the note, and "# Meeting
+  standup 00:00" above it: `formatter._session_date_time` reads both out of the name, and a name of
+  one's own has neither. A name with an underscore is worse, `client_call` gives `time: "call"`. For
+  a recording the answer is in the session, `started_at`.
+- Needs a decision for `tapeback process FILE --name standup`: nothing tells when a file was
+  recorded for certain. Its name when it is a session's, the file's own time, or no date at all.
+
+## 39. Found 2027-01-02: Whisper leaves out whole phrases of a recording
+
+Twenty phrases of FLEURS, each read by another person, were put into one recording with two seconds of
+silence between them. Of these Whisper large-v3-turbo, as tapeback runs it, left out eight in Hebrew,
+four in English and Persian, three in Turkish, two in Japanese, and none in Russian, Arabic or Chinese.
+Our settings are not the cause: with faster-whisper's own Hebrew came out the same. Given the phrases
+one by one it leaves out none, and 5% of the English words are wrong instead of 25%. It decodes windows
+of 30 seconds, and when it ends its text after one phrase, what is left of the window goes with it.
+GigaAM and Parakeet lost nothing of the Russian and the English recording.
+
+Not known: how often it happens on a real call, where the voices are few. In an hour and a half of
+recorded Russian calls it was once. Open, two ways: cut the speech at its pauses for Whisper too, which
+took twice as long on the card and is not measured on the CPU; or hear once more, alone, each stretch
+of speech that came back without a word.
+
+## 40. Found 2027-01-02: TinyASR knows most of the languages left to Whisper better
+
+TinyASR (Telegram, December 2026, Apache-2.0) is 38 models of 30 to 38 MB for 75 languages. The errors
+on the recordings of §39, in a hundred words, in a hundred characters for Japanese and Chinese:
+
+| | TinyASR | Whisper | Whisper, phrase by phrase |
+|---|---|---|---|
+| Arabic | 6 | 10 | 9 |
+| Persian | 6 | 37 | 23 |
+| Hebrew | 28 | 62 | 38 |
+| Hindi | 10 | 45 | 37 |
+| Turkish | 6 | 21 | 7 |
+| Indonesian | 6 | 9 | 7 |
+| Vietnamese | 5 | 12 | 8 |
+| Korean | 10 | 13 | 12 |
+| Japanese | 9 | 14 | 4 |
+| Chinese | 8 | 8 | 9 |
+| Armenian | 8 | 53 | |
+| Kazakh | 7 | 35 | |
+| Georgian | 15 | unreadable | |
+| Uzbek | 9 | unreadable | |
+| Kyrgyz | 9 | not one of its languages | |
+
+Twenty phrases a language, 290 to 580 words, so two in a hundred are no difference. An hour of speech
+takes TinyASR a minute and a half on four threads of a laptop's processor, in 160 MB of memory.
+
+Russian and English stay with GigaAM. On the read script (`2026-12-27-speech-models.md`) TinyASR made
+10, 15 and 14 errors in a hundred words against 6, 9 and 6, and wrote 12 of the 29 terms in Latin
+letters against 18 to 24; given the terms as its context, 17 and 18.
+
+Waits for transcribe.cpp, our engine: its pull requests 350 and 351 add TinyASR and are not merged.
+After that the languages it knows go to it, and Whisper keeps the rest. To look at then: it does not
+say how sure it is of a word; the times of its words were not compared with anything; Uzbek comes in
+the new alphabet (ş, ç, ö for sh, ch, oʻ); a time of day went missing in Georgian.
+
+## 41. Found 2027-01-02: the sound of a long call is prepared for minutes without a word
+
+After "Splitting channels..." nothing is said until both 16 kHz copies are there: an hour and a half takes
+ffmpeg three to five minutes, a third of the whole run now that GigaAM transcribes, and a person who thinks
+it hangs presses Ctrl+C. Nearly all of it is `loudnorm`, one side after the other on one core (§3). Two
+ways, and both may be taken: an ffmpeg for each side, which would halve it, and its `-progress` read into
+the lines other stages have. To measure first: whether two at once are faster on a laptop whose processor
+is held back by heat.
+
+## 42. To build: the user's echo, told from a colleague in the same room
+
+What the user says comes back from somebody's loudspeakers, and stands in the note twice: under them, and
+under a speaker of the other side who does not exist. What a colleague at the next desk says, in the call
+from a laptop of her own, stands there twice too: the call has her, and the user's microphone had her
+before. Both channels have the same words, the microphone first, and one of the two copies is to go: the
+call's in the first case, in the second the microphone's or none. 0.12.0 left both.
+
+Told for a whole call at once it does not work, and each way put somebody's words under another name
+(2027-01-02): by the delay; by how much of each side stands in the other; by loudness, for two devices are
+set as they are; by the voice of everything both have, when there is an echo and a colleague in one call, or
+two people at the microphone.
+
+Measured on ten recorded calls, with Opus and simulated rooms: a phrase of 2 to 6 s is 0.57 to 0.92 like the
+rest of what its speaker says at the same microphone, and somebody else's there -0.06 to 0.43 (the 5th and
+the 95th of a hundred), so the voice can be asked about each phrase by itself. Which copy is made of the
+other tells an echo from somebody far from the microphone, and not from somebody beside it.
+
+What was left to do: how much of the user's own voice has to be there to compare with when everything they
+say comes back; a colleague beside a user who says nothing in the whole call; and words that stand in both
+channels at once break the note into lines of a word each.
+
+## 43. Found 2027-01-02: `voices learn` takes the user for one of the others when they have put their own name into the note
+
+`You` replaced by hand with one's own name, and `TAPEBACK_YOUR_NAME` not set: the command looks for that
+person on the other side, hears Anna in their lines, and learns neither, "their lines are the same voice
+as another name's". 0.12.0 did the same. Owed: the microphone is louder in the user's own lines, and
+`pipeline.voices_of_recording` has both channels; or say in the refusal to set the name.
+
+## 44. To look at: a recording of more than six hours
+
+Not verified. A stereo WAV of 48 kHz can say that it holds 4 GB, which is 6.2 hours, and a side of its own
+12.4. What becomes of a longer one, recorded for a whole day or forgotten for a night, nobody has tried: how
+ffmpeg writes its length, and how much of it `wave` then reads. Both sides are read into memory too, 2.2 GB for
+each six hours.
+
+## 45. To decide: a `.env` of the folder tapeback is run in may name a program and an address
+
+ADR-014 reads `./.env` after the user's own file, so in a folder that somebody else has filled, a download or
+a cloned repository, its `.env` can name the llama-server to run (`TAPEBACK_LLM_LOCAL_SERVER`, since 0.10.0)
+and the address a summary goes to. What a folder's `session.json` names is not taken since 2027-01-02
+(ADR-010); this is the same trust by another way, released and documented, so it is the maintainer's to
+change. Proposed: of `./.env` take everything but the program, and say in a line where the address comes from
+when it is not the user's own file (`_user_env.origin` knows).
+
+## 46. Found 2027-01-02: a run over somebody else's folder that is killed leaves the sound in the sessions directory
+
+`tapeback process FOLDER` with a folder that is not tapeback's own works in `sessions/tapeback_xxxxxxxx`, since
+an hour takes 1.6 GB and `/tmp` may lie in memory. Killed with `-9`, or by the system for want of memory, it
+leaves the merged sound and the 16 kHz copies there, readable by the user alone. Nothing lists them and no
+reboot clears them. Owed: a lock on that directory while it is in use, and its removal by the next command
+that finds it unlocked.
+
+## 47. Found 2027-01-02: in a noisy microphone a copy out of the loudspeakers is hard to tell
+
+A word goes by how much of its sound is the other side's (ADR-025), and noise is nobody's. Read speech played
+into simulated rooms of 0.3 to 0.7 s, with pink noise in the microphone: with the noise 40 dB under the voice
+0 to 1 of 234 words of theirs stay under the user, at 20 dB 25 to 45, at 15 dB 72 to 89, at 10 dB 135 to 173.
+A headset has nothing to tell, and the gate silences what is under 0.13 of the other side's level; loudspeakers
+beside a laptop with its fan on have both.
+
+To measure first: how far under the voice the noise of real microphones lies. To try: the highs are raised
+before the sounds are compared, and there the noise is the louder one, so each frequency could count by how
+much of it the two channels share.

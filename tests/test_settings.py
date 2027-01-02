@@ -3,7 +3,7 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from tapeback.settings import Settings
+from tapeback.settings import Settings, SettingsRefused, get_settings
 
 
 def test_settings_from_env(monkeypatch, vault_env):
@@ -159,8 +159,65 @@ def test_live_min_chunk_gt_interval_allowed_when_live_disabled(tmp_vault):
     assert s.live is False
 
 
+def test_a_refused_value_is_not_quoted(monkeypatch):
+    """A line of somebody else's .env once put its token on the screen so. Whisper's process prints
+    the error as it is."""
+    monkeypatch.setenv("TAPEBACK_LLM_PROVIDER", "sk-not-to-be-shown")
+
+    with pytest.raises(ValidationError) as refused:
+        Settings()
+
+    assert "llm_provider" in str(refused.value)
+    assert "sk-not-to-be-shown" not in str(refused.value)
+
+
+@pytest.mark.parametrize(
+    ("word", "device"),
+    [
+        *((word, "cuda") for word in ("cuda", "CUDA", "vulkan", "gpu", "auto", "")),
+        *((word, "cpu") for word in ("cpu", " CPU ")),
+    ],
+)
+def test_the_card_goes_by_the_names_people_give_it(monkeypatch, word, device):
+    """The output says "on vulkan", and files of earlier versions have "auto"."""
+    monkeypatch.setenv("TAPEBACK_DEVICE", word)
+
+    assert get_settings().device == device
+
+
+def test_a_device_there_is_none_of_is_refused(monkeypatch):
+    """It used to mean the processor, and nothing said so."""
+    monkeypatch.setenv("TAPEBACK_DEVICE", "cuda:1")
+
+    with pytest.raises(SettingsRefused) as refused:
+        get_settings()
+
+    assert str(refused.value) == "TAPEBACK_DEVICE: Input should be 'cuda' or 'cpu'"
+
+
 def test_you_go_by_you_unless_you_set_a_name():
     assert Settings().your_name == "You"
+
+
+def test_a_name_is_kept_one_way_however_its_letters_came():
+    """An accent on its own, as in a file's name on a Mac, and a space that does not break."""
+    settings = Settings(your_name="Andre\u0301", other_name="Jose\u0301\u00a0Pe\u0301rez")
+
+    assert (settings.your_name, settings.other_name) == ("Andr\u00e9", "Jos\u00e9 P\u00e9rez")
+
+
+@pytest.mark.parametrize(
+    ("typed", "kept"),
+    [
+        ("\u200bAnn\u00ad", "Ann"),
+        ("\u2068Ann\u2069 Smith", "Ann Smith"),
+        ("\u0915\u094d\u200d\u0937", "\u0915\u094d\u200d\u0937"),
+        ("\u0646\u06cc\u200c\u06a9\u0627", "\u0646\u06cc\u200c\u06a9\u0627"),
+    ],
+    ids=["nobody sees them", "from a chat", "a joiner in Hindi", "a joiner in Persian"],
+)
+def test_a_letter_nobody_sees_makes_no_other_name(typed, kept):
+    assert Settings(other_name=typed).other_name == kept
 
 
 @pytest.mark.parametrize("name", ["Other", "Speaker 2", "Mira:", "Mi*ra", "", " Mira"])

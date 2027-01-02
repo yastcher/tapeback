@@ -1,6 +1,7 @@
 """A monitor that records nothing: warned about while recording, and said in the note."""
 
 import json
+import shutil
 import subprocess
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -15,7 +16,7 @@ from tapeback.channel import is_silent_throughout
 from tapeback.cli import cli
 from tapeback.formatter import TranscriptMeta, format_markdown
 from tapeback.models import Segment
-from tests.fixtures import create_stereo_wav_segments, mock_whisper_transcribe, requires_pyannote
+from tests.fixtures import create_stereo_wav_segments, mock_whisper_transcribe
 
 RATE = 16000
 ANALOG = "alsa_output.pci-0000_00_1f.3.analog-stereo"
@@ -252,7 +253,6 @@ def test_a_loud_second_between_silences_is_judged_on_its_own(level, silent):
 
 
 def test_a_note_whose_system_audio_was_silent_says_so_above_the_transcript():
-    """The flow test reads the same line, but runs only where pyannote is installed."""
     markdown = format_markdown(
         segments=[Segment(start=0.0, end=5.0, text="Hello?", words=None, speaker="You")],
         meta=TranscriptMeta(
@@ -260,6 +260,7 @@ def test_a_note_whose_system_audio_was_silent_says_so_above_the_transcript():
             audio_rel_path="attachments/audio/x.wav",
             duration_seconds=1800.0,
             language="en",
+            stt_model="gigaam-v4",
             monitor_silent=True,
         ),
     )
@@ -270,6 +271,7 @@ def test_a_note_whose_system_audio_was_silent_says_so_above_the_transcript():
         'time: "12:00"\n'
         'duration: "00:30:00"\n'
         "language: en\n"
+        "stt_model: gigaam-v4\n"
         'audio: "[[attachments/audio/x.wav]]"\n'
         "tags:\n"
         "  - meeting\n"
@@ -289,24 +291,27 @@ def test_a_note_whose_system_audio_was_silent_says_so_above_the_transcript():
     )
 
 
-@requires_pyannote
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg required")
+@pytest.mark.usefixtures("cpu_only")
+@pytest.mark.parametrize(
+    ("room", "skipped"),
+    [([], "Skipping diarization"), (["--diarize-mic"], "Skipping system-audio diarization")],
+    ids=["call", "room"],
+)
 def test_a_recording_whose_system_audio_is_silent_says_so_and_skips_diarization(
-    runner, tmp_path, monkeypatch, vault_env
+    runner, tmp_path, vault_env, nemotron, room, skipped
 ):
-    monkeypatch.setenv("TAPEBACK_HF_TOKEN", "hf_fake")
+    """The people at the microphone are told apart all the same, when that was asked for."""
     audio = tmp_path / "2026-03-23_14-30-00.wav"
     create_stereo_wav_segments(audio, 48000, [(1.0, 0.8, 0.0), (1.0, 0.8, 0.0)])
     model = mock_whisper_transcribe([(0.0, 2.0, "Hello, can you hear me?")])
 
-    with (
-        patch("tapeback.transcriber.WhisperModel", return_value=model),
-        patch("pyannote.audio.Pipeline") as pipeline,
-    ):
-        result = runner.invoke(cli, ["process", str(audio)])
+    with patch("tapeback._whisper.WhisperModel", return_value=model):
+        result = runner.invoke(cli, ["process", str(audio), "--no-summarize", *room])
 
     assert result.exit_code == 0, result.output
-    assert "Skipping diarization: the system audio is silent." in result.output
-    pipeline.from_pretrained.assert_not_called()
+    assert f"\n{skipped}: the system audio is silent.\n" in result.output
+    assert len(nemotron) == len(room)  # the times the speaker model was asked for
     note = (vault_env / "meetings" / "2026-03-23_14-30-00.md").read_text()
     assert (
         "> [!warning] The system audio was silent for the whole recording, so only your side "

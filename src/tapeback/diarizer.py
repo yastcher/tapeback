@@ -1,224 +1,64 @@
+"""Who said what: the engine that tells the speakers apart, and their labels on the words."""
+
 import contextlib
-import sys
 import wave
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
-from importlib.metadata import version
 from itertools import groupby
 from pathlib import Path
-from typing import Any
 
 import numpy as np
 
 from tapeback import const
-from tapeback._device import resolve_device
-from tapeback._gpu import is_cuda_error
-from tapeback._timing import ProgressReporter
+from tapeback._errors import TapebackError
 from tapeback.channel import classify_segment_by_channel, load_stereo_channels
 from tapeback.models import Diarization, DiarizationSegment, Segment, Word
 from tapeback.settings import Settings
+from tapeback.speaker_merge import own_speech, speech_share
 
-# pyannote segmentation + embedding models need ~1-1.5 GB VRAM during inference
-DIARIZATION_VRAM_MIN_MIB = 1500
-# The first pyannote.audio whose output carries the speakers' embeddings unasked.
-PYANNOTE_OUTPUT_WITH_EMBEDDINGS = 4
-# pyannote's embeddings: one row per speaker, one column per dimension.
-EMBEDDING_MATRIX_NDIM = 2
+# A label is an echo when it has fewer words of its own a second than this, for people have two
+# at least, and an echo one in eight seconds at most...
+ECHO_WORDS_PER_SECOND = 0.5
+# ...and the other channel is this many times louder while it sounds: at most 1.2 under people on
+# recorded calls, and 12 under the user's own echo.
+ECHO_LOUDNESS = 4.0
+
+# How many times louder the other channel is while these last (channel.times_louder).
+type Louder = Callable[[Sequence[DiarizationSegment | Segment | Word]], float]
 
 __all__ = [
-    "Diarizer",
+    "SpeakersUnknown",
     "assign_speakers",
     "consolidate_segments",
-    "diarization_available",
+    "drop_echo",
+    "find_speakers",
+    "likely_echoes",
     "merge_channel_segments",
 ]
 
 
-def diarization_available() -> bool:
-    """Check if pyannote-audio is installed."""
+class SpeakersUnknown(TapebackError):
+    """The engine could not run at all; the note goes on without speakers and says why."""
+
+
+def find_speakers(
+    settings: Settings, audio_path: Path, on_status: Callable[[str], None]
+) -> Diarization:
+    """The speakers of a 16 kHz mono WAV by the engine chosen, one label a person."""
     try:
-        import pyannote.audio  # noqa: F401
+        if settings.diarize_engine == "pyannote":
+            from tapeback import _pyannote
 
-        return True
-    except ImportError:
-        return False
+            return _pyannote.diarize(settings, audio_path, on_status)
+        from tapeback import _nemotron
 
-
-def _to_stderr(message: str) -> None:
-    print(message, file=sys.stderr)
-
-
-def _wav_seconds(path: Path) -> float:
-    """The recording's length, for progress lines; 0, and so no lines, if unreadable."""
-    try:
-        with wave.open(str(path), "rb") as wav:
-            return wav.getnframes() / wav.getframerate()
-    except (OSError, EOFError, wave.Error):
-        return 0.0
-
-
-class _Progress:
-    """pyannote's progress hook, reported as each step's position in the recording.
-
-    pyannote counts batches per step (segmentation, then embeddings), and a batch is a
-    stretch of the recording, so completed/total reads as how far into it the step
-    is. Lines go through the stage's status callback, throttled as Whisper's are.
-    """
-
-    def __init__(self, duration: float, report: Callable[[str], None]) -> None:
-        self._duration = duration
-        self._report = report
-        self._steps: dict[str, ProgressReporter] = {}
-
-    def __call__(
-        self,
-        step: str,
-        _artifact: object = None,
-        *,
-        file: object = None,
-        total: int | None = None,
-        completed: int | None = None,
-    ) -> None:
-        if not total or completed is None:
-            return
-        if step not in self._steps:
-            self._steps[step] = ProgressReporter(f"diarize {step}", self._duration, self._report)
-        self._steps[step].update(completed / total * self._duration)
-
-
-def _unwrap_diarization(result: Any) -> tuple[Any, Any]:
-    """The Annotation in pyannote's output, and its speakers' embeddings if it has them.
-
-    pyannote 4.x returns DiarizeOutput (.speaker_diarization, .speaker_embeddings); 3.x,
-    asked for embeddings, an (Annotation, embeddings) pair; a bare Annotation has none.
-    """
-    if isinstance(result, tuple):
-        return result
-    if hasattr(result, "itertracks"):
-        return result, None
-    return result.speaker_diarization, result.speaker_embeddings
-
-
-def _asks_for_embeddings() -> bool:
-    """pyannote 3.x returns embeddings only when asked; 4.x always does, and warns about
-    the argument."""
-    return int(version("pyannote.audio").split(".")[0]) < PYANNOTE_OUTPUT_WITH_EMBEDDINGS
-
-
-class Diarizer:
-    def __init__(self, settings: Settings, on_status: Callable[[str], None] = _to_stderr) -> None:
-        """Initialize pyannote pipeline on the device `resolve_device` picks: the CPU
-        when the GPU is thermally clamped or short of VRAM, as for Whisper.
-
-        Raises RuntimeError if hf_token is empty.
-        """
-        hf_token = settings.hf_token.get_secret_value()
-        if not hf_token:
-            raise RuntimeError(
-                "HuggingFace token required for diarization. "
-                "Set TAPEBACK_HF_TOKEN in your .env file."
-            )
-
-        from pyannote.audio import Pipeline
-
-        self._settings = settings
-        self._report = on_status
-        pipeline = Pipeline.from_pretrained(
-            const.PYANNOTE_MODEL,
-            token=hf_token,
-        )
-        if pipeline is None:
-            raise RuntimeError("Failed to load pyannote diarization pipeline")
-        self._pipeline = pipeline
-        self._run_kwargs = {"return_embeddings": True} if _asks_for_embeddings() else {}
-
-        if settings.clustering_threshold is not None:
-            params = self._pipeline.parameters(instantiated=True)
-            params["clustering"]["threshold"] = settings.clustering_threshold
-            self._pipeline.instantiate(params)
-
-        device = resolve_device(
-            settings,
-            work="diarization",
-            vram_floor_mib=DIARIZATION_VRAM_MIN_MIB,
-            report=on_status,
-        )
-        if device == "cuda":
-            try:
-                import torch
-
-                self._pipeline.to(torch.device("cuda"))
-            except RuntimeError:
-                on_status("Warning: CUDA not available for diarization, using CPU")
-                device = "cpu"
-        on_status(f"Diarization: {const.PYANNOTE_MODEL} on {device}")
-
-    def _run_pipeline(self, audio_path: Path) -> Any:
-        """Run pyannote pipeline with optional max_speakers, reporting progress."""
-        progress = _Progress(_wav_seconds(audio_path), self._report)
-        if self._settings.max_speakers is not None:
-            return self._pipeline(
-                audio_path,
-                max_speakers=self._settings.max_speakers,
-                hook=progress,
-                **self._run_kwargs,
-            )
-        return self._pipeline(audio_path, hook=progress, **self._run_kwargs)
-
-    def diarize(self, audio_path: Path) -> Diarization:
-        """Run diarization on audio file: the speakers' turns, and their voices.
-
-        Falls back to CPU if CUDA runs out of memory during inference.
-        """
-        try:
-            diarization = self._run_pipeline(audio_path)
-        except RuntimeError as exc:
-            if not is_cuda_error(exc):
-                raise
-            self._report(
-                f"Warning: CUDA out of memory during diarization, falling back to CPU: {exc}"
-            )
-            self._fallback_to_cpu()
-            diarization = self._run_pipeline(audio_path)
-
-        annotation, embeddings = _unwrap_diarization(diarization)
-
-        segments: list[DiarizationSegment] = []
-        for turn, _, speaker in annotation.itertracks(yield_label=True):
-            segments.append(
-                DiarizationSegment(
-                    speaker=speaker,
-                    start=turn.start,
-                    end=turn.end,
-                )
-            )
-
-        return Diarization(segments=segments, voices=self._voices(annotation, embeddings))
-
-    def _voices(self, annotation: Any, embeddings: Any) -> dict[str, tuple[float, ...]]:
-        """Each speaker's embedding, in the order pyannote lists its speakers; an all-zero
-        row, pyannote's stand-in for a speaker it has no centroid for, is left out."""
-        if embeddings is None:
-            return {}
-        labels = list(annotation.labels())
-        rows = np.asarray(embeddings, dtype=float)
-        if rows.ndim != EMBEDDING_MATRIX_NDIM or len(rows) != len(labels):
-            self._report(
-                f"Warning: pyannote gave {len(rows)} voice embeddings for {len(labels)} "
-                "speakers; speakers are not merged by voice."
-            )
-            return {}
-        return {
-            label: tuple(row.tolist()) for label, row in zip(labels, rows, strict=True) if row.any()
-        }
-
-    def _fallback_to_cpu(self) -> None:
-        """Move pipeline to CPU and free CUDA memory."""
-        import torch
-
-        self._pipeline.to(torch.device("cpu"))
-        if torch.cuda.is_available():
-            torch.cuda.empty_cache()
+        return _nemotron.diarize(settings, audio_path, on_status)
+    except Exception as exc:
+        # Native code, a network and model files lie under either engine, each with errors of
+        # its own, and the transcript is worth its note whatever they do.
+        why = (str(exc).strip() or type(exc).__name__).splitlines()[0]
+        # The note quotes it, and a note may go to an LLM.
+        raise SpeakersUnknown(why.replace(str(Path.home()), "~")) from exc
 
 
 def merge_channel_segments(
@@ -279,10 +119,10 @@ def _find_speaker_for_time(
     end: float,
     diarization_segments: list[DiarizationSegment],
     *,
-    nearest: bool = True,
+    nearest: bool,
 ) -> str | None:
-    """The pyannote speaker whose turn covers the most of a time range; of a word without a
-    length, the first whose turn it lies in."""
+    """The speaker whose turn covers the most of a time range; of equal ones, the first in the
+    list, and so for a word without a length the first whose turn it lies in."""
     best_speaker = None
     best_overlap = 0.0
 
@@ -307,36 +147,28 @@ def _find_speaker_for_time(
 
 
 def _resegment_by_words(
-    segment: Segment,
-    diarization_segments: list[DiarizationSegment],
-    *,
-    nearest: bool = True,
+    segment: Segment, diarization: Diarization, *, nearest: bool
 ) -> list[tuple[Segment, str | None]]:
     """Split at speaker changes, leaving unmatched mic speech in its own run."""
+    turns = diarization.segments
     if not segment.words:
-        speaker = _find_speaker_for_time(
-            segment.start, segment.end, diarization_segments, nearest=nearest
-        )
+        speaker = _find_speaker_for_time(segment.start, segment.end, turns, nearest=nearest)
         return [(segment, speaker)]
 
     runs: list[tuple[str | None, list[Word]]] = []
     for word in segment.words:
-        speaker = _find_speaker_for_time(
-            word.start, word.end, diarization_segments, nearest=nearest
-        )
+        speaker = _find_speaker_for_time(word.start, word.end, turns, nearest=nearest)
         if runs and runs[-1][0] == speaker:
             runs[-1][1].append(word)
         else:
             runs.append((speaker, [word]))
 
     result: list[tuple[Segment, str | None]] = []
-    if nearest:
-        runs = _fold_short_runs(runs)
-    else:
+    if diarization.engine == "pyannote":
         runs = [
             run
-            for unmatched, group in groupby(runs, key=lambda run: run[0] is None)
-            for run in (list(group) if unmatched else _fold_short_runs(list(group)))
+            for _, group in groupby(runs, key=lambda run: run[0] is None)
+            for run in _fold_short_runs(list(group))
         ]
     for speaker, words in runs:
         text = "".join(w.word for w in words).strip()
@@ -357,6 +189,118 @@ def _resegment_by_words(
     return result if result else [(segment, None)]
 
 
+def drop_echo(
+    segments: list[Segment],
+    diarization: Diarization,
+    louder: Louder | None,
+    on_status: Callable[[str], None],
+) -> tuple[list[Segment], Diarization]:
+    """The words and the speakers without an echo: a label with hardly a word of its own under
+    which the other channel is much louder. `louder` is None in a mono recording.
+
+    The user's own voice comes back faintly from the other side. Nemotron takes it for a
+    person, and the few words heard in it are the user's, which the microphone has already. A
+    word is not the echo's when somebody else's turn holds it too, or when it is louder than
+    the user: that is an answer given over the echo. A label without a word goes as well, and
+    nothing of the note with it: a word between two turns must not land on it. It may have been
+    a person all the same, and so leaves a doubt (`unsure`). pyannote's speakers pass as they
+    are (ADR-023).
+    """
+    if diarization.engine == "pyannote" or not segments:
+        return segments, diarization
+    turns = diarization.segments
+    held = [
+        (1 if isinstance(span, Word) else len(span.text.split()), _holders(span, turns))
+        for segment in segments
+        for span in segment.words or [segment]
+    ]
+    speaking = {speaker for _, holders in held for speaker in holders}
+    echoes: set[str] = set()
+    if louder is not None:
+        while echo := _clearest_echo(turns, held, speaking - echoes, echoes, louder):
+            speaker, seconds, own, times = echo
+            echoes.add(speaker)
+            on_status(
+                f"Left out {speaker} as an echo: {own / seconds:.2f} words a second over "
+                f"{seconds:.0f} s, and the other channel is {times:.0f} times louder meanwhile."
+            )
+        if echoes:
+            segments = _without_echo(segments, turns, echoes, louder)
+    kept = [turn for turn in turns if turn.speaker in speaking - echoes]
+    wordless = {turn.speaker for turn in turns} - speaking
+    if louder is not None:
+        wordless -= likely_echoes(turns, louder)
+    return segments, replace(diarization, segments=kept, unsure=speech_share(turns, wordless))
+
+
+def _clearest_echo(
+    turns: list[DiarizationSegment],
+    held: list[tuple[int, set[str]]],
+    speakers: set[str],
+    echoes: set[str],
+    louder: Louder,
+) -> tuple[str, float, int, float] | None:
+    """The echo that sounds alone the longest, of these speakers: who, how long, with how many
+    words of its own, and how many times louder the other channel is.
+
+    `echoes` are set aside already, and so the next is looked for: somebody who only ever spoke
+    over the user has hardly a moment of their own until the echo under it is gone.
+    """
+    left = [turn for turn in turns if turn.speaker not in echoes]
+    found = []
+    for speaker in sorted(speakers):
+        alone = _alone(left, speaker)
+        seconds = sum(turn.end - turn.start for turn in alone)
+        own = sum(words for words, holders in held if holders - echoes == {speaker})
+        if own < ECHO_WORDS_PER_SECOND * seconds and (times := louder(alone)) >= ECHO_LOUDNESS:
+            found.append((speaker, seconds, own, times))
+    return max(found, key=lambda echo: echo[1], default=None)
+
+
+def _alone(turns: list[DiarizationSegment], speaker: str) -> list[DiarizationSegment]:
+    """Where a speaker talks and nobody else does: over an echo, somebody's answer is loud."""
+    return [DiarizationSegment(speaker, start, end) for start, end in own_speech(turns, speaker)]
+
+
+def _holders(span: Word | Segment, turns: list[DiarizationSegment]) -> set[str]:
+    """Everyone who is speaking at some moment of a word, which may have no length."""
+    return {
+        turn.speaker
+        for turn in turns
+        if turn.start <= span.start < turn.end or span.start < turn.start < span.end
+    }
+
+
+def _without_echo(
+    segments: list[Segment], turns: list[DiarizationSegment], echoes: set[str], louder: Louder
+) -> list[Segment]:
+    """The segments without the echoes' words, and without those nothing is left of."""
+
+    def echoed(span: Word | Segment) -> bool:
+        holders = _holders(span, turns)
+        return bool(holders) and holders <= echoes and louder([span]) > 1
+
+    result = []
+    for segment in segments:
+        if not segment.words:
+            result += [] if echoed(segment) else [segment]
+            continue
+        words = [word for word in segment.words if not echoed(word)]
+        if len(words) == len(segment.words):
+            result.append(segment)
+        elif words:
+            text = "".join(word.word for word in words).strip()
+            result.append(replace(segment, words=words, text=text))
+    return result
+
+
+def likely_echoes(turns: list[DiarizationSegment], louder: Louder) -> set[str]:
+    """The speakers under whom the other channel is much louder. That is the user's own voice as a
+    rule, and there are no words here to tell it by: a quiet person may be among them."""
+    speakers = {turn.speaker for turn in turns}
+    return {who for who in speakers if louder(_alone(turns, who)) >= ECHO_LOUDNESS}
+
+
 def _run_seconds(words: list[Word]) -> float:
     return words[-1].end - words[0].start
 
@@ -371,6 +315,8 @@ def _fold_short_runs(
     line, it added a speaker who was not in the meeting. The words stay, with the run
     before them, or with the one after when they open the segment. A segment of short
     runs only stays whole, under the speaker of its longest run.
+
+    Nemotron's short runs are replies, and its words are left as they are (ADR-023).
     """
     if all(_run_seconds(words) < const.MIN_SEGMENT_DURATION for _, words in runs):
         speaker = max(runs, key=lambda run: _run_seconds(run[1]))[0]
@@ -393,23 +339,23 @@ def _fold_short_runs(
 
 
 def _resolve_speaker_label(
-    pyannote_speaker: str,
+    diarized_speaker: str,
     channel: str | None,
     speaker_order: list[str],
     user_speaker: str | None,
     names: Mapping[str, str],
     numbered_label: str,
 ) -> str:
-    """Pick a display label for a pyannote speaker, honouring channel override: a known
+    """Pick a display label for a diarized speaker, honouring channel override: a known
     voice's name, else "Speaker N" counted among the speakers without one."""
     if channel == "mic":
         return const.SPEAKER_YOU
-    if channel is None and user_speaker and pyannote_speaker == user_speaker:
+    if channel is None and user_speaker and diarized_speaker == user_speaker:
         return const.SPEAKER_YOU
-    if pyannote_speaker in names:
-        return names[pyannote_speaker]
+    if diarized_speaker in names:
+        return names[diarized_speaker]
     unnamed = [s for s in speaker_order if s != user_speaker and s not in names]
-    idx = unnamed.index(pyannote_speaker) + 1 if pyannote_speaker in unnamed else len(unnamed) + 1
+    idx = unnamed.index(diarized_speaker) + 1 if diarized_speaker in unnamed else len(unnamed) + 1
     return numbered_label.format(idx)
 
 
@@ -425,7 +371,7 @@ def _classify_sub_segment(
 
 
 def _label_from_channel_only(channel: str | None) -> str | None:
-    """Fallback label when pyannote couldn't assign a speaker for a sub-segment."""
+    """Fallback label when no speaker could be assigned to a sub-segment."""
     if channel == "mic":
         return const.SPEAKER_YOU
     if channel == "monitor":
@@ -435,31 +381,31 @@ def _label_from_channel_only(channel: str | None) -> str | None:
 
 def assign_speakers(
     segments: list[Segment],
-    diarization_segments: list[DiarizationSegment],
+    diarization: Diarization,
     user_speaker: str | None = None,
     stereo_wav: Path | None = None,
     names: Mapping[str, str] | None = None,
     *,
     room: bool = False,
 ) -> list[Segment]:
-    """Assign speaker labels to each Segment based on channel energy + pyannote.
+    """Assign speaker labels to each Segment based on channel energy + diarization.
 
     For segments with word timestamps, splits at diarization speaker boundaries
     so that words from different speakers become separate segments.
 
     When stereo_wav is provided, per-segment channel energy determines
     "You" (mic-dominant) vs "Others" (monitor-dominant). Ambiguous segments
-    fall back to pyannote-based assignment via user_speaker.
+    fall back to the diarized speaker and user_speaker.
 
     Speaker naming:
     - mic-dominant or user_speaker -> "You"
-    - a pyannote speaker in names -> that name (a known voice, or the one `--with` names)
+    - a diarized speaker in names -> that name (a known voice, or the one `--with` names)
     - Others -> "Speaker 1", "Speaker 2", ... (numbered by appearance order)
     - Room pass -> "Room N", or "Room" when none of the turns match
 
     Does NOT mutate input segments — creates new ones.
     """
-    if not diarization_segments:
+    if not diarization.segments:
         return (
             [replace(s, speaker=const.SPEAKER_ROOM) for s in segments] if room else list(segments)
         )
@@ -474,16 +420,14 @@ def assign_speakers(
     result: list[Segment] = []
 
     for seg in segments:
-        for sub_seg, pyannote_speaker in _resegment_by_words(
-            seg, diarization_segments, nearest=not room
-        ):
-            if pyannote_speaker and pyannote_speaker not in speaker_order:
-                speaker_order.append(pyannote_speaker)
+        for sub_seg, speaker in _resegment_by_words(seg, diarization, nearest=not room):
+            if speaker and speaker not in speaker_order:
+                speaker_order.append(speaker)
 
             channel = _classify_sub_segment(sub_seg, stereo_data)
-            if pyannote_speaker:
+            if speaker:
                 label: str | None = _resolve_speaker_label(
-                    pyannote_speaker,
+                    speaker,
                     channel,
                     speaker_order,
                     user_speaker,

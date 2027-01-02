@@ -215,11 +215,13 @@ def test_local_deb_smoke_installs_into_the_images_ci_does():
     assert qa_images is not None
     assert ci_images is not None
     assert qa_images["images"].split() == re.findall(r"- (\S+)", ci_images["images"])
+    # Ubuntu 22.04 comes first: the models are downloaded there, and nothing but our own dependency
+    # brings it the certificates for that.
     assert qa_images["images"].split() == [
-        "ubuntu:26.10",
-        "ubuntu:26.04",
-        "ubuntu:24.04",
         "ubuntu:22.04",
-        "debian:13",
+        "ubuntu:24.04",
+        "ubuntu:26.04",
+        "ubuntu:26.10",
         "debian:12",
+        "debian:13",
     ]

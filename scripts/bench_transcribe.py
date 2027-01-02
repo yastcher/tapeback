@@ -12,7 +12,7 @@ what it measures is what the tool ships.
 Usage:
 
     uv run python scripts/bench_transcribe.py --manifest my-bench.json \\
-        --models large-v3-turbo,large-v3 \\
+        --models gigaam-v4,large-v3-turbo,large-v3 \\
         --compute-types float16,int8_float16 \\
         --hotwords-modes off,on \\
         --output-dir reports/bench
@@ -28,9 +28,12 @@ import argparse
 import json
 import statistics
 import sys
+import tempfile
 import time
 from dataclasses import asdict, dataclass, field
+from itertools import product
 from pathlib import Path
+from typing import get_args
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
@@ -46,8 +49,10 @@ from tapeback._quality import (
     low_confidence_rate,
     punctuation_per_1000_words,
 )
+from tapeback._stt_models import ENGINE_MODELS
+from tapeback.audio import convert_to_mono16k
 from tapeback.formatter import WORD_LOW_CONFIDENCE
-from tapeback.settings import Settings
+from tapeback.settings import Device, Settings
 from tapeback.transcriber import Transcriber
 
 
@@ -104,9 +109,14 @@ def run_one(
     transcriber = Transcriber(settings)
     started = time.monotonic()
     try:
-        with sample_gpu(gpu_line.append, enabled=settings.device == "cuda"):
+        with (
+            tempfile.TemporaryDirectory(prefix="bench_") as folder,
+            sample_gpu(gpu_line.append, enabled=settings.device == "cuda"),
+        ):
+            sound = convert_to_mono16k(audio, Path(folder))  # as `tapeback process` does
+            started = time.monotonic()
             segments, info = transcriber.transcribe(
-                audio, stage=audio.stem, on_status=captured.append
+                sound, stage=audio.stem, on_status=captured.append
             )
     except Exception as exc:
         return Result(
@@ -223,7 +233,9 @@ class GridSettings(Settings):
         return (init_settings,)
 
 
-def grid_settings(model: str, compute: str, device: str, language: str, hotwords: str) -> Settings:
+def grid_settings(
+    model: str, compute: str, device: Device, language: str, hotwords: str
+) -> Settings:
     """The settings of one grid point. No resume cache: a repeated grid would time a
     cache hit, and the first run would write into the developer's cache."""
     return GridSettings(
@@ -237,14 +249,26 @@ def grid_settings(model: str, compute: str, device: str, language: str, hotwords
     )
 
 
+def grid(models: list[str], computes: list[str], modes: list[str]) -> list[tuple[str, str, str]]:
+    """Every (model, compute type, hotwords mode) to measure. The last two are Whisper's: another
+    model is measured once."""
+    points: list[tuple[str, str, str]] = []
+    for model in models:
+        if model in ENGINE_MODELS:
+            points.append((model, "auto", "off"))
+        else:
+            points += product([model], computes, modes)
+    return points
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--manifest", type=Path, required=True)
-    parser.add_argument("--models", default="large-v3-turbo")
+    parser.add_argument("--models", default="gigaam-v4,parakeet-ultra,large-v3-turbo")
     parser.add_argument("--compute-types", default="float16")
     parser.add_argument("--hotwords-modes", default="off")
     parser.add_argument("--hotwords", default="", help="glossary used when mode is 'on'")
-    parser.add_argument("--device", default="cuda")
+    parser.add_argument("--device", default="cuda", choices=get_args(Device.__value__))
     parser.add_argument("--language", default="ru")
     parser.add_argument("--output-dir", type=Path, default=Path("reports/bench"))
     parser.add_argument(
@@ -271,50 +295,41 @@ def main() -> int:
     args = parser.parse_args()
 
     entries = _load_manifest(args.manifest)
-    models = args.models.split(",")
-    computes = args.compute_types.split(",")
-    modes = args.hotwords_modes.split(",")
+    points = grid(
+        args.models.split(","), args.compute_types.split(","), args.hotwords_modes.split(",")
+    )
 
     results: list[Result] = []
-    total = len(entries) * len(models) * len(computes) * len(modes)
-    index = 0
+    total = len(entries) * len(points)
 
-    for model in models:
-        for compute in computes:
-            for mode in modes:
-                for entry in entries:
-                    index += 1
-                    audio = Path(entry["path"]).expanduser()
-                    label = f"[{index}/{total}] {model}/{compute} hotwords={mode} {audio.name}"
-                    print(label, flush=True)
-                    if not audio.exists():
-                        print(f"  skipped: {audio} not found", flush=True)
-                        continue
-                    if args.clamp_timeout:
-                        wait_for_clamp_release(
-                            args.clamp_timeout,
-                            report=lambda m: print(f"  {m}", flush=True),
-                        )
-                    settings = grid_settings(
-                        model=model,
-                        compute=compute,
-                        device=args.device,
-                        language=args.language,
-                        hotwords=args.hotwords if mode == "on" else "",
-                    )
-                    result = run_one(audio, entry.get("terms", []), settings, hotwords_mode=mode)
-                    results.append(result)
-                    print(
-                        f"  {result.elapsed_seconds:.1f}s RTF={result.rtf:.2f}x "
-                        f"hallu={result.hallucination_markers} "
-                        f"terms={result.terms_found}/{result.terms_expected}"
-                        + (f" ERROR {result.error}" if result.error else ""),
-                        flush=True,
-                    )
-                    if result.gpu:
-                        print(f"  {result.gpu}", flush=True)
-                    if args.pause_seconds and index < total:
-                        time.sleep(args.pause_seconds)
+    for index, ((model, compute, mode), entry) in enumerate(product(points, entries), 1):
+        audio = Path(entry["path"]).expanduser()
+        print(f"[{index}/{total}] {model}/{compute} hotwords={mode} {audio.name}", flush=True)
+        if not audio.exists():
+            print(f"  skipped: {audio} not found", flush=True)
+            continue
+        if args.clamp_timeout:
+            wait_for_clamp_release(args.clamp_timeout, report=lambda m: print(f"  {m}", flush=True))
+        settings = grid_settings(
+            model=model,
+            compute=compute,
+            device=args.device,
+            language=args.language,
+            hotwords=args.hotwords if mode == "on" else "",
+        )
+        result = run_one(audio, entry.get("terms", []), settings, hotwords_mode=mode)
+        results.append(result)
+        print(
+            f"  {result.elapsed_seconds:.1f}s RTF={result.rtf:.2f}x "
+            f"hallu={result.hallucination_markers} "
+            f"terms={result.terms_found}/{result.terms_expected}"
+            + (f" ERROR {result.error}" if result.error else ""),
+            flush=True,
+        )
+        if result.gpu:
+            print(f"  {result.gpu}", flush=True)
+        if args.pause_seconds and index < total:
+            time.sleep(args.pause_seconds)
 
     if not results:
         print("No runs completed — check the manifest paths.", file=sys.stderr)

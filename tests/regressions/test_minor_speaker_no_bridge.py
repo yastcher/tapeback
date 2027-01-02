@@ -23,7 +23,7 @@ def test_a_fragment_close_to_two_speakers_joins_neither_and_bridges_nothing():
         DiarizationSegment(speaker="SPEAKER_02", start=100.0, end=101.0),
     ]
 
-    merged = merge_speakers_by_voice(Diarization(segments=segments, voices=voices))
+    merged = merge_speakers_by_voice(Diarization(segments, voices, "pyannote"))
 
     assert [(segment.speaker, segment.start) for segment in merged] == [
         ("SPEAKER_00", 0.0),

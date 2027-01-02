@@ -69,7 +69,25 @@ others in 0.4% of tries, and six seconds of a person's speech came that near to 
 95%. `voices learn` does not take a voice under that 0.5 either: with two people of one name in a
 profile both went by it. For the same reason a note that writes one name two ways, Ann and ann, is
 refused before it is diarized. Beside a second voice nobody takes the name, nor when the merge
-of ADR-020 was not sure of a twentieth of the speech there. The one who says more was tried first,
-and between two who say about as much a pause or a phrase the note leaves out put the name on the
-wrong person.
+of ADR-020, with pyannote, was not sure of a twentieth of the speech there. The one who says more
+was tried first, and between two who say about as much a pause or a phrase the note leaves out put
+the name on the wrong person.
 The live note's monitor side goes by it too. It teaches no profile. See `tests/test_other_name.py`.
+
+**Now (2027-01-02).** `voices learn` looks for the voices by the labels of the note as it stands,
+and puts the names in after that
+([spec](../spec/2027-01-02-whose-voice-a-name-is.md)). It used to do it the other way round: a known
+person renamed was left in two profiles, which named nobody from then on, and two names swapped
+became one. What a profile loses depends on what the person could see. They typed Anya for Anna, whose
+voice it is: the samples like it go to Anya. They typed Boris for Speaker 1, and the voice is known as
+Anna: nothing is learned, for a mixed-up number would make Anna Boris in every later note, where the
+same mistake in one note can be seen. The typed name always winning was the simplest rule, and it does
+just that. Refusing always, with `voices forget` as the way out, throws away what was learned; and of a
+profile with one stray sample in it, which once named a stranger, only that sample has to go. See
+`tests/test_voices_renamed.py`, `tests/test_voice_lessons.py`.
+
+**Now (2026-12-26).** The file names the voice model, WeSpeaker's ResNet34, instead of
+pyannote's pipeline, which runs the same one: older files are read as they are, and a voice
+learned with either engine is known to the other. `voices learn` takes 15 seconds of the
+person's own speech with nobody else talking: a sample made of scraps had given a stranger a
+known person's name (ADR-023).

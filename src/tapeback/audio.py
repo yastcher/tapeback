@@ -1,6 +1,7 @@
+import contextlib
 import os
+import re
 import shutil
-import subprocess
 import wave
 from collections.abc import Callable
 from math import ceil
@@ -9,6 +10,9 @@ from pathlib import Path
 import numpy as np
 
 from tapeback import const
+from tapeback._errors import TapebackError
+from tapeback._isolated import run_program
+from tapeback._stt_caps import Given
 from tapeback.channel import (
     _rms_for_range,
     _user_speaks,
@@ -20,13 +24,31 @@ from tapeback.channel import (
 )
 from tapeback.models import Segment
 
-_MAX_MERGE_ERROR_CHARS = 500
+_MAX_ERROR_CHARS = 500
+# A WAV says what it holds at its beginning; some programs put their own notes before that.
+_WAV_HEAD_BYTES = 4096
+# Whose complaint it is, and an address in memory: `[in#0 @ 0x55dfaf4abd80] `.
+_FFMPEG_PART = re.compile(r"^\[[^\]]* @ 0x[0-9a-f]+\] ")
 
 
-def _check_ffmpeg() -> None:
-    """Raise RuntimeError if ffmpeg is not found."""
+def _ffmpeg(doing: str, args: list[str], files: dict[Path, str]) -> None:
+    """Run it. A failure is told by its first line, with its command left out and the files called
+    what `files` calls them: the run log keeps the error and may be shared."""
     if not shutil.which("ffmpeg"):
-        raise RuntimeError("ffmpeg not found. Install: sudo apt install ffmpeg")
+        raise TapebackError("ffmpeg not found. Install: sudo apt install ffmpeg")
+    done = run_program(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", *args])
+    if done.returncode:
+        stderr = done.stderr
+        for path, called in files.items():
+            stderr = stderr.replace(os.fsencode(path.absolute()), called.encode())
+            stderr = stderr.replace(os.fsencode(path), called.encode())
+        first = next((line for line in stderr.splitlines() if line.strip()), b"")
+        printable = "".join(
+            ch if ch.isprintable() else " " for ch in first.decode(errors="replace")
+        )
+        why = _FFMPEG_PART.sub("", " ".join(printable.split()))[:_MAX_ERROR_CHARS].rstrip()
+        message = f"ffmpeg failed to {doing} (exit {done.returncode})"
+        raise TapebackError(f"{message}: {why}" if why else message)
 
 
 def merge_channels(monitor_wav: Path, mic_wav: Path, output_dir: Path, frames: int) -> Path:
@@ -39,45 +61,28 @@ def merge_channels(monitor_wav: Path, mic_wav: Path, output_dir: Path, frames: i
 
     Returns the stereo WAV path.
     """
-    _check_ffmpeg()
     output_dir.mkdir(parents=True, exist_ok=True)
     stereo_path = output_dir / const.FILE_STEREO
-    merge_cmd = [
-        "ffmpeg",
-        "-hide_banner",
-        "-loglevel",
-        "error",
-        "-y",
-        "-i",
-        str(mic_wav),
-        "-i",
-        str(monitor_wav),
-        "-filter_complex",
-        f"[0:a]apad=whole_len={frames}[mic];[1:a]apad=whole_len={frames}[monitor];"
-        "[mic][monitor]amerge=inputs=2[stereo]",
-        "-map",
-        "[stereo]",
-        str(stereo_path),
-    ]
-    try:
-        subprocess.run(merge_cmd, capture_output=True, check=True)
-    except subprocess.CalledProcessError as exc:
-        # The run log is shareable. Keep one error line, not ffmpeg's command or metadata.
-        stderr = exc.stderr or b""
-        for path, label in (
-            (mic_wav, b"microphone input"),
-            (monitor_wav, b"system audio input"),
-            (stereo_path, b"stereo output"),
-        ):
-            stderr = stderr.replace(os.fsencode(path.absolute()), label)
-            stderr = stderr.replace(os.fsencode(path), label)
-        first = next((line for line in stderr.splitlines() if line.strip()), b"")
-        printable = "".join(
-            ch if ch.isprintable() else " " for ch in first.decode(errors="replace")
-        )
-        detail = " ".join(printable.split())[:_MAX_MERGE_ERROR_CHARS].rstrip()
-        message = f"ffmpeg failed to merge audio (exit {exc.returncode})"
-        raise RuntimeError(f"{message}: {detail}" if detail else message) from None
+    _ffmpeg(
+        "merge audio",
+        [
+            "-i",
+            str(mic_wav),
+            "-i",
+            str(monitor_wav),
+            "-filter_complex",
+            f"[0:a]apad=whole_len={frames}[mic];[1:a]apad=whole_len={frames}[monitor];"
+            "[mic][monitor]amerge=inputs=2[stereo]",
+            "-map",
+            "[stereo]",
+            str(stereo_path),
+        ],
+        {
+            mic_wav: "microphone input",
+            monitor_wav: "system audio input",
+            stereo_path: "stereo output",
+        },
+    )
     return stereo_path
 
 
@@ -96,16 +101,12 @@ def split_channels_16k(stereo_wav: Path, output_dir: Path) -> tuple[Path, Path]:
 
     Returns (mic_16k_path, monitor_16k_path).
     """
-    _check_ffmpeg()
-
     output_dir.mkdir(parents=True, exist_ok=True)
     mic_16k_path = output_dir / const.FILE_MIC_16K
     monitor_16k_path = output_dir / const.FILE_MONITOR_16K
-
-    subprocess.run(
+    _ffmpeg(
+        "split the channels",
         [
-            "ffmpeg",
-            "-y",
             "-i",
             str(stereo_wav),
             "-filter_complex",
@@ -119,17 +120,53 @@ def split_channels_16k(stereo_wav: Path, output_dir: Path) -> tuple[Path, Path]:
             "[mon]",
             str(monitor_16k_path),
         ],
-        capture_output=True,
-        check=True,
+        {
+            stereo_wav: "stereo input",
+            mic_16k_path: "microphone output",
+            monitor_16k_path: "system audio output",
+        },
     )
 
     return mic_16k_path, monitor_16k_path
 
 
 def get_channel_count(audio_path: Path) -> int:
-    """Return the number of channels in a WAV file."""
-    with wave.open(str(audio_path), "rb") as wf:
-        return wf.getnchannels()
+    """Return the number of channels in a WAV file. Raises ValueError for any other file."""
+    return int.from_bytes(_wav_format(audio_path)[2:4], "little")
+
+
+def seconds_of(audio_path: Path) -> float | None:
+    """How long a WAV file is, by its size; None for any other file."""
+    try:
+        bytes_per_second = int.from_bytes(_wav_format(audio_path)[8:12], "little")
+    except ValueError:
+        return None
+    return audio_path.stat().st_size / bytes_per_second if bytes_per_second else None
+
+
+def _wav_format(audio_path: Path) -> bytes:
+    """What a WAV file says of its sound, one of numbers with a fraction too, which the wave module
+    does not open."""
+    with audio_path.open("rb") as file:
+        head = file.read(_WAV_HEAD_BYTES)
+    about = head.find(b"fmt ")
+    if head[:4] != b"RIFF" or about < 0:
+        raise ValueError(f"{audio_path.name} is not a WAV file")
+    return head[about + 8 :]
+
+
+def in_16_bits(stereo_wav: Path, folder: Path) -> Path:
+    """The file, or a copy of it: recorders and sound editors save 24 bits a sample and 32 too."""
+    with contextlib.suppress(wave.Error), wave.open(str(stereo_wav), "rb") as wf:
+        if wf.getsampwidth() == const.BYTES_PER_SAMPLE:
+            return stereo_wav
+    copy = folder / const.FILE_STEREO
+    _ffmpeg(
+        f"convert {stereo_wav.name}",
+        ["-i", str(stereo_wav), "-c:a", "pcm_s16le", str(copy)],
+        {stereo_wav: stereo_wav.name, copy: "stereo output"},
+    )
+    return copy
 
 
 def convert_to_mono16k(input_file: Path, output_dir: Path) -> Path:
@@ -137,30 +174,14 @@ def convert_to_mono16k(input_file: Path, output_dir: Path) -> Path:
 
     Used by `tapeback process` for pre-recorded files.
     """
-    _check_ffmpeg()
-
-    if not input_file.exists():
-        raise RuntimeError(f"File not found: {input_file}")
     if input_file.stat().st_size == 0:
-        raise RuntimeError("No audio recorded. Check your audio devices.")
-
+        raise TapebackError(f"{input_file.name} is empty.")
     output_dir.mkdir(parents=True, exist_ok=True)
     output_path = output_dir / const.FILE_MONO_16K
-
-    subprocess.run(
-        [
-            "ffmpeg",
-            "-y",
-            "-i",
-            str(input_file),
-            "-ac",
-            "1",
-            "-ar",
-            str(const.SAMPLE_RATE_16K),
-            str(output_path),
-        ],
-        capture_output=True,
-        check=True,
+    _ffmpeg(
+        f"convert {input_file.name}",
+        ["-i", str(input_file), "-ac", "1", "-ar", str(const.SAMPLE_RATE_16K), str(output_path)],
+        {input_file: input_file.name, output_path: "mono output"},
     )
 
     return output_path
@@ -171,19 +192,23 @@ def gate_wav_inactive(
     target_raw: np.ndarray,
     other_raw: np.ndarray,
     raw_sr: int,
+    *,
+    given: Given = "sound",
 ) -> None:
     """Silence the listening regions of a 16 kHz mono WAV in place.
 
     Reads the WAV, zeroes windows where the speaker is inactive (see
     channel.gate_inactive_regions), and writes it back — so Whisper never sees the
-    mic channel's pauses and can't hallucinate loops on them.
+    mic channel's pauses and can't hallucinate loops on them. From a model given speech
+    alone it keeps only the other side, heard out of the loudspeakers.
     """
     with wave.open(str(wav_path), "rb") as wf:
         sample_rate = wf.getframerate()
         frames = wf.readframes(wf.getnframes())
 
     samples = np.frombuffer(frames, dtype=np.int16).astype(np.float32)
-    gated = gate_inactive_regions(samples, target_raw, other_raw, raw_sr)
+    bars = (0.0, const.LEAK_MONITOR_FACTOR) if given == "speech" else ()
+    gated = gate_inactive_regions(samples, target_raw, other_raw, raw_sr, *bars)
 
     with wave.open(str(wav_path), "wb") as wf:
         wf.setnchannels(1)
@@ -297,10 +322,13 @@ def filter_mic_channel(
     rate: int,
     pause_threshold: float,
     *,
-    upload_spans: bool,
+    given: Given,
 ) -> list[Segment]:
-    """Check the mic against the monitor. Only timed words can be cut at a pause."""
-    if upload_spans:
+    """Check the mic against the monitor. Only timed words can be cut at a pause. A model given
+    speech alone has cut it there itself, and has made nothing up over silence."""
+    if given == "speech":
+        return segments
+    if given == "uploads":
         return _keep_active_uploads(segments, lambda a, b: _user_speaks(a, b, mic, monitor, rate))
     split = split_on_silence(segments, mic, rate, pause_threshold, monitor_samples=monitor)
     return filter_mic_segments(split, mic, monitor, rate, pause_threshold)
@@ -313,22 +341,25 @@ def filter_monitor_segments(
     normalized: Path,
     report: Callable[[str], None],
     *,
-    upload_spans: bool = False,
+    given: Given = "sound",
 ) -> tuple[list[Segment], bool]:
-    """Filter the remote side and say whether the audio was missing throughout."""
+    """Filter the remote side and say whether the audio was missing throughout. Text that rests
+    on speech alone is kept whole: by the level a quiet call loses one word in seven."""
     speech = _QuietSpeech(
         normalized,
         len(raw) * _RATE // raw_rate,
         report,
-        min_speech_ms=_UPLOAD_MIN_SPEECH_MS if upload_spans else 0,
+        min_speech_ms=_UPLOAD_MIN_SPEECH_MS if given == "uploads" else 0,
     )
-    if upload_spans:
+    if given == "uploads":
 
         def active(start: float, end: float) -> bool:
             rms = _rms_for_range(start, end, raw, raw_rate)
             return rms >= const.SILENCE_RMS_THRESHOLD or speech.confirm(start, end, rms)
 
         kept = _keep_active_uploads(segments, active)
+    elif given == "speech":
+        kept = segments
     else:
         kept = filter_silent_segments(segments, raw, raw_rate, confirm_quiet=speech.confirm)
     missing = not kept and is_silent_throughout(raw, raw_rate)

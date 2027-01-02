@@ -17,7 +17,7 @@ import time
 from pathlib import Path
 from shutil import which
 from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import numpy as np
 import pytest
@@ -131,7 +131,7 @@ def test_a_ctrl_c_that_ends_the_recorders_first_still_gives_the_note(
         monitor_segments=[(2.0, 4.0, "Thanks, see you Friday.")],
     )
 
-    with patch("tapeback.transcriber.WhisperModel", return_value=model):
+    with patch("tapeback._whisper.WhisperModel", return_value=model):
         result = runner.invoke(cli, START)
 
     assert result.exit_code == 0, result.output + repr(result.exception)
@@ -190,7 +190,7 @@ def test_the_silence_warning_reads_the_take_a_restarted_monitor_recorder_writes(
     model = mock_whisper_by_channel(mic_segments=[(0.0, 2.0, "Hello?")], monitor_segments=[])
 
     with (
-        patch("tapeback.transcriber.WhisperModel", return_value=model),
+        patch("tapeback._whisper.WhisperModel", return_value=model),
         # No pactl to ask which output is recorded: the warning names none.
         patch("shutil.which", lambda name: None if name == "pactl" else which(name)),
     ):
@@ -270,7 +270,7 @@ def test_a_stop_from_another_terminal_while_a_recorder_is_down_gives_one_note(
         monitor_segments=[(2.0, 4.0, "Thanks, see you Friday.")],
     )
 
-    with patch("tapeback.transcriber.WhisperModel", return_value=model):
+    with patch("tapeback._whisper.WhisperModel", return_value=model):
         result = runner.invoke(cli, START)
         # Inside the patch: start returns once the stop has claimed the session, while
         # the stop is still processing with the fake model.
@@ -294,7 +294,7 @@ def _says_it_is_too_short(result) -> None:
     assert result.exit_code == 1
     assert isinstance(result.exception, SystemExit)
     assert result.output.splitlines()[-1] == (
-        "Less than a second of sound was recorded: nothing to transcribe. "
+        "Error: Less than a second of sound was recorded: nothing to transcribe. "
         f"Its audio stays in {session}."
     )
     assert sorted(p.name for p in session.iterdir() if p.suffix == ".wav") == [
@@ -327,16 +327,25 @@ def test_a_stop_within_the_first_second_says_so_too(runner, fake_audio, recordin
     _says_it_is_too_short(result)
 
 
-def test_a_stop_whose_processing_fails_says_where_the_audio_stays(runner, recording_started):
-    recording_started(SESSION)
-    model = MagicMock()
-    model.transcribe.side_effect = RuntimeError("decoder exploded")
+def test_a_vault_that_cannot_be_written_costs_no_note(runner, vault_env, recording_started):
+    """A disk that is not mounted, or a full one: the command waits for it in the last line."""
+    recording_started(SESSION, diarize=False, summarize=False)
+    (vault_env / "attachments").touch()  # a file where the folder should be
 
-    with patch("tapeback.transcriber.WhisperModel", return_value=model):
-        result = runner.invoke(cli, ["stop"])
+    result = runner.invoke(cli, ["stop"])
 
-    assert result.exit_code == 1
-    assert isinstance(result.exception, SystemExit)
-    assert result.output.splitlines()[-1] == (
-        f"Processing failed: decoder exploded. Its audio stays in {_sessions_root() / SESSION}."
-    )
+    session = _sessions_root() / SESSION
+    said = result.output.splitlines()[-1]
+    assert said.startswith("Error: Processing failed: [Errno 20] Not a directory: ")
+    assert said.endswith(f"To make its note, run `tapeback process {session}`.")
+
+    (vault_env / "attachments").unlink()
+    heard = mock_whisper_by_channel([(0.0, 2.0, "I will send it.")], [(2.0, 4.0, "Thanks.")])
+    with patch("tapeback._whisper.WhisperModel", return_value=heard):
+        result = runner.invoke(cli, ["process", str(session)])
+
+    assert result.exit_code == 0, result.output
+    note = (vault_env / "meetings" / f"{SESSION}.md").read_text()
+    assert f'audio: "[[attachments/audio/{SESSION}.wav]]"' in note
+    assert "**You:** I will send it." in note
+    assert "**Other:** Thanks." in note

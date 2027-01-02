@@ -6,7 +6,8 @@ section: sound
 priority: optional
 maintainer: "Yast <yastcher@gmail.com>"
 description: |
-  CUDA 12 cuBLAS/cuDNN runtime for GPU-accelerated transcription in tapeback.
+  CUDA 12 cuBLAS/cuDNN runtime for Whisper on the GPU in tapeback. The other
+  speech models and the diarizer use the GPU through Vulkan and do not need it.
   Meta-package: the CUDA 12 wheels (~700 MB) are pulled in by the post-install
   hook into /opt/tapeback/'s virtualenv. faster-whisper's ctranslate2 needs
   libcublas.so.12 / libcudnn.so.9, which are absent on CUDA 13 systems.

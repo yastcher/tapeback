@@ -13,6 +13,7 @@ from unittest.mock import patch
 
 import pytest
 
+from tapeback import _session
 from tapeback.cli import cli
 from tapeback.recorder import Recorder
 from tests.fake_openai import reply, stt_endpoint
@@ -35,15 +36,19 @@ def an_endpoint_here(monkeypatch, llm_endpoint):
     return llm_endpoint
 
 
-@pytest.fixture
-def stop(runner, vault_env, monkeypatch):
-    """`tapeback stop` in another terminal; returns what it said."""
+@pytest.fixture(params=["the stop", "a later command"])
+def stop(request, runner, vault_env, monkeypatch):
+    """`tapeback stop` in another terminal, or `tapeback process` there after a stop that made no
+    note; returns what it said."""
     monkeypatch.setenv("TAPEBACK_DIARIZE", "false")
     heard = mock_whisper_by_channel([(0.0, 2.0, SAID)], [(2.0, 4.0, "The offer is ready.")])
 
     def run() -> str:
-        with patch("tapeback.transcriber.WhisperModel", return_value=heard):
-            result = runner.invoke(cli, ["stop"])
+        command = ["stop"]
+        if request.param == "a later command":
+            command = ["process", str(_session.directory(Recorder().stop()))]
+        with patch("tapeback._whisper.WhisperModel", return_value=heard):
+            result = runner.invoke(cli, command)
         assert result.exit_code == 0, result.output + repr(result.exception)
         assert SAID in (vault_env / "meetings" / f"{SESSION}.md").read_text()
         return result.stderr
@@ -93,6 +98,84 @@ def test_a_meeting_for_the_model_on_this_machine_stays_on_it(
     assert told in said.splitlines()
     (run,) = (Path(os.environ["XDG_DATA_HOME"]) / "tapeback" / "runs").iterdir()
     assert told in json.loads(run.read_text())["events"]
+
+
+@pytest.mark.parametrize(
+    ("told", "settings"),
+    [({}, ""), ({"mask_pii": True}, ", with the settings the recording started with")],
+    ids=["nothing", "masking"],
+)
+def test_the_command_in_the_note_makes_no_summary_by_other_settings(  # noqa: PLR0913 -- fixtures
+    recording_started, an_endpoint_here, stop, vault_env, monkeypatch, told, settings
+):
+    """Run with the stop's, it would send what the start held back."""
+    monkeypatch.setenv("TAPEBACK_DIARIZE", "true")
+    monkeypatch.setenv("TAPEBACK_DIARIZE_ENGINE", "pyannote")  # which lacks its token here
+    recording_started(SESSION, **told)
+
+    stop()
+
+    note = (vault_env / "meetings" / f"{SESSION}.md").read_text()
+    assert (
+        f"{SESSION}.wav --model large-v3-turbo --no-summarize` in the vault{settings}. Its summary "
+        "is for `tapeback summarize`, where your settings for that hold.\n\n---\n"
+    ) in note
+    (request,) = an_endpoint_here.requests
+    assert b"To try again" not in request.body
+
+
+@pytest.mark.parametrize(
+    ("here", "there", "holds"),
+    [
+        ("", {}, True),
+        ("TAPEBACK_LLM_TIMEOUT=60\n", {}, True),
+        ("TAPEBACK_MASK_TERMS=offer\n", {}, False),
+        ("TAPEBACK_LLM_BASE_URL={url}\n", {}, False),
+        ("", {"mask_terms": "offer"}, False),
+        ("TAPEBACK_YOUR_NAME=Zoltan\n", {}, False),
+    ],
+    ids=[
+        "nothing",
+        "what matters to nobody",
+        "a word to mask",
+        "the address",
+        "a word there",
+        "my name, which is masked",
+    ],
+)
+def test_the_command_in_the_note_counts_on_the_user_s_own_file_alone(  # noqa: PLR0913 -- fixtures
+    runner,
+    vault_env,
+    real_env_files,
+    recording_started,
+    monkeypatch,
+    llm_endpoint,
+    here,
+    there,
+    holds,
+):
+    """It is run in the vault, where the .env of this folder is not read, nor that of the folder
+    the recording started in."""
+    user_config, this_folder = real_env_files
+    address = "https://another.example/v1" if "{url}" in here else llm_endpoint.url
+    user_config.write_text(
+        "TAPEBACK_LLM_PROVIDER=openai_compatible\nTAPEBACK_LLM_MODEL=qwen\n"
+        f"TAPEBACK_LLM_BASE_URL={address}\nTAPEBACK_MASK_PII=true\n"
+    )
+    (this_folder / ".env").write_text(here.format(url=llm_endpoint.url))
+    monkeypatch.setenv("TAPEBACK_DIARIZE_ENGINE", "pyannote")  # which lacks its token here
+    recording_started(SESSION, **there)
+    heard = mock_whisper_by_channel([(0.0, 2.0, SAID)], [(2.0, 4.0, "The offer is ready.")])
+
+    with patch("tapeback._whisper.WhisperModel", return_value=heard):
+        result = runner.invoke(cli, ["stop"])
+
+    assert result.exit_code == 0, result.output + repr(result.exception)
+    assert len(llm_endpoint.requests) == 1
+    note = (vault_env / "meetings" / f"{SESSION}.md").read_text()
+    command = f"{SESSION}.wav --model large-v3-turbo"
+    whole, without = f"{command}` in the vault", f"{command} --no-summarize` in the vault"
+    assert (whole in note, without in note) == (holds, not holds)
 
 
 def test_a_stop_set_to_a_server_on_this_machine_keeps_the_meeting_on_it(
@@ -170,8 +253,9 @@ def test_the_sound_of_a_meeting_transcribed_here_is_not_uploaded(
     assert "Remote STT enabled" not in said
 
 
+@pytest.mark.parametrize("later", [False, True], ids=["the stop", "a later command"])
 def test_speech_for_openai_still_finds_the_key_the_stop_gives_as_the_llm_s(
-    recording_started, runner, vault_env, monkeypatch
+    recording_started, runner, vault_env, monkeypatch, later
 ):
     """TAPEBACK_LLM_API_KEY serves for both. Here the summary was to be made on this machine."""
     monkeypatch.setenv("TAPEBACK_DIARIZE", "false")
@@ -181,9 +265,12 @@ def test_speech_for_openai_still_finds_the_key_the_stop_gives_as_the_llm_s(
         recording_started(SESSION, stt_backend="openai", **here)
         monkeypatch.setenv("TAPEBACK_LLM_PROVIDER", "openai")
         monkeypatch.setenv("TAPEBACK_LLM_API_KEY", "sk-of-the-stop")
-        result = runner.invoke(cli, ["stop"])
+        kept = str(_session.directory(Recorder().stop())) if later else None
+        result = runner.invoke(cli, ["process", kept] if kept else ["stop"])
 
     assert result.exit_code == 0, result.output + repr(result.exception)
+    notice = "Remote STT enabled: meeting audio will be uploaded to openai."
+    assert notice in result.output.splitlines()
     assert len(uploads) == 2
 
 

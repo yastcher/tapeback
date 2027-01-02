@@ -63,7 +63,7 @@ def test_the_next_recording_goes_on_and_is_shown(tray_app, behind, monkeypatch, 
     """In every order there is."""
     tray_app._recorder = Recorder()
     answers = MagicMock(side_effect=[RuntimeError("Connection refused"), ("monitor", "mic")])
-    monkeypatch.setattr("tapeback.tray.detect_devices", answers)
+    monkeypatch.setattr("tapeback.recorder.detect_devices", answers)
     monkeypatch.setattr("tapeback.tray.stop_and_process", lambda mine, *_, **__: mine.stop())
     tray_app._on_start()
     tray_app._on_stop()

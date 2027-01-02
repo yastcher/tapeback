@@ -23,32 +23,22 @@ import hashlib
 import json
 import os
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
+from tapeback._stt_models import WHISPER_SETTINGS
 from tapeback.models import Segment, Word
 from tapeback.settings import Settings
 
-# Settings that change what Whisper / remote STT produces. A cached channel is only
-# reusable when every one of these matches, so adding a knob that affects output
-# means adding it here.
+# Settings that change what a speech model produces. A cached channel is only reusable when
+# every one of these matches, so adding a knob that affects output means adding it here.
 OUTPUT_AFFECTING_SETTINGS = (
     "stt_backend",
     "stt_model",
     "device",
-    "compute_type",
     "language",
-    "beam_size",
-    "temperature",
-    "batch_size",
-    "hotwords",
-    "vad_filter",
-    "chunk_length",
-    "condition_on_previous_text",
-    "no_speech_threshold",
-    "language_detection_segments",
-    "multilingual",
-    "hallucination_silence_threshold",
+    *WHISPER_SETTINGS,
 )
 
 # Keep the directory bounded; remote chunk resume creates more entries than
@@ -75,18 +65,26 @@ class ResumeKey:
 
 
 def resume_key(audio_path: Path, settings: Settings, stage: str) -> ResumeKey | None:
-    """Fingerprint the inputs. None when the audio cannot be described.
+    """Fingerprint the inputs. None when the audio cannot be read.
 
-    Identity is path + size + mtime rather than a content hash: hashing a 400 MB WAV
-    on every run would cost more than it saves, and these files are written once.
+    A recording is known by its sound. Every run writes its 16 kHz copy anew into a folder of
+    its own, so a key made of the file's path and time matched no run but its own.
     """
     try:
-        stat = audio_path.stat()
+        sound = _digest(audio_path, audio_path.stat().st_mtime_ns)
     except OSError:
         return None
-    parts = [str(audio_path.resolve()), str(stat.st_size), str(stat.st_mtime_ns), stage]
+    parts = [sound, stage]
     parts += [f"{name}={getattr(settings, name)!r}" for name in OUTPUT_AFFECTING_SETTINGS]
     return ResumeKey(hashlib.sha256("\x00".join(parts).encode()).hexdigest()[:32])
+
+
+@lru_cache(maxsize=4)
+def _digest(path: Path, _mtime_ns: int) -> str:
+    """The file's checksum, read once while it stays as it is: a cloud upload asks for the key
+    of every chunk."""
+    with path.open("rb") as file:
+        return hashlib.file_digest(file, "sha256").hexdigest()
 
 
 def chunk_resume_key(
@@ -174,7 +172,10 @@ def store(
     """
     try:
         directory.mkdir(parents=True, exist_ok=True)
+        if directory == default_resume_dir():
+            directory.chmod(0o700)  # an earlier version left it open to every user here
         path = directory / key.filename
+        path.touch(mode=0o600)
         # ASCII JSON, the rest escaped: no locale's encoding can fail to write it.
         path.write_text(json.dumps(_to_payload(segments, info)))
         _prune(directory)

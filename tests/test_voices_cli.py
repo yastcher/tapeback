@@ -50,9 +50,15 @@ def _meeting():
 
 
 def _pyannote(first_voice: list[float]):
-    """Two remote speakers, a second each: the first voice given, then a stranger's."""
+    """Two remote speakers, the first voice given, then a stranger's: a second each of the
+    words, and enough after them to learn a voice from."""
     output = pyannote_output(
-        [(2.0, 3.0, "SPEAKER_00"), (3.0, 4.0, "SPEAKER_01")],
+        [
+            (2.0, 3.0, "SPEAKER_00"),
+            (3.0, 4.0, "SPEAKER_01"),
+            (10.0, 30.0, "SPEAKER_00"),
+            (30.0, 50.0, "SPEAKER_01"),
+        ],
         {"SPEAKER_00": first_voice, "SPEAKER_01": STRANGER},
     )
     return patch("pyannote.audio.Pipeline.from_pretrained", return_value=lambda *_a, **_k: output)
@@ -60,7 +66,7 @@ def _pyannote(first_voice: list[float]):
 
 def _record(runner, session: str, first_voice: list[float]):
     with (
-        patch("tapeback.transcriber.WhisperModel", return_value=_meeting()),
+        patch("tapeback._whisper.WhisperModel", return_value=_meeting()),
         _pyannote(first_voice),
     ):
         result = runner.invoke(cli, ["start", session, "--no-summarize", "--no-live"])
@@ -91,7 +97,7 @@ def test_a_voice_learned_from_one_note_is_named_in_the_next(
 
     # The next call, processed from a recording: the fixtures stop one recording a test.
     recording = vault_env / "attachments" / "audio" / f"{FIRST}.wav"
-    with patch("tapeback.transcriber.WhisperModel", return_value=_meeting()), _pyannote(ANN):
+    with patch("tapeback._whisper.WhisperModel", return_value=_meeting()), _pyannote(ANN):
         result = runner.invoke(cli, ["process", str(recording), "--name", SECOND, "--no-summarize"])
     assert result.exit_code == 0, result.output + repr(result.exception)
     assert (
@@ -122,7 +128,7 @@ def test_a_learn_that_finds_no_voice_fails_and_keeps_nothing(
         result = runner.invoke(cli, ["voices", "learn", str(note), "Speaker 1=Ann"])
 
     assert result.exit_code == 1
-    assert "Not learned, Ann: pyannote gave their voice no embedding." in result.output
+    assert "Not learned, Ann: they spoke too little by themselves for a voice." in result.output
     assert "No voice learned." in result.output
     assert not profiles_path().exists()
 
@@ -151,7 +157,9 @@ def test_a_voice_unlike_the_one_known_by_the_name_is_not_learned(
     monkeypatch.setenv("TAPEBACK_HF_TOKEN", "hf_fake")
     _record(runner, FIRST, ANN)
     note = vault_env / "meetings" / f"{FIRST}.md"
-    known = VoiceProfile(id="1", name="Ann", samples=(_sample("past"),))
+    known = VoiceProfile(
+        id="1", name="Ann", samples=(VoiceSample((0.0, 0.0, 1.0), "past", "SPEAKER_00"),)
+    )
     save_profiles([known])
 
     with _pyannote(ANN):
@@ -198,7 +206,7 @@ def test_two_people_written_ann_and_ann_do_not_share_a_profile(
     assert learned.exit_code == 0, learned.output + repr(learned.exception)
 
     recording = vault_env / "attachments" / "audio" / f"{FIRST}.wav"
-    with patch("tapeback.transcriber.WhisperModel", return_value=_meeting()), _pyannote(ANN):
+    with patch("tapeback._whisper.WhisperModel", return_value=_meeting()), _pyannote(ANN):
         runner.invoke(cli, ["process", str(recording), "--name", SECOND, "--no-summarize"])
     assert (
         "**Ann:** Thanks a lot.\n\n[00:00:03] **Boris:** See you Friday."
@@ -232,16 +240,23 @@ def test_a_rename_that_cannot_stand_is_refused_before_anything_runs(runner, vaul
     assert not profiles_path().exists()
 
 
-def test_a_note_that_writes_a_name_two_ways_is_refused_before_anything_runs(runner, vault_env):
+@pytest.mark.parametrize(
+    ("first", "second", "name"),
+    [("Ann", "ann", "ann"), ("Jos\u00e9", "Jose\u0301", "Jos\u00e9")],
+    ids=["a capital", "an accent"],
+)
+def test_a_note_that_writes_a_name_two_ways_is_refused_before_anything_runs(
+    runner, vault_env, first, second, name
+):
     note = Path(_note(vault_env))
     note.write_text(
-        note.read_text().replace("Speaker 1", "Ann") + "\n[00:00:03] **ann:** Friday.\n"
+        note.read_text().replace("Speaker 1", first) + f"\n[00:00:03] **{second}:** Friday.\n"
     )
 
     result = runner.invoke(cli, ["voices", "learn", str(note)])
 
     assert result.exit_code == 1
-    assert result.output.startswith("Error: Ann and ann are one name to tapeback.")
+    assert result.output.startswith(f"Error: {first} and {name} are one name to tapeback.")
 
 
 def test_a_note_without_its_recording_in_the_vault_learns_nothing(runner, vault_env):
@@ -251,7 +266,8 @@ def test_a_note_without_its_recording_in_the_vault_learns_nothing(runner, vault_
     assert f"names no recording in {vault_env}." in result.output
 
 
-def test_learning_without_a_token_says_what_it_needs(runner, vault_env):
+def test_learning_without_pyannotes_token_says_what_it_needs(runner, vault_env, monkeypatch):
+    monkeypatch.setenv("TAPEBACK_DIARIZE_ENGINE", "pyannote")
     recording = vault_env / "attachments" / "audio" / f"{FIRST}.wav"
     recording.parent.mkdir(parents=True)
     recording.write_bytes(b"RIFF")
@@ -259,7 +275,10 @@ def test_learning_without_a_token_says_what_it_needs(runner, vault_env):
     result = runner.invoke(cli, ["voices", "learn", _note(vault_env)])
 
     assert result.exit_code == 1
-    assert "Learning a voice diarizes the recording: set TAPEBACK_HF_TOKEN." in result.output
+    assert (
+        "Learning a voice diarizes the recording: pyannote needs a Hugging Face token in "
+        "TAPEBACK_HF_TOKEN."
+    ) in result.output
 
 
 def test_the_list_names_each_person_and_where_their_voice_was_heard(runner):

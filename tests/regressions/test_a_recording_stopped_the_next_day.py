@@ -52,7 +52,7 @@ def stopped_later(runner, vault_env, fake_audio, fake_parecord, recording_starte
         mic = [(3, 0.4), (2, 0.8)][: 1 if mic_died else 2]
         create_mono_wav_segments(fake_audio / "fake.mic.wav", RATE, mic)
         create_mono_wav_segments(fake_audio / "fake.monitor.wav", RATE, [(11, 0.6)])
-        recording_started(SESSION)
+        recording_started(SESSION, diarize=False)
         ended, wrote = 11 + ran_on, time.time() - since
         file = Recorder().session_file
         session = json.loads(file.read_text())
@@ -71,7 +71,7 @@ def stopped_later(runner, vault_env, fake_audio, fake_parecord, recording_starte
         file.write_text(json.dumps(session))
 
         model = mock_whisper_by_channel([(2, 5, "Hello.")], [(5, 9, "Good evening.")])
-        with patch("tapeback.transcriber.WhisperModel", return_value=model):
+        with patch("tapeback._whisper.WhisperModel", return_value=model):
             result = runner.invoke(cli, ["stop"])
         assert result.exit_code == 0, result.output + repr(result.exception)
 

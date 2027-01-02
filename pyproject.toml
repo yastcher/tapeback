@@ -6,7 +6,7 @@ readme = "README.md"
 authors = [{ name = "Yast", email = "yastcher@gmail.com" }]
 requires-python = ">=3.13"
 license = { text = "Apache-2.0" }
-keywords = ["meeting", "transcription", "whisper", "diarization", "obsidian", "pipewire"]
+keywords = ["meeting", "transcription", "whisper", "gigaam", "parakeet", "diarization", "obsidian", "pipewire"]
 classifiers = [
     "Development Status :: 4 - Beta",
     "Environment :: Console",
@@ -29,9 +29,15 @@ dependencies = [
     # `tapeback setup` writes the user's .env with set_key(follow_symlinks=...): the
     # version tested, not the oldest that might work.
     "python-dotenv>=1.2.2,<2",
+    # The diarizer's engine and the voices of the speakers it finds (ADR-023). The engine is
+    # pinned to the version measured: it is young, and what is resolved at install time has
+    # broken fresh installs before. onnxruntime comes with faster-whisper as well.
+    "transcribe-cpp==0.6.0",
+    "onnxruntime>=1.20,<2",
 ]
 
 [project.optional-dependencies]
+# pyannote, for more than eight people on one side; the base package tells up to eight apart.
 diarize = [
     "pyannote-audio>=3.1.0,<5",
     "torch>=2.0.0,<3",
@@ -105,9 +111,11 @@ max-args = 6  # Settings + 5 domain args is a common shape in this codebase
 "src/tapeback/cli.py" = ["PLC0415"]
 # The voices commands load the profile code (numpy) when they run, for the same reason.
 "src/tapeback/cli_voices.py" = ["PLC0415"]
+# Each diarization engine loads native code: the one chosen is imported when it runs.
+"src/tapeback/diarizer.py" = ["PLC0415"]
 # pyannote.audio + torch are `[diarize]` extras — must import inside functions
 # so users without the extra don't get ImportError on module load.
-"src/tapeback/diarizer.py" = ["PLC0415"]
+"src/tapeback/_pyannote.py" = ["PLC0415"]
 # anthropic/openai are `[llm]` extras — same lazy-import rationale as diarizer.
 "src/tapeback/_llm.py" = ["PLC0415"]
 "src/tapeback/_stt_openai.py" = ["PLC0415"]
@@ -127,7 +135,10 @@ indent-style = "space"
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "--cov=tapeback --cov-report=term-missing"
-markers = ["pyannote: needs pyannote-audio, and so torch; skipped where it is not installed"]
+markers = [
+    "pyannote: needs pyannote-audio, and so torch; skipped where it is not installed",
+    "default_model: the speech model nobody chose is the product's, not the Whisper most tests stand in for",
+]
 # Basetemps live under the repository's tmp/ (tests/conftest.py). A passing run keeps
 # nothing; a failing one, its own.
 tmp_path_retention_count = 1
@@ -170,6 +181,7 @@ exclude_lines = [
 # whose behaviour unit tests pin, widened module by module as each one holds.
 source_paths = ["src/tapeback"]
 only_mutate = [
+    "src/tapeback/_learning.py",
     "src/tapeback/_mask.py",
     "src/tapeback/_quality.py",
     "src/tapeback/_resume.py",
@@ -183,7 +195,16 @@ only_mutate = [
     "src/tapeback/voice_profiles.py",
 ]
 # What the tests read besides tests/: the gate and release scripts, packaging, README.
-also_copy = ["scripts", "packaging", ".github", "README.md", "CHANGELOG.md", "AGENTS.md"]
+also_copy = [
+    ".claude/hooks",
+    ".env.example",
+    ".github",
+    "AGENTS.md",
+    "CHANGELOG.md",
+    "README.md",
+    "packaging",
+    "scripts",
+]
 # No coverage: its fail_under fails every partial run, and a failed run reads as a
 # killed mutant. The architecture tests read the sources, which mutmut rewrites. The
 # pyannote tests import pyannote.audio, 300 MB more in every worker that runs one;

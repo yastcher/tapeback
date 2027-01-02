@@ -21,8 +21,8 @@ import pytest
 
 from tapeback import pipeline
 from tapeback.cli import cli
+from tests.fake_pyannote import FakeAnnotation
 from tests.fixtures import (
-    mock_pyannote_annotation,
     mock_whisper_by_channel,
     process_state,
     requires_pyannote,
@@ -48,7 +48,7 @@ def _sessions_root() -> Path:
 def test_start_then_ctrl_c_records_transcribes_and_cleans_up(
     runner, vault_env, fake_parecord, ctrl_c_while_recording
 ):
-    with patch("tapeback.transcriber.WhisperModel", return_value=_meeting()):
+    with patch("tapeback._whisper.WhisperModel", return_value=_meeting()):
         result = runner.invoke(cli, START)
 
     assert result.exit_code == 0, result.output + repr(result.exception)
@@ -106,10 +106,10 @@ def test_a_diarized_meeting_writes_its_transcript_once(
         ],
     )
     # A second each: a shorter turn would join the speech around it.
-    turns = mock_pyannote_annotation([(2.0, 3.0, "SPEAKER_00"), (3.0, 4.0, "SPEAKER_01")])
+    turns = FakeAnnotation([(2.0, 3.0, "SPEAKER_00"), (3.0, 4.0, "SPEAKER_01")])
 
     with (
-        patch("tapeback.transcriber.WhisperModel", return_value=meeting),
+        patch("tapeback._whisper.WhisperModel", return_value=meeting),
         patch("pyannote.audio.Pipeline.from_pretrained", return_value=lambda *_a, **_k: turns),
     ):
         result = runner.invoke(cli, ["start", SESSION, "--no-summarize", "--no-live"])
@@ -148,10 +148,10 @@ def test_a_local_summary_loads_its_model_once_diarization_gives_the_gpu_back(
         mic_segments=[(0.0, 2.0, "I will send the report.")],
         monitor_segments=[(2.0, 4.0, "Thanks, see you Friday.", [(2.0, 4.0, "Friday.")])],
     )
-    turns = mock_pyannote_annotation([(2.0, 4.0, "SPEAKER_00")])
+    turns = FakeAnnotation([(2.0, 4.0, "SPEAKER_00")])
 
     with (
-        patch("tapeback.transcriber.WhisperModel", return_value=meeting),
+        patch("tapeback._whisper.WhisperModel", return_value=meeting),
         patch("pyannote.audio.Pipeline.from_pretrained", return_value=lambda *_a, **_k: turns),
     ):
         result = runner.invoke(cli, ["start", SESSION, "--no-live"])
@@ -170,19 +170,20 @@ def test_failed_processing_keeps_the_recording_for_recovery(
     runner, vault_env, fake_parecord, ctrl_c_while_recording
 ):
     """Sessions outlive a reboot so that a meeting whose processing failed can still be
-    processed. That promise is only worth something if a failure leaves the audio, and
-    says where it is: one line, not a traceback (ADR-022)."""
+    processed. That promise is only worth something if a failure leaves the recording, and
+    says what makes the note: one line, not a traceback (ADR-022)."""
     model = MagicMock()
     model.transcribe.side_effect = RuntimeError("decoder exploded")
 
-    with patch("tapeback.transcriber.WhisperModel", return_value=model):
+    with patch("tapeback._whisper.WhisperModel", return_value=model):
         result = runner.invoke(cli, START)
 
     session = _sessions_root() / SESSION
     assert result.exit_code == 1
     assert isinstance(result.exception, SystemExit)
     assert result.output.splitlines()[-1] == (
-        f"Processing failed: decoder exploded. Its audio stays in {session}."
+        "Error: Processing failed: decoder exploded. The recording is kept. To make its note, run "
+        f"`tapeback process {session}`."
     )
     assert sorted(p.name for p in session.iterdir() if p.name.endswith(".wav")) == [
         "mic.wav",
@@ -192,7 +193,23 @@ def test_failed_processing_keeps_the_recording_for_recovery(
         "stereo.wav",
     ]
     assert [process_state(call.pid) for call in fake_parecord()] == [None, None]
-    assert not (vault_env / "meetings").exists()
+    assert [path for path in vault_env.rglob("*") if path.is_file()] == []
+
+    with patch("tapeback._whisper.WhisperModel", return_value=_meeting()):
+        again = runner.invoke(cli, ["process", str(session)])
+
+    assert again.exit_code == 0, again.output + repr(again.exception)
+    assert (
+        (vault_env / "meetings" / f"{SESSION}.md")
+        .read_text()
+        .endswith(
+            "[00:00:00] **You:** I will send the report.\n\n"
+            "[00:00:02] **Other:** Thanks, see you Friday.\n"
+        )
+    )
+    audio = vault_env / "attachments" / "audio"
+    assert list(audio.iterdir()) == [audio / f"{SESSION}.wav"]
+    assert not session.exists()
 
 
 @pytest.mark.usefixtures("ctrl_c_while_recording")
@@ -207,7 +224,7 @@ def test_start_records_only_into_a_directory_no_one_else_can_reach(
     chosen.chmod(mode)
     monkeypatch.setenv("TAPEBACK_SESSIONS_DIR", str(chosen))
 
-    with patch("tapeback.transcriber.WhisperModel", return_value=_meeting()):
+    with patch("tapeback._whisper.WhisperModel", return_value=_meeting()):
         result = runner.invoke(cli, START)
 
     if mode == 0o700:
@@ -216,9 +233,9 @@ def test_start_records_only_into_a_directory_no_one_else_can_reach(
         assert (vault_env / "meetings" / f"{SESSION}.md").exists()
     else:
         assert result.exit_code == 1
-        assert str(result.exception) == (
-            f"Refusing to use {chosen}: reachable by other users (mode 0755, expected 0700). "
-            f"If it is yours, run: chmod 700 {chosen}"
+        assert result.output == (
+            f"Error: Refusing to use {chosen}: reachable by other users (mode 0755, expected "
+            f"0700). If it is yours, run: chmod 700 {chosen}\n"
         )
         assert fake_parecord() == []
         assert list(chosen.iterdir()) == []

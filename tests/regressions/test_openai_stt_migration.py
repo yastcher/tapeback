@@ -201,7 +201,7 @@ def test_vendor_key_without_opt_in_does_not_move_transcription(runner, vault_env
     )
     with stt_endpoint(monkeypatch, []) as calls:
         monkeypatch.delenv("TAPEBACK_STT_BACKEND")
-        with patch("tapeback.transcriber.WhisperModel", return_value=model):
+        with patch("tapeback._whisper.WhisperModel", return_value=model):
             result = _process(runner, SYNTHETIC_STEREO)
 
     assert result.exit_code == 0, result.output
@@ -237,9 +237,7 @@ def test_legacy_model_error_explains_migration_without_reupload(
     ) in result.output
     assert PRIVATE_DETAIL not in result.output
     assert list((vault_env / "meetings").glob("*.md")) == []
-    assert (
-        vault_env / "attachments" / "audio" / "stt-stand.wav"
-    ).read_bytes() == audio.read_bytes()
+    assert list((vault_env / "attachments" / "audio").iterdir()) == []
     logs = list(log_dir.glob("*.json"))
     assert len(logs) == 1
     assert PRIVATE_DETAIL not in logs[0].read_text()
@@ -311,10 +309,7 @@ def test_recording_error_hides_vendor_detail_in_command_tray_and_log(
             output = caplog.text
         else:
             args = ["start", "--no-live", directory.name] if entry == "start" else ["stop"]
-            with (
-                patch("tapeback.cli.Recorder", return_value=recorder),
-                patch("tapeback.cli.detect_devices", return_value=("monitor", "mic")),
-            ):
+            with patch("tapeback.cli.Recorder", return_value=recorder):
                 result = runner.invoke(cli, args)
             assert result.exit_code == 1, result
             output = result.output

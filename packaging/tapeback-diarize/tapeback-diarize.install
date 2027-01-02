@@ -1,10 +1,11 @@
 _venv=/opt/tapeback
 
 post_install() {
-    echo "==> Installing diarization dependencies into tapeback venv..."
+    echo "==> Installing pyannote and PyTorch into tapeback venv..."
     "$_venv/bin/pip" install --no-cache-dir \
         "pyannote-audio>=3.1.0" "torch>=2.0.0" "torchaudio>=2.0.0"
-    echo "==> Done. Set TAPEBACK_HF_TOKEN for pyannote model access."
+    echo "==> Done. tapeback tells up to eight speakers apart without this package."
+    echo "    To use pyannote, set TAPEBACK_DIARIZE_ENGINE=pyannote and TAPEBACK_HF_TOKEN."
     echo "    See: https://github.com/yastcher/tapeback#speaker-diarization"
 }
 
@@ -13,6 +14,6 @@ post_upgrade() {
 }
 
 pre_remove() {
-    echo "==> Removing diarization dependencies from tapeback venv..."
+    echo "==> Removing pyannote and PyTorch from tapeback venv..."
     "$_venv/bin/pip" uninstall -y pyannote-audio torch torchaudio 2>/dev/null || true
 }

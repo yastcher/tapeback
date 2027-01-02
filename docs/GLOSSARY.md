@@ -12,8 +12,8 @@ in [`docs/adr/`](adr/README.md).
   `<name>_1/` beside one still kept, holds `monitor.wav`, `mic.wav`, the merged `stereo.wav`
   and each recorder's log; `session.json` in the state directory names the session in
   progress. The name is the start time in `TAPEBACK_TIMEZONE`, or the one given to
-  `tapeback start`/`process`. A session is removed once processed and kept when processing
-  fails (ADR-008).
+  `tapeback start`/`process`. A session is removed once its note is written. Until then its
+  directory keeps `session.json` too, and `tapeback process` of it makes the note (ADR-022).
 - **Channel**: one side of a session. **mic** is the user's microphone, left in the
   stereo file, labelled **You**. **monitor** is the system audio, the other participants,
   right in the stereo file.
@@ -43,19 +43,32 @@ in [`docs/adr/`](adr/README.md).
   on a hot laptop; it clears only on system idle (ADR-004).
 - **Telemetry line**: `GPU: sm … throttled NN%`, what the card did during a stage
   (ADR-005).
-- **Diarization**: telling the remote speakers apart, with pyannote. Its labels are
-  **Speaker 1**, **Speaker 2** and so on; without it the monitor side is **Other**, or the name `--with` gave (ADR-021).
+- **Speech model**: what makes words of a channel: GigaAM, Parakeet or one of Whisper's sizes,
+  named by `TAPEBACK_STT_MODEL` or picked by the language (ADR-024).
+- **Diarization**: telling the remote speakers apart. Its labels are **Speaker 1**,
+  **Speaker 2** and so on; without it the monitor side is **Other**, or the name `--with` gave (ADR-021).
+- **Engine**: transcribe.cpp in a process of its own (`_engine.py`), which runs GigaAM, Parakeet
+  and Nemotron. The diarizer's engine, `TAPEBACK_DIARIZE_ENGINE`, is what hears who speaks when:
+  Nemotron, which comes with tapeback, or pyannote, an option for more than eight people on a
+  side (ADR-023).
+- **Crosstalk**: words of the other side that the microphone heard out of the loudspeakers. They
+  are told by their sound, which is the other channel's, later (`_crosstalk.py`, ADR-025).
+- **Echo**: the user's own voice coming back faintly from the other side. To the diarizer it is
+  a speaker, one nearly without words, under whom the microphone is many times louder; it is
+  left out of the note (`drop_echo`) and is nobody's voice to learn.
+- **Voice**: a speaker's embedding, made from the pieces of the recording where they talk and
+  nobody else does (`_voice.py`).
 - **Voice merge**: deciding the speakers from pyannote's clusters by the voice embedding
   pyannote gives each (`speaker_merge.py`). A speaker holds a twentieth of the speech and
   has spoken ten seconds at a stretch, or has a voice like no one else's. A **fragment**
   (a minor cluster) is any other, usually garbled or overlapping; it joins the speaker
   whose voice it clearly is, or goes, its words falling to the nearest speaker.
-- **Voice profile**: a person's name and samples of their voice, pyannote's embeddings
-  from past calls (`voice_profiles.py`, ADR-021), learned from the speakers a note names
+- **Voice profile**: a person's name and samples of their voice from past calls
+  (`voice_profiles.py`, ADR-021), learned from the speakers a note names
   (`tapeback voices learn`). A speaker whose voice is clearly one profile's person takes
   that name in the note; any other stays **Speaker N**, or takes the name `--with` gave.
 - **Hallucination markers**: subtitle-corpus phrases Whisper invents on silence
-  ("Продолжение следует..."), counted and filtered by `_quality.py`.
+  ("Продолжение следует..."), counted by `_quality.py` and filtered out of its text alone.
 
 ## The summary
 
