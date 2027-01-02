@@ -87,12 +87,12 @@ jobs:
       fail-fast: false
       matrix:
         image:
-          - ubuntu:26.10
-          - ubuntu:26.04
-          - ubuntu:24.04
           - ubuntu:22.04
-          - debian:13
+          - ubuntu:24.04
+          - ubuntu:26.04
+          - ubuntu:26.10
           - debian:12
+          - debian:13
     steps:
       # For tests/smoke/: the recording and the script that transcribes it.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1

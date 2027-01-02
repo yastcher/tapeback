@@ -118,10 +118,19 @@ def test_the_table_of_speech_models_is_the_one_setup_asks_with():
         assert size == f"{model.file.size / 2**20:.0f} MiB"
 
 
+LANGUAGES = """
+bg Bulgarian, hr Croatian, cs Czech, da Danish, nl Dutch, en English, et Estonian, fi Finnish,
+fr French, de German, el Greek, hu Hungarian, it Italian, lv Latvian, lt Lithuanian, mt Maltese,
+pl Polish, pt Portuguese, ro Romanian, ru Russian, sk Slovak, sl Slovenian, es Spanish,
+sv Swedish, uk Ukrainian
+"""
+
+
 def test_parakeets_languages_are_all_named():
     named = README.split("- **Parakeet** knows ")[1].split(". It hears")[0]
+    names = dict(re.findall(r"(\w\w) (\w+)", LANGUAGES))
 
-    assert len(re.split(r",\s+|\s+and\s+", named)) == len(PARAKEET.languages)
+    assert re.split(r",\s+|\s+and\s+", named) == sorted(names[code] for code in PARAKEET.languages)
 
 
 def test_the_settings_whisper_alone_takes_have_a_table_of_their_own():

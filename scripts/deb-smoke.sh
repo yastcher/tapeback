@@ -11,7 +11,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 # The images `.github/workflows/deb-e2e.yml` installs into.
-SMOKE_IMAGES=(ubuntu:26.10 ubuntu:26.04 ubuntu:24.04 ubuntu:22.04 debian:13 debian:12)
+SMOKE_IMAGES=(ubuntu:22.04 ubuntu:24.04 ubuntu:26.04 ubuntu:26.10 debian:12 debian:13)
 
 version=$(python3 -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')
 # dist/ keeps whatever earlier builds left, and the install below goes by glob.
@@ -19,7 +19,8 @@ rm -f dist/tapeback-*.whl dist/tapeback-*.tar.gz dist/*.deb
 uv build
 scripts/build-deb.sh "dist/tapeback-$version-py3-none-any.whl"
 
-# The models, half a gigabyte, are downloaded in the first container and stay for the next ones.
+# The models, half a gigabyte, are downloaded in the first container and stay for the next ones. It is
+# the one that has certificates to download by only if the package asks for them.
 models="tapeback-smoke-$$"
 trap 'docker volume rm -f "$models" >/dev/null' EXIT
 
