@@ -515,11 +515,10 @@ Nemotron loads the card for half a minute an hour and does the hour in three on 
   fails after its claim holds it too: the tray shows the recording until it is quit, where 0.12.0
   went idle and could begin the next. Owed: the birth beside `owner` and `stopping`
   (`_session.born`), and a claim given back by a stop that fails.
-- **A summary loses what was written into the note while it was being made.** The note is read
-  before the LLM is asked and written whole when it answers, minutes later
-  (`summarizer.maybe_summarize`, `cli_summarize.summarize`): an edit made by then is gone, and a note
-  renamed by then is back under its old name. 0.12.0 did the same. Owed: read the note again
-  before the write, and make none anew.
+- **A summary keeps the labels it was made from.** When the speakers are named while it is being
+  made, in the editor or by `voices learn`, the transcript says Anna and the summary Speaker 1, until
+  `tapeback summarize` writes it anew. Owed, if it gets in the way: rename in the summary what was
+  renamed in the note since, told by the lines' times (`summarizer.put_summary`).
 - **A Ctrl+C in the first microseconds of a recording is only "Aborted!".** Nothing catches it
   between the return of `Recorder.start` and the `try` of `cli.start`: the recording goes on with
   nobody at it, and `tapeback status` tells of it. In 0.12.0 that lasted up to the first look.

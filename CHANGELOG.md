@@ -68,6 +68,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A disk that fills up while a recording is copied to the vault no longer leaves half of it there under its name.
 - **A live note begins as soon as its vault is there.** A disk mounted a moment after the start cost the live note of the whole call. Without its speech model it no longer reads the whole recording into memory every minute, and a warning of Whisper comes once, not with every minute.
 - A stereo WAV of 24 or 32 bits, as field recorders and sound editors save it, is processed like any other. It ended in a page of Python's traceback, and one of 8 bits was heard as noise.
+- **What you write into a note stays, also while tapeback works on it.** A summary can take half an hour with a local model, and `tapeback voices learn` minutes. Both then wrote the note as they had first read it: what you had typed since was gone, and a note you had moved came back under its old name. What stood above the transcript went with every summary, and on a full disk the transcript did.
 
 ## [0.12.0] — 2026-12-23
 

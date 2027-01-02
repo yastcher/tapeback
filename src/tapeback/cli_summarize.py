@@ -9,10 +9,9 @@ from tapeback._interrupts import ends_as_asked
 from tapeback.settings import LLMProvider, SummaryTemplate, get_settings
 from tapeback.summarizer import (
     extract_transcript_from_markdown,
-    format_summary_markdown,
-    inject_summary_into_markdown,
     masked_preview,
     note_has_room_speakers,
+    put_summary,
     summarize_note,
 )
 from tapeback.vault import read_note
@@ -108,12 +107,9 @@ def summarize(
 
     click.echo("Summarizing...", err=True)
     try:
-        summary = summarize_note(md_content, transcript, settings)
+        put_summary(path, summarize_note(md_content, transcript, settings))
     except click.ClickException:
         raise
     except Exception as exc:  # each provider's SDK has errors of its own
         raise click.ClickException(f"Summarization failed: {exc}") from exc
-    summary_md = format_summary_markdown(summary)
-    new_content = inject_summary_into_markdown(md_content, summary_md)
-    path.write_text(new_content)
     click.echo(f"Summary added to {path}", err=True)
