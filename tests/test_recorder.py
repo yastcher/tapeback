@@ -76,6 +76,7 @@ def test_start_creates_session_file(tmp_path, settings):
         patch("tapeback.recorder.detect_devices", return_value=("monitor_dev", "mic_dev")),
         patch("tapeback.recorder.shutil.which", return_value="/usr/bin/parecord"),
         patch("tapeback.recorder.os.posix_spawnp", side_effect=[12345, 12346]),
+        patch("tapeback._session.born", side_effect={12345: "8001", 12346: "8002"}.get),
     ):
         session = recorder.start(tokyo, session_name="test_session")
 
@@ -93,8 +94,17 @@ def test_start_creates_session_file(tmp_path, settings):
         "rate": 48000,
         "devices": {"monitor": "monitor_dev", "mic": "mic_dev"},
         "takes": {
-            "monitor": [{"path": str(directory / "monitor.wav"), "pid": 12345, "start": 0.0}],
-            "mic": [{"path": str(directory / "mic.wav"), "pid": 12346, "start": 0.0}],
+            "monitor": [
+                {
+                    "path": str(directory / "monitor.wav"),
+                    "pid": 12345,
+                    "born": "8001",
+                    "start": 0.0,
+                }
+            ],
+            "mic": [
+                {"path": str(directory / "mic.wav"), "pid": 12346, "born": "8002", "start": 0.0}
+            ],
         },
         "your_name": "You",
         "other_name": "",

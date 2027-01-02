@@ -503,6 +503,13 @@ the recording. A check made before a stage cannot see a clamp that latches durin
 - **The tray does not show a recording begun elsewhere while it runs.** It looks for one when it
   is run (`TrayApp._find_recording`), and not again: idle, it offers Start, which is refused.
   0.12.0 did the same. Owed: a decision whether it shows whatever this machine records.
+- **Who records, and which stop has claimed a recording, are told by pid alone.** After a power
+  cut another program may have that pid. A tray that got the pid of the one before it takes its
+  recording for its own and restarts the recorders, with no click; and a claim held by a stranger's
+  pid refuses every stop ("already being stopped"). 0.12.0 did the same. A Stop in the tray that
+  fails after its claim holds it too: the tray shows the recording until it is quit, where 0.12.0
+  went idle and could begin the next. Owed: the birth beside `owner` and `stopping`
+  (`_session.born`), and a claim given back by a stop that fails.
 - **A summary loses what was written into the note while it was being made.** The note is read
   before the LLM is asked and written whole when it answers, minutes later
   (`summarizer.maybe_summarize`, `cli.summarize`): an edit made by then is gone, and a note

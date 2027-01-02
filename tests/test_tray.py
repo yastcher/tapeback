@@ -354,16 +354,16 @@ def test_quit_right_after_the_recording_has_begun_ends_it(
     Stop was still asking what they are as the tray was gone."""
     tray_app._recorder = Recorder()
     monkeypatch.setattr("tapeback.tray.detect_devices", lambda _settings: time.sleep(0.3))
-    spawn, asks, pids = _session.spawn_take, _session.records_into, []
+    spawn, asks, pids = _session.spawn_take, _session.recorder_runs, []
     monkeypatch.setattr(_session, "spawn_take", lambda *take: pids.append(spawn(*take)) or pids[-1])
     at_its_recorders = threading.Event()
 
-    def records_into(*of):
+    def recorder_runs(take):
         at_its_recorders.set()
         time.sleep(0.3)
-        return asks(*of)
+        return asks(take)
 
-    monkeypatch.setattr(_session, "records_into", records_into)
+    monkeypatch.setattr(_session, "recorder_runs", recorder_runs)
 
     with patch("tapeback.tray.stop_and_process", side_effect=lambda mine, *_, **__: mine.stop()):
         tray_app._on_start()

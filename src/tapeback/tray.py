@@ -25,7 +25,7 @@ logger = logging.getLogger(__name__)
 
 # How long a quit waits for a recording still starting: finding the devices takes a second or two.
 _STARTS_IN_SECONDS = 5.0
-# And for a Stop asked for a moment before it: each of two recorders may still be loading.
+# And for a Stop asked for a moment before it: longer than recorders are given before a kill.
 _STOPS_IN_SECONDS = 10.0
 
 

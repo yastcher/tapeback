@@ -336,7 +336,8 @@ class Recorder:
                 for channel in _session.CHANNELS:
                     wav = _session.take_path(directory, channel, 0)
                     pid = _session.spawn_take(settings.sample_rate, devices[channel], wav)
-                    takes[channel] = [{"path": str(wav), "pid": pid, "start": 0.0}]
+                    born = _session.born(pid)
+                    takes[channel] = [{"path": str(wav), "pid": pid, "born": born, "start": 0.0}]
                 session: SessionData = {
                     "session_name": session_name,
                     "started_at": started.isoformat(),
@@ -376,7 +377,7 @@ class Recorder:
 
         stopped, epoch = self.ticks(), time.time()
         recorders = [take for channel in session["takes"].values() for take in channel]
-        live = [r["pid"] for r in recorders if _session.records_into(r["pid"], r["path"])]
+        live = [recorder["pid"] for recorder in recorders if _session.recorder_runs(recorder)]
         for pid in live:
             _session.terminate_process(pid)
         _session.wait_and_kill(live)
@@ -422,6 +423,7 @@ class Recorder:
             take: _session.Take = {
                 "path": str(wav),
                 "pid": pid,
+                "born": _session.born(pid),
                 "start": self.ticks() - session["ticks"],
             }
             takes.append(take)
