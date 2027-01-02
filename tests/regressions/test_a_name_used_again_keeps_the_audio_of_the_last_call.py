@@ -29,11 +29,11 @@ def test_the_next_call_records_beside_it(runner, vault_env, recording_started, c
     with patch("tapeback._stopped.merge_takes", side_effect=OSError("disk full")):
         failed = runner.invoke(cli, ["stop"])
     left = Path(os.environ["XDG_STATE_HOME"]) / "tapeback" / "sessions" / "daily"
-    assert f"Its audio stays in {left}." in failed.stderr
+    assert f"run `tapeback process {left}`" in failed.stderr
     audio = {path.name: path.read_bytes() for path in left.iterdir()}
     assert {"mic.wav", "monitor.wav"} <= audio.keys()
     meetings = vault_env / "meetings"
-    meetings.mkdir()
+    assert list(meetings.iterdir()) == []
     (meetings / "daily_live.md").write_text("The draft of the call that failed.")
 
     monkeypatch.setenv("TAPEBACK_LIVE", "true")
@@ -56,8 +56,8 @@ def test_the_next_call_records_beside_it(runner, vault_env, recording_started, c
 @pytest.mark.parametrize(
     ("trouble", "said"),
     [
-        (OSError("disk full"), "Error: Processing failed: disk full. Its audio stays in {}."),
-        (KeyboardInterrupt, "Aborted during processing. Audio files kept in {}/"),
+        (OSError("disk full"), "Error: Processing failed: disk full."),
+        (KeyboardInterrupt, "Stopped."),
     ],
     ids=["fails", "is interrupted"],
 )
@@ -76,7 +76,11 @@ def test_a_call_left_without_a_note_names_the_directory_it_is_in(
         args = ["daily", "--no-live"] if command == "start" else []
         result = runner.invoke(cli, [command, *args])
 
-    assert result.stderr.splitlines()[-1] == said.format(sessions / "daily_1")
+    assert result.exit_code == 1
+    assert result.stderr.splitlines()[-1] == (
+        f"{said} The recording is kept. To make its note, run "
+        f"`tapeback process {sessions / 'daily_1'}`."
+    )
     assert sorted(path.name for path in sessions.iterdir()) == ["daily", "daily_1"]
 
 
@@ -93,7 +97,7 @@ def test_an_interrupted_stop_says_how_to_finish(runner, recording_started, inter
 
     assert result.exit_code == 1
     assert result.stderr.splitlines()[-1] == (
-        "Aborted. The recording is not finished: run 'tapeback stop' to make its note."
+        "Stopped. The recording is not finished: run `tapeback stop` to make its note."
     )
 
 
@@ -112,7 +116,7 @@ def test_a_second_ctrl_c_right_after_the_first_says_how_to_finish(runner, monkey
     result = runner.invoke(cli, ["start", "daily", "--no-live"])
 
     assert result.stderr.splitlines()[-1] == (
-        "Aborted. The recording is not finished: run 'tapeback stop' to make its note."
+        "Stopped. The recording is not finished: run `tapeback stop` to make its note."
     )
 
 
@@ -127,7 +131,7 @@ def test_a_second_ctrl_c_before_it_says_so_tells_how_to_finish_too(runner, monke
     result = runner.invoke(cli, ["start", "daily", "--no-live"])
 
     assert result.stderr.splitlines()[-1] == (
-        "Aborted. The recording is not finished: run 'tapeback stop' to make its note."
+        "Stopped. The recording is not finished: run `tapeback stop` to make its note."
     )
 
 
@@ -145,7 +149,7 @@ def test_an_interrupted_stop_does_not_take_the_next_recording_for_its_own(
 
     daily = Path(os.environ["XDG_STATE_HOME"]) / "tapeback" / "sessions" / "daily"
     assert result.stderr.splitlines()[-1] == (
-        f"Aborted during processing. Audio files kept in {daily}/"
+        f"Stopped. The recording is kept. To make its note, run `tapeback process {daily}`."
     )
 
 

@@ -8,6 +8,7 @@ import contextlib
 import fcntl
 import json
 import os
+import shlex
 import signal
 import threading
 import time
@@ -16,6 +17,7 @@ from pathlib import Path
 from typing import Literal, NotRequired, TypedDict
 
 from tapeback import const
+from tapeback._errors import TapebackError
 from tapeback._told import Told
 
 # Held while a session is written or claimed, so a stop never races another writer.
@@ -29,7 +31,7 @@ _WAV_HEADER_BYTES = 44
 
 Channel = Literal["monitor", "mic"]
 CHANNELS: tuple[Channel, ...] = ("monitor", "mic")
-_FIRST_TAKE = {"monitor": const.FILE_MONITOR, "mic": const.FILE_MIC}
+_FIRST_TAKE: dict[Channel, str] = {"monitor": const.FILE_MONITOR, "mic": const.FILE_MIC}
 
 
 # From which bytes on a take's sound goes without a break, and when each of them was heard.
@@ -83,23 +85,90 @@ def read_session(session_file: Path) -> SessionData | None:
     except (FileNotFoundError, json.JSONDecodeError):
         return None
     if "pid_monitor" in session:
-        # Written before takes, by a tapeback that may still be recording into it: one
-        # take per channel, which a stop can end and process, and nobody restarts.
-        return {
-            "session_name": session["session_name"],
-            "started_at": session["started_at"],
-            "clock": 0.0,
-            "owner": 0,
-            "rate": 0,
-            "devices": {},
-            "takes": {
-                channel: [{"path": session[f"{channel}_path"], "pid": pid, "start": 0.0}]
-                for channel, pid in zip(
-                    CHANNELS, (session["pid_monitor"], session["pid_mic"]), strict=True
-                )
-            },
-        }
+        # Written before takes, by a tapeback that may still be recording into it.
+        return _one_take_each(
+            session["session_name"],
+            {channel: session[f"{channel}_path"] for channel in CHANNELS},
+            {channel: session[f"pid_{channel}"] for channel in CHANNELS},
+            session["started_at"],
+        )
     return session
+
+
+def _one_take_each(
+    name: str, paths: dict[Channel, str], pids: dict[Channel, int], started_at: str
+) -> SessionData:
+    """A recording of which no more is known: a stop can end and process it, and nobody restarts
+    its recorders."""
+    return {
+        "session_name": name,
+        "started_at": started_at,
+        "clock": 0.0,
+        "owner": 0,
+        "rate": 0,
+        "devices": {},
+        "takes": {
+            channel: [{"path": paths[channel], "pid": pids[channel], "start": 0.0}]
+            for channel in CHANNELS
+        },
+    }
+
+
+def keep(session: SessionData) -> None:
+    """Leave what is known of a stopped recording with its sound, for `kept_in`. Somebody who has
+    deleted it while it was recorded still needs the stop."""
+    kept = session.copy()
+    kept.pop("stopping", None)
+    with contextlib.suppress(FileNotFoundError):
+        write_session(directory(session) / const.FILE_SESSION, kept)
+
+
+def kept_in(folder: Path) -> SessionData | None:
+    """The recording in this directory, as its stop knew it, wherever the directory is by now;
+    None when there is none."""
+    session = read_session(folder / const.FILE_SESSION) or _left_by_an_older_version(folder)
+    if session is not None:
+        for take in (take for row in session["takes"].values() for take in row):
+            take["path"] = str(folder / Path(take["path"]).name)
+    return session
+
+
+def _left_by_an_older_version(folder: Path) -> SessionData | None:
+    """It said nothing of a recording but its sound, and not when a restarted recorder began."""
+    if any(folder.glob("m*.[0-9]*.wav")) or not all(
+        (folder / name).is_file() for name in _FIRST_TAKE.values()
+    ):
+        return None
+    return _one_take_each(folder.name, _FIRST_TAKE, dict.fromkeys(CHANNELS, 0), "")
+
+
+def still_to_make(folder: Path) -> str:
+    """What a person reads of a recording that got no note."""
+    command = shlex.join(["tapeback", "process", str(folder)])
+    return f"The recording is kept. To make its note, run `{command}`."
+
+
+def waits_for_its_note(folder: Path) -> bool:
+    """Whether the recording there has been stopped, and nobody is making its note."""
+    try:
+        with worked_on_alone(folder):
+            return (folder / const.FILE_SESSION).is_file()
+    except (OSError, TapebackError):
+        return False
+
+
+@contextlib.contextmanager
+def worked_on_alone(folder: Path) -> Iterator[None]:
+    """While one process makes the note of a recording, no other does."""
+    fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise TapebackError(f"The note of {folder} is being made already.") from None
+        yield
+    finally:
+        os.close(fd)
 
 
 def take_path(directory: Path, channel: Channel, index: int) -> Path:

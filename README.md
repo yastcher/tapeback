@@ -560,6 +560,7 @@ tapeback start [NAME] [--with N]   Start recording (Ctrl+C to stop)
 tapeback stop                      Stop recording from another terminal
 tapeback tray                      System tray icon
 tapeback process <FILE> [--name N] Transcribe an existing audio file; --with N as above
+tapeback process <DIRECTORY>       Make the note of a recording that got none
 tapeback summarize <FILE>          Add or replace the LLM summary; see --template and --template-file
 tapeback status                    Show recording status, settings and which keys are set
 tapeback setup                     Pick the speech model, turn diarization and the summary on or off
@@ -838,15 +839,18 @@ a transcript looks wrong and you need to know which configuration produced it, o
 run died and the terminal is long gone. Credentials are never recorded — the stored
 settings are an explicit allow-list. Disable with `TAPEBACK_RUN_LOG=false`.
 
-A recording that failed to process stays in `~/.local/state/tapeback/sessions/<name>/`
-until you delete it, next to `monitor.log` and `mic.log`: what each `parecord` said while it
-recorded, a missing or busy device for one. A restarted recorder logs to `mic.1.log`,
-`mic.2.log`… The next recording of the same name leaves it alone and records into `<name>_1/`.
-To make its note after all, run the command that the line about the failure ends with. If the
-terminal is gone, give the file named after `Audio saved:` in the run record to `tapeback process`,
-or `stereo.wav` from this folder when the vault could not be written or a setting was refused, with
-the options the recording was started with, `--no-summarize` and `--with` among them: the file does
-not keep them.
+A recording that got no note stays in `~/.local/state/tapeback/sessions/<name>/`, and the line
+about the failure ends with the command that makes its note:
+
+```bash
+tapeback process ~/.local/state/tapeback/sessions/<name>
+```
+
+Run it in any terminal. The recording keeps what its start was told, `--with`, `--no-summarize` and
+masking among them, so nothing has to be repeated. The directory goes once the note is there, and the
+next recording of the same name records into `<name>_1/` beside it. Next to the sound lie
+`monitor.log` and `mic.log`: what each `parecord` said while it recorded, a missing or busy device for
+one. A restarted recorder logs to `mic.1.log`, `mic.2.log`…
 If FFmpeg fails to merge the channels, the terminal and run record include its first
 error line when available, rather than just the exit code.
 

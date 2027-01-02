@@ -13,6 +13,7 @@ from unittest.mock import patch
 
 import pytest
 
+from tapeback import _session
 from tapeback.cli import cli
 from tapeback.recorder import Recorder
 from tests.fake_openai import reply, stt_endpoint
@@ -35,15 +36,19 @@ def an_endpoint_here(monkeypatch, llm_endpoint):
     return llm_endpoint
 
 
-@pytest.fixture
-def stop(runner, vault_env, monkeypatch):
-    """`tapeback stop` in another terminal; returns what it said."""
+@pytest.fixture(params=["the stop", "a later command"])
+def stop(request, runner, vault_env, monkeypatch):
+    """`tapeback stop` in another terminal, or `tapeback process` there after a stop that made no
+    note; returns what it said."""
     monkeypatch.setenv("TAPEBACK_DIARIZE", "false")
     heard = mock_whisper_by_channel([(0.0, 2.0, SAID)], [(2.0, 4.0, "The offer is ready.")])
 
     def run() -> str:
+        command = ["stop"]
+        if request.param == "a later command":
+            command = ["process", str(_session.directory(Recorder().stop()))]
         with patch("tapeback._whisper.WhisperModel", return_value=heard):
-            result = runner.invoke(cli, ["stop"])
+            result = runner.invoke(cli, command)
         assert result.exit_code == 0, result.output + repr(result.exception)
         assert SAID in (vault_env / "meetings" / f"{SESSION}.md").read_text()
         return result.stderr
@@ -191,8 +196,9 @@ def test_the_sound_of_a_meeting_transcribed_here_is_not_uploaded(
     assert "Remote STT enabled" not in said
 
 
+@pytest.mark.parametrize("later", [False, True], ids=["the stop", "a later command"])
 def test_speech_for_openai_still_finds_the_key_the_stop_gives_as_the_llm_s(
-    recording_started, runner, vault_env, monkeypatch
+    recording_started, runner, vault_env, monkeypatch, later
 ):
     """TAPEBACK_LLM_API_KEY serves for both. Here the summary was to be made on this machine."""
     monkeypatch.setenv("TAPEBACK_DIARIZE", "false")
@@ -202,9 +208,12 @@ def test_speech_for_openai_still_finds_the_key_the_stop_gives_as_the_llm_s(
         recording_started(SESSION, stt_backend="openai", **here)
         monkeypatch.setenv("TAPEBACK_LLM_PROVIDER", "openai")
         monkeypatch.setenv("TAPEBACK_LLM_API_KEY", "sk-of-the-stop")
-        result = runner.invoke(cli, ["stop"])
+        kept = str(_session.directory(Recorder().stop())) if later else None
+        result = runner.invoke(cli, ["process", kept] if kept else ["stop"])
 
     assert result.exit_code == 0, result.output + repr(result.exception)
+    notice = "Remote STT enabled: meeting audio will be uploaded to openai."
+    assert notice in result.output.splitlines()
     assert len(uploads) == 2
 
 

@@ -117,7 +117,7 @@ def test_the_tray_logs_a_call_it_could_not_process_in_a_line(recording_started, 
         app._do_stop_and_process(app._shown)
 
     [record] = caplog.records
-    assert record.getMessage().startswith("Processing failed: decoder exploded. Its audio stays in")
+    assert record.getMessage().startswith("Processing failed: decoder exploded. The recording is")
     assert record.exc_info is None
 
 

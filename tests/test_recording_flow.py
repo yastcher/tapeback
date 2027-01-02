@@ -12,7 +12,6 @@ so that check lives in tests/regressions/test_stop_reaps_recorders.py.
 """
 
 import os
-import shlex
 import time
 import wave
 from pathlib import Path
@@ -171,8 +170,8 @@ def test_failed_processing_keeps_the_recording_for_recovery(
     runner, vault_env, fake_parecord, ctrl_c_while_recording
 ):
     """Sessions outlive a reboot so that a meeting whose processing failed can still be
-    processed. That promise is only worth something if a failure leaves the audio, and
-    says where it is and what makes the note: one line, not a traceback (ADR-022)."""
+    processed. That promise is only worth something if a failure leaves the recording, and
+    says what makes the note: one line, not a traceback (ADR-022)."""
     model = MagicMock()
     model.transcribe.side_effect = RuntimeError("decoder exploded")
 
@@ -180,13 +179,11 @@ def test_failed_processing_keeps_the_recording_for_recovery(
         result = runner.invoke(cli, START)
 
     session = _sessions_root() / SESSION
-    audio = vault_env / "attachments" / "audio" / f"{SESSION}.wav"
-    command = f"tapeback process {audio} --no-diarize --no-summarize"
     assert result.exit_code == 1
     assert isinstance(result.exception, SystemExit)
     assert result.output.splitlines()[-1] == (
-        f"Error: Processing failed: decoder exploded. Its audio stays in {session}. "
-        f"To make its note, run `{command}`."
+        "Error: Processing failed: decoder exploded. The recording is kept. To make its note, run "
+        f"`tapeback process {session}`."
     )
     assert sorted(p.name for p in session.iterdir() if p.name.endswith(".wav")) == [
         "mic.wav",
@@ -196,10 +193,10 @@ def test_failed_processing_keeps_the_recording_for_recovery(
         "stereo.wav",
     ]
     assert [process_state(call.pid) for call in fake_parecord()] == [None, None]
-    assert not (vault_env / "meetings").exists()
+    assert [path for path in vault_env.rglob("*") if path.is_file()] == []
 
     with patch("tapeback._whisper.WhisperModel", return_value=_meeting()):
-        again = runner.invoke(cli, shlex.split(command)[1:])
+        again = runner.invoke(cli, ["process", str(session)])
 
     assert again.exit_code == 0, again.output + repr(again.exception)
     assert (
@@ -210,7 +207,9 @@ def test_failed_processing_keeps_the_recording_for_recovery(
             "[00:00:02] **Other:** Thanks, see you Friday.\n"
         )
     )
-    assert list(audio.parent.iterdir()) == [audio]
+    audio = vault_env / "attachments" / "audio"
+    assert list(audio.iterdir()) == [audio / f"{SESSION}.wav"]
+    assert not session.exists()
 
 
 @pytest.mark.usefixtures("ctrl_c_while_recording")

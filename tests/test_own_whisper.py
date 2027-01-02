@@ -20,6 +20,7 @@ from tests.fixtures import (
     mock_whisper_transcribe,
     requires_dbus_next,
 )
+from tests.simulated_call import session_file
 
 pytestmark = [
     pytest.mark.usefixtures("cpu_only"),
@@ -57,8 +58,9 @@ def test_a_call_is_recorded_and_the_warning_comes_at_its_beginning(runner, vault
     lines = result.stderr.splitlines()
     warned = lines.index(f"Warning: this call will get no transcript: {why}")
     assert lines.index("Recording started: call") < warned < lines.index("Stopping...")
-    assert lines[-1].startswith(f"Error: Processing failed: {why}. Its audio stays")
-    assert (vault_env / "attachments" / "audio" / "call.wav").exists()
+    assert lines[-1].startswith(f"Error: Processing failed: {why}. The recording is kept.")
+    kept = session_file().parent / "sessions" / "call"
+    assert {"mic.wav", "monitor.wav", "session.json"} <= {path.name for path in kept.iterdir()}
 
 
 @requires_dbus_next

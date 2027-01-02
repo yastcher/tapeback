@@ -557,15 +557,12 @@ crossing one. Open: a check with a floor that only rises, as coverage has.
   and `identify_user_speaker` and what `assign_speakers` does with `user_speaker` and `stereo_wav`
   run in tests alone. They can go, with those tests, in a refactoring of their own.
 
-## 26. Found 2026-12-26: a session folder outlives its note
+## 26. Found 2026-12-26: a session folder outlives its note. Fixed 2027-01-02
 
-A session whose processing failed or was stopped keeps its folder, so that nothing is lost (ADR-022).
-Nothing takes it away later: `tapeback process` on the same recording makes the note and leaves the
-folder, and no command says it is there. At 1.6 GB an hour they add up to gigabytes, and the sound of
-a meeting stays on the disk after its recording was deleted from the vault. Open: `tapeback status`
-could count them with their size, and a command remove the ones whose recording lies in the vault byte
-for byte. A failure ends with the command that makes the note; Ctrl+C while a recording is processed
-names the folder alone.
+The command that makes the note takes the folder and removes it: `2027-01-02-what-a-stop-leaves.md`.
+Open: the folders of 0.12.0 and older. Their note may have been made by hand from `stereo.wav`, so
+nothing lists them, 1.6 GB an hour each. `tapeback status` could name those whose recording lies in
+the vault byte for byte.
 
 ## 27. Found 2026-12-27: the silence filter judges the other side word by word
 
@@ -666,13 +663,9 @@ that is not there shows as a recorder that dies and is restarted (ADR-022). Two 
 begins to record 0.8 s sooner. With the first, a computer without a microphone would not record at
 all, where today it records the other side.
 
-## 36. Found 2026-12-28: a file that was not transcribed leaves a copy in the vault each time
+## 36. Found 2026-12-28: a file that was not transcribed left a copy in the vault. Fixed 2027-01-02
 
-`tapeback process` copies the file into the vault first and transcribes it then. When that fails or is
-stopped with Ctrl+C, the copy stays without a note, and the next try makes another, `call_1.wav`: an
-hour of a stereo recording is 690 MB. `tapeback start` needs the copy, its other one is in the session
-folder; here the file itself is where it was. Open: remove the copy this run has made when it leaves no
-note, or copy only once there are words.
+The sound is copied with the note: `2027-01-02-what-a-stop-leaves.md`.
 
 ## 37. Found 2026-12-31: `voices learn` renames the note first and then looks for the voices by the new names
 

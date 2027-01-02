@@ -1,5 +1,6 @@
 """Obsidian vault I/O — save audio and markdown to vault directories."""
 
+import errno
 import os
 import shutil
 from pathlib import Path
@@ -44,6 +45,15 @@ def read_note(path: Path) -> str:
         return path.read_text(encoding="utf-8")
     except UnicodeDecodeError:
         raise TapebackError(f"{path} is not a note: it is not UTF-8 text.") from None
+
+
+def make_folders(settings: Settings) -> None:
+    """Of a vault that cannot be written the person hears now, not after the transcription."""
+    for folder in (settings.attachments_dir, settings.meetings_dir):
+        path = settings.vault_path / folder
+        path.mkdir(parents=True, exist_ok=True)
+        if not os.access(path, os.W_OK):
+            raise PermissionError(errno.EACCES, os.strerror(errno.EACCES), str(path))
 
 
 def save_audio_to_vault(

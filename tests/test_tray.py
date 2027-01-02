@@ -342,7 +342,10 @@ def test_quit_during_recording_stops_recorder(fake_parecord, tray_app, caplog):
     assert [process_state(call.pid) for call in fake_parecord()] == [None, None]
     tray_app._loop.call_soon_threadsafe.assert_called_once()
     # The session that was kept, not just the root it lives under.
-    assert f"Recording stopped on quit, files preserved in {directory}/" in caplog.text
+    assert (
+        "Recording stopped on quit. The recording is kept. To make its note, run "
+        f"`tapeback process {directory}`."
+    ) in caplog.text
     assert sorted(path.name for path in directory.glob("*.wav")) == ["mic.wav", "monitor.wav"]
 
 

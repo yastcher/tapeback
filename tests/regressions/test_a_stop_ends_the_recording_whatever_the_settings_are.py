@@ -2,11 +2,10 @@
 they were refused.
 
 They belong to the terminal the recording is stopped in: another folder's .env, a variable mistyped
-during the call. The recording ends whatever they are, and its sound waits for a run that can make
-the note (ADR-022).
+during the call. The recording ends whatever they are, and waits for a run that can make its note
+(ADR-022).
 """
 
-import shlex
 import shutil
 
 import pytest
@@ -68,15 +67,14 @@ def test_the_microphone_stops_and_the_line_makes_the_note_later(
     assert [process_state(recorder.pid) for recorder in fake_parecord()] == [None, None]
     assert not session_file().exists()
     folder = session_file().parent / "sessions" / SESSION
-    said, command, where = stopped.output.splitlines()[-1].rsplit("`", 2)
     assert stopped.exit_code == 1
-    assert said == (
-        f"Error: Processing failed: {why}. Its audio stays in {folder}. To make its note, run "
+    assert stopped.output.splitlines()[-1] == (
+        f"Error: Processing failed: {why}. The recording is kept. To make its note, run "
+        f"`tapeback process {folder}`."
     )
-    assert where == " where the recording started."
     assert not list(vault_env.iterdir())
 
-    later = runner.invoke(cli, shlex.split(command)[1:])
+    later = runner.invoke(cli, ["process", str(folder)])
 
     assert later.exit_code == 0, later.output + repr(later.exception)
     assert lines(vault_env) == [

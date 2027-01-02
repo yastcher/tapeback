@@ -27,11 +27,13 @@ from tests.fixtures import create_session_file
 
 def _recording(tmp_path: Path) -> tuple[Recorder, list[int]]:
     """A session whose two recorders run, each with its file on its command line."""
-    wavs = [tmp_path / "monitor.wav", tmp_path / "mic.wav"]
+    directory = tmp_path / "sessions" / "daily"
+    directory.mkdir(parents=True)
+    wavs = [directory / "monitor.wav", directory / "mic.wav"]
     sleeper = [sys.executable, "-c", "import time; time.sleep(100)"]
     pids = [spawn_recorder([*sleeper, str(wav)], wav.with_suffix(".log")) for wav in wavs]
     recorder = Recorder(state_dir=tmp_path)
-    create_session_file(recorder.session_file, pids=pids, wav_dir=tmp_path)
+    create_session_file(recorder.session_file, pids=pids, wav_dir=directory)
     return recorder, pids
 
 
@@ -76,8 +78,8 @@ def test_a_claim_left_by_a_dead_stop_is_taken_over(tmp_path):
     assert recorder.is_recording() is True
     stopped = recorder.stop()["takes"]
     assert [stopped[ch][0]["path"] for ch in ("monitor", "mic")] == [
-        str(tmp_path / "monitor.wav"),
-        str(tmp_path / "mic.wav"),
+        str(tmp_path / "sessions" / "daily" / "monitor.wav"),
+        str(tmp_path / "sessions" / "daily" / "mic.wav"),
     ]
     assert [process_state(pid) for pid in pids] == [None, None]
     assert not recorder.session_file.exists()
@@ -91,7 +93,8 @@ def test_a_recording_started_after_the_claim_keeps_its_session(tmp_path):
 
     def wait_while_a_new_recording_starts(stopping: list[int]) -> None:
         real_wait(stopping)
-        create_session_file(recorder.session_file, session_name="next")
+        begun = {"session_name": "next", "started_at": "2026-03-17T14:30:00.000001"}
+        create_session_file(recorder.session_file, **begun)
 
     with patch.object(_session, "wait_and_kill", wait_while_a_new_recording_starts):
         recorder.stop()

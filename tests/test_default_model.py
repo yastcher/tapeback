@@ -113,9 +113,9 @@ def test_a_first_call_without_a_network_gets_its_note_later(
     assert result.exit_code == 1
     assert why.startswith(
         "Error: Processing failed: the speech model could not be downloaded from huggingface.co "
-        "(ConnectionError). Its audio stays in "
+        "(ConnectionError). The recording is kept."
     )
-    assert not (vault_env / "meetings").exists()
+    assert list((vault_env / "meetings").iterdir()) == []
 
     again = runner.invoke(cli, shlex.split(command.removesuffix("`.")))
 

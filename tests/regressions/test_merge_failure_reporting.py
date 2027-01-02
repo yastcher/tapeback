@@ -45,10 +45,11 @@ def test_failed_merge_reports_the_reason_and_keeps_both_recordings(
     )
     assert (
         result.stderr.splitlines()[-1]
-        == f"Error: Processing failed: {detail}. Its audio stays in {session}."
+        == f"Error: Processing failed: {detail}. The recording is kept. To make its note, run "
+        f"`tapeback process {session}`."
     )
     assert sorted(p.name for p in session.glob("*.wav")) == ["mic.wav", "monitor.wav"]
-    assert not (vault_env / "meetings").exists()
+    assert [path for path in vault_env.rglob("*") if path.is_file()] == []
     [log] = log_dir.glob("*.json")
     raw_log = log.read_text()
     record = json.loads(raw_log)

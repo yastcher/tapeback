@@ -250,15 +250,19 @@ def start(
         # Peer `tapeback stop` won the race between is_recording() and stop().
         return
     except KeyboardInterrupt:
-        _echo_aborted(recorder, session_path)
+        _end_early(session_path, recorder)
 
 
-def _echo_aborted(recorder: Recorder, directory: Path) -> None:
-    if recorder.is_unfinished():
-        said = "Aborted. The recording is not finished: run 'tapeback stop' to make its note."
-    else:
-        said = f"Aborted during processing. Audio files kept in {directory}/"
-    click.echo(f"\n{said}", err=True)
+def _end_early(directory: Path, recorder: Recorder | None = None) -> None:
+    """Ctrl+C came before the note."""
+    if recorder is not None and recorder.is_unfinished():
+        kept = "The recording is not finished: run `tapeback stop` to make its note."
+    elif _session.waits_for_its_note(directory):
+        kept = _session.still_to_make(directory)
+    else:  # whoever stopped it in another terminal makes the note
+        return
+    click.echo(f"\nStopped. {kept}", err=True)
+    sys.exit(1)
 
 
 @cli.command()
@@ -279,8 +283,7 @@ def stop() -> None:
 
         stop_and_process(recorder, settings, on_status=_echo_status)
     except KeyboardInterrupt:
-        _echo_aborted(recorder, _session.directory(session))
-        sys.exit(1)
+        _end_early(_session.directory(session), recorder)
 
 
 def _settings_of_the_note(recorder: Recorder) -> Settings:
@@ -293,7 +296,7 @@ def _settings_of_the_note(recorder: Recorder) -> Settings:
 
 
 @cli.command(cls=_OneOnOne)
-@click.argument("audio_file", type=click.Path(exists=True, dir_okay=False))
+@click.argument("audio_file", type=click.Path(exists=True))
 @click.option("--name", default=None, help="Session name for output file")
 @click.option(
     "--model",
@@ -320,6 +323,9 @@ def process(  # noqa: PLR0913 -- click passes every option as an argument
     Stereo WAVs use both channels; other files use mono. Speaker labels depend
     on the transcription model and diarization settings.
 
+    A recording that got no note is kept in a directory, which the line about it
+    names. Give that one, and the note is what its stop would have made.
+
     \b
     Examples:
       tapeback process meeting.mp3
@@ -329,6 +335,11 @@ def process(  # noqa: PLR0913 -- click passes every option as an argument
     """
     settings = _settings_with(other_name, model)
     settings.diarize_mic = settings.diarize_mic or diarize_mic
+    if Path(audio_file).is_dir():
+        settings.diarize = settings.diarize and not no_diarize
+        settings.summarize = settings.summarize and not no_summarize
+        _process_recording(Path(audio_file), settings, name, other_name)
+        return
     if problem := speech_model_lacks(settings):
         raise click.ClickException(problem)
     _echo_remote_stt_notice(settings)
@@ -349,6 +360,23 @@ def process(  # noqa: PLR0913 -- click passes every option as an argument
         do_summarize=not no_summarize,
         on_status=_echo_status,
     )
+
+
+def _process_recording(
+    directory: Path, settings: Settings, name: str | None, other_name: str | None
+) -> None:
+    from tapeback._stopped import make_note, recording_in
+
+    session = recording_in(directory)
+    if name:
+        session["session_name"] = as_session_name(name)
+    if other_name:
+        session["other_name"] = other_name
+    _echo_remote_stt_notice(at_the_stop(settings, session))
+    try:
+        make_note(session, settings, _echo_status)
+    except KeyboardInterrupt:
+        _end_early(directory)
 
 
 def _speech_model(settings: Settings) -> str:

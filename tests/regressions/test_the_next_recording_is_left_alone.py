@@ -251,8 +251,7 @@ def test_a_second_ctrl_c_does_not_tell_to_stop_the_next_recording(
 
     result = first_terminal([recordings.first_has_begun], [_ctrl_c])
 
-    assert "Aborted" in result.output
-    assert "run 'tapeback stop'" not in result.output
+    assert "run `tapeback" not in result.output
     recordings.next_goes_on()
 
 

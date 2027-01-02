@@ -11,14 +11,13 @@ model and the user's Ctrl+C. Everything inside tapeback is real.
 """
 
 import os
-import shlex
 import signal
 import threading
 import time
 from pathlib import Path
 from shutil import which
 from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import numpy as np
 import pytest
@@ -328,36 +327,6 @@ def test_a_stop_within_the_first_second_says_so_too(runner, fake_audio, recordin
     _says_it_is_too_short(result)
 
 
-@pytest.mark.parametrize(
-    ("told", "again"),
-    [
-        ({}, "`"),
-        ({"summarize": False}, " --no-summarize` where the recording started"),
-        ({"mask_pii": True}, "` where the recording started"),
-    ],
-    ids=["nothing else", "no summary", "what no option says"],
-)
-def test_a_stop_whose_processing_fails_says_where_the_audio_stays(
-    runner, vault_env, recording_started, told, again
-):
-    """And what the recording was started with: neither the file keeps it nor this terminal."""
-    recording_started(SESSION, other_name="Anna Smith", diarize_mic=True, **told)
-    model = MagicMock()
-    model.transcribe.side_effect = RuntimeError("decoder exploded")
-
-    with patch("tapeback._whisper.WhisperModel", return_value=model):
-        result = runner.invoke(cli, ["stop"])
-
-    assert result.exit_code == 1
-    assert isinstance(result.exception, SystemExit)
-    assert result.output.splitlines()[-1] == (
-        "Error: Processing failed: decoder exploded. "
-        f"Its audio stays in {_sessions_root() / SESSION}. "
-        f"To make its note, run `tapeback process {vault_env}/attachments/audio/{SESSION}.wav "
-        f"--with 'Anna Smith' --diarize-mic{again}."
-    )
-
-
 def test_a_vault_that_cannot_be_written_costs_no_note(runner, vault_env, recording_started):
     """A disk that is not mounted, or a full one: the command waits for it in the last line."""
     recording_started(SESSION, diarize=False, summarize=False)
@@ -366,18 +335,14 @@ def test_a_vault_that_cannot_be_written_costs_no_note(runner, vault_env, recordi
     result = runner.invoke(cli, ["stop"])
 
     session = _sessions_root() / SESSION
-    said, command = result.output.splitlines()[-1].split(" To make its note, run `tapeback ")
+    said = result.output.splitlines()[-1]
     assert said.startswith("Error: Processing failed: [Errno 20] Not a directory: ")
-    assert said.endswith(f"Its audio stays in {session}.")
-    assert command == (
-        f"process {session}/stereo.wav --name {SESSION} --no-diarize --no-summarize` "
-        "where the recording started."
-    )
+    assert said.endswith(f"To make its note, run `tapeback process {session}`.")
 
     (vault_env / "attachments").unlink()
     heard = mock_whisper_by_channel([(0.0, 2.0, "I will send it.")], [(2.0, 4.0, "Thanks.")])
     with patch("tapeback._whisper.WhisperModel", return_value=heard):
-        result = runner.invoke(cli, shlex.split(command.split("`")[0]))
+        result = runner.invoke(cli, ["process", str(session)])
 
     assert result.exit_code == 0, result.output
     note = (vault_env / "meetings" / f"{SESSION}.md").read_text()

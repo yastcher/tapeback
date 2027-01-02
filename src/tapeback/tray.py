@@ -336,9 +336,8 @@ class TrayApp:
         if owner not in (0, os.getpid()) and _session.process_running(owner):
             return
         stopped = recorder.stop()
-        logger.info(
-            "Recording stopped on quit, files preserved in %s/", _session.directory(stopped)
-        )
+        kept = _session.still_to_make(_session.directory(stopped))
+        logger.info("Recording stopped on quit. %s", kept)
 
     def _let_a_stop_end(self, stopping: threading.Thread, recorder: Recorder) -> None:
         """A Stop asked for here may have claimed the recording and not ended its recorders yet:

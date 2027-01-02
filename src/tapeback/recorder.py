@@ -24,16 +24,6 @@ class NoActiveRecording(TapebackError):
     """Raised when stop() is called with no session in progress."""
 
 
-class ProcessingFailed(TapebackError):
-    """A stopped recording whose processing failed; its audio stays for another try, and `again`
-    tells of that try, once there is a file for it."""
-
-    def __init__(self, directory: Path, error: Exception, again: str) -> None:
-        reason = str(error) or type(error).__name__
-        then = f" To make its note, {again}." if again else ""
-        super().__init__(f"Processing failed: {reason}. Its audio stays in {directory}.{then}")
-
-
 class RecordingTooShort(TapebackError):
     """Neither channel holds a second of audio: a stop came that soon, or no sound did."""
 
@@ -373,8 +363,8 @@ class Recorder:
             )
 
     def stop(self) -> SessionData:
-        """Claim the session, stop its recorders (SIGTERM, then SIGKILL after 5 s) and
-        remove session.json: the only place that removes it (ADR-022).
+        """Claim the session, stop its recorders (SIGTERM, then SIGKILL after 5 s), leave what is
+        known of it with its sound and remove session.json: the only place that does (ADR-022).
 
         Returns the session it stopped. Raises NoActiveRecording when there is no
         session or another stop has claimed it.
@@ -395,11 +385,6 @@ class Recorder:
             # One that died earlier may be our zombie, which does not run.
             _session.reap(recorder["pid"], os.WNOHANG)
 
-        with _session.locked(self._lock_file):
-            # A recording started after the claim is not this stop's to remove.
-            if _session.read_session(self._session_file) == session:
-                self._session_file.unlink()
-
         if "ticks" in session:
             second = stopped - session["ticks"]
             lasts = [row[-1] for row in session["takes"].values() if "ended" not in row[-1]]
@@ -407,6 +392,12 @@ class Recorder:
                 alive = last["pid"] in live
                 last["until"] = second if alive else _ended_at(last, session, second, epoch)
             session["stopped"] = max((last["until"] for last in lasts), default=second)
+        _session.keep(session)
+
+        with _session.locked(self._lock_file):
+            # A recording started after the claim is not this stop's to remove.
+            if self.of(session).is_unfinished():
+                self._session_file.unlink()
         return session
 
     def session_to_stop(self) -> SessionData:

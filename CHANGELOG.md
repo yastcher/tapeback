@@ -29,7 +29,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **pyannote is an option now, for more than eight people on one side of a call.** Set `TAPEBACK_DIARIZE_ENGINE=pyannote`; its package and token are as before. Without that setting `TAPEBACK_HF_TOKEN`, `TAPEBACK_MAX_SPEAKERS` and `TAPEBACK_CLUSTERING_THRESHOLD` do nothing, as the output says of the last two when they are set, and the `tapeback-diarize` package can be removed.
 - `tapeback voices learn` takes 15 seconds of a person's own speech with nobody talking over it: a voice learned from scraps could give a stranger their name.
 - `tapeback voices learn` does not add a voice to a person it is nothing like: with two people of one name in a profile, both went by it in every later note. A name typed in other letters, `ann` for `Ann`, is the same person, and a note with both is refused.
-- When a recording cannot be processed, or the vault cannot be written, the line about it ends with the command that makes its note later, with the options the recording was started with.
+- **A recording that got no note is one command away from it.** When the processing fails, a setting is refused or the tray is quit during a call, the recording is kept with all its start was told, and the line about it ends with `tapeback process <its directory>`. It works in any terminal, and for the directories earlier versions left, too. Until now such a line said where the sound lay, and after a failed merge no command could make a note of it.
 
 ### Fixed
 - **A letter typed in the terminal could cut a note short.** While a long call is being prepared, ffmpeg read what you typed, and a "q" ended it there: the note had the first minutes and not a word about the rest. In a shell loop over a list of files it ate the list.
@@ -49,6 +49,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **What was heard in both channels stands in the note once, under who said it.** Your voice coming back from the other side used to make a speaker of its own, and the other side coming out of your loudspeakers could stand under your name. Such a copy is told by its sound, so an answer in the same words stays, and the output says how many words were left out.
 - `tapeback process` that fails or is stopped with Ctrl+C no longer leaves a copy of the meeting's sound in `/tmp`.
 - Processing a recording again reuses the words of the last run, as the README said, so only the speakers and the summary take time. It used to transcribe the whole meeting again, and to pay for a cloud upload again.
+- A run that ends without a note leaves no copy of the sound in the vault. Every try used to add one, `call_1.wav`, 690 MB for an hour.
 - A note links its own recording when the vault already had one of that name; it used to link the other meeting's.
 - The line about the graphics card (clock, temperature, memory, throttling) is back in the output: NVIDIA's driver 620 writes the temperature with a fraction, and tapeback dropped the whole line.
 - The speakers a cloud model told apart stay in the note when it gave the beginning of the call no speaker. The whole other side used to become "Other".

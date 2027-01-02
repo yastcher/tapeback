@@ -237,9 +237,7 @@ def test_legacy_model_error_explains_migration_without_reupload(
     ) in result.output
     assert PRIVATE_DETAIL not in result.output
     assert list((vault_env / "meetings").glob("*.md")) == []
-    assert (
-        vault_env / "attachments" / "audio" / "stt-stand.wav"
-    ).read_bytes() == audio.read_bytes()
+    assert list((vault_env / "attachments" / "audio").iterdir()) == []
     logs = list(log_dir.glob("*.json"))
     assert len(logs) == 1
     assert PRIVATE_DETAIL not in logs[0].read_text()
