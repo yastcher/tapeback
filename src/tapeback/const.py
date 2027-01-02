@@ -20,6 +20,8 @@ FILE_MONITOR = "monitor.wav"
 FILE_SESSION = "session.json"
 # How often `tapeback start` and the tray look at the recorders while recording.
 RECORDER_POLL_SECONDS = 1.0
+# What the speech model lacks is mostly known at once, and then told among the first lines.
+ANSWERED_AT_ONCE_SECONDS = 1.0
 # Each channel as the person reads about it: a dead recorder, a gap in the note.
 CHANNEL_NAMES = {"mic": "the microphone", "monitor": "the system audio"}
 

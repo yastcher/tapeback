@@ -1,5 +1,6 @@
 import contextlib
 import sys
+import threading
 import time
 from collections.abc import Callable
 from importlib.metadata import version as _pkg_version
@@ -252,8 +253,10 @@ def _watch(
 
         click.echo("Run 'tapeback stop' to finish and transcribe.", err=True)
         click.echo("Or press Ctrl+C to stop and transcribe now.", err=True)
-        if problem := speech_model_lacks(settings):
-            click.echo(f"Warning: this call will get no transcript: {problem}", err=True)
+        # Seconds of the Hub's silence are no reason to leave the recorders unwatched.
+        asking = threading.Thread(target=_warn_of_no_transcript, args=(settings,), daemon=True)
+        asking.start()
+        asking.join(const.ANSWERED_AT_ONCE_SECONDS)
 
         recorders = RecorderWatch(recorder, settings)
         watch = MonitorWatch(directory / const.FILE_MONITOR, settings)
@@ -270,6 +273,11 @@ def _watch(
     finally:
         if live_transcriber is not None:
             live_transcriber.stop()
+
+
+def _warn_of_no_transcript(settings: Settings) -> None:
+    if problem := speech_model_lacks(settings):
+        click.echo(f"Warning: this call will get no transcript: {problem}", err=True)
 
 
 def _end_early(directory: Path, recorder: Recorder | None = None) -> None:

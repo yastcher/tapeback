@@ -4,11 +4,14 @@ beginning, what transcribes at once refuses, and what needs no speech model does
 
 import shutil
 import threading
+import time
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
 
 from tapeback import _models, cli_setup
+from tapeback import cli as cli_module
 from tapeback.cli import cli
 from tapeback.settings import get_settings
 from tests.calls import LONG_CALL, MINE, SESSION, note, process, two_long_speeches
@@ -61,6 +64,36 @@ def test_a_call_is_recorded_and_the_warning_comes_at_its_beginning(runner, vault
     assert lines[-1].startswith(f"Error: Processing failed: {why}. The recording is kept.")
     kept = session_file().parent / "sessions" / "call"
     assert {"mic.wav", "monitor.wav", "session.json"} <= {path.name for path in kept.iterdir()}
+
+
+def test_the_recorders_are_watched_while_the_hub_is_silent(
+    runner, vault_env, fake_parecord, monkeypatch
+):
+    """It was asked first, for up to ten seconds, and one that had died was not restarted."""
+    answers, answered = threading.Event(), threading.Event()
+
+    def silent_hub(_url, *, timeout):
+        answers.wait(WAIT_SECONDS)
+        answered.set()
+        raise no_such_file()
+
+    monkeypatch.setattr(_models, "get_hf_file_metadata", silent_hub)
+    monkeypatch.setenv("TAPEBACK_STT_MODEL", "openai/whisper-large-v3")
+    monkeypatch.setenv("FAKE_PARECORD_DIE", "fake.mic.0")
+    watched = []
+
+    def until_it_is_restarted(_seconds: float) -> None:
+        if len(fake_parecord()) == 3:
+            watched.append(not answered.is_set())
+            answers.set()
+            raise KeyboardInterrupt
+        time.sleep(0.01)
+
+    monkeypatch.setattr(cli_module, "time", SimpleNamespace(sleep=until_it_is_restarted))
+
+    runner.invoke(cli, ["start", "call", *PLAIN])
+
+    assert watched == [True]
 
 
 @requires_dbus_next
