@@ -173,10 +173,30 @@ def test_a_call_is_recorded_whatever_its_name(runner, vault_env, fake_parecord):
     assert (vault_env / "meetings" / "weekly-standup.md").exists()
 
 
-def test_a_name_with_nothing_to_keep_is_refused(told, vault_env):
-    assert told("start", "...") == (
-        "Error: Invalid session name: ''. Only alphanumerics, dashes, and underscores are allowed."
-    )
+@pytest.mark.parametrize(("first", "kept"), [("", "Ж" * 100), ("a", "a" + "Ж" * 99)])
+def test_a_long_name_is_cut_before_the_work_and_not_after_it(
+    first, kept, runner, vault_env, tmp_path
+):
+    """A Cyrillic letter is two bytes, and the disk takes 255 with all that tapeback adds: the whole
+    transcription was lost to "File name too long"."""
+    audio = tmp_path / f"{first}{'Ж' * 124}.wav"
+    create_silent_wav(audio, duration=2.0)
+    model = mock_whisper_transcribe([(0.0, 2.0, SAID)])
+
+    with patch("tapeback._whisper.WhisperModel", return_value=model):
+        result = runner.invoke(cli, ["process", str(audio), *PLAIN])
+
+    assert result.exit_code == 0, result.output + repr(result.exception)
+    assert [note.stem for note in (vault_env / "meetings").iterdir()] == [kept]
+    assert [sound.stem for sound in (vault_env / "attachments" / "audio").iterdir()] == [kept]
+
+
+def test_a_name_with_nothing_to_keep_is_refused(told, vault_env, tmp_path):
+    why = "cannot name a note: it has no letter and no digit. For a file, give a name with --name."
+    (tmp_path / "🎉.wav").touch()
+
+    assert told("start", "...") == f"Error: '...' {why}"
+    assert told("process", str(tmp_path / "🎉.wav")) == f"Error: '🎉' {why}"
 
 
 def test_a_defect_keeps_its_traceback(runner, vault_env, tmp_path):

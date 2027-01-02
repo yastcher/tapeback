@@ -36,6 +36,8 @@ class RecordingTooShort(TapebackError):
 
 
 _SESSION_NAME_RE = re.compile(r"^[\w-]+$")
+# A file name takes 255 bytes, and this one gets `_12`, `_live.md` or `.wav.partial` after it.
+LONGEST_NAME_BYTES = 200
 
 _SESSIONS_DIR_NAME = "sessions"
 
@@ -146,7 +148,13 @@ def validate_session_name(session_name: str) -> None:
 
 def as_session_name(text: str) -> str:
     """What somebody calls a recording, or a file its owner has named, fit to be a path."""
-    return re.sub(r"[^\w-]+", "-", text).strip("-")
+    name = re.sub(r"[^\w-]+", "-", text).strip("-")
+    if not name:
+        raise TapebackError(
+            f"{text!r} cannot name a note: it has no letter and no digit. For a file, give a name "
+            "with --name."
+        )
+    return name.encode()[:LONGEST_NAME_BYTES].decode(errors="ignore")
 
 
 def detect_devices(settings: Settings) -> tuple[str, str]:

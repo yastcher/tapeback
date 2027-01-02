@@ -58,7 +58,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **A Whisper download that was cut off is finished by the next run.** It used to leave a part of the model in the cache, and every run after that failed until somebody deleted it. The output now says when the model is being downloaded.
 - The filter of the subtitles Whisper makes up over silence took real words along: the first one after a "Thanks for watching.", and in Russian a whole question about subtitles.
 - **What a command cannot do, it says in one line:** a file with no sound in it, a model that could not be downloaded, a second `tapeback start`, a summary without an LLM key. It was a page of Python's traceback, in the tray's log too.
-- A recording and a file can have any name: `tapeback start "weekly standup"` makes `weekly-standup`, and `tapeback process "My meeting.mp3"` works. A space or a dot used to be an error.
+- A recording and a file can have any name with a letter or a digit in it: `tapeback start "weekly standup"` makes `weekly-standup`, and `tapeback process "My meeting.mp3"` works. A space or a dot used to be an error.
 - With `TAPEBACK_LIVE=true` the terminal says that the speech model is being downloaded, and says in one line, once, why a live note gets no words: it was a page of Python's traceback every minute. A minute when one side is silent is not a warning any more, and the live note no longer pushes finished transcripts out of the cache a stopped run is picked up from.
 - **The live note loses less.** A sentence said across the end of a minute is whole: it used to break off in the middle. When the speech model fails half-way through a minute, the rest of it is read again. One side's words stay when the other side fails, and so does a reply that two people begin at once.
 - A Whisper of your own that cannot work, in OpenAI's original format or in a folder that is not there, is reported when the recording starts, in the tray's log too, and by `tapeback process` at once. It used to come out after the call, as "Unable to open file 'model.bin'".
@@ -73,6 +73,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Somebody you know by the name you go by yourself (`TAPEBACK_YOUR_NAME`) is no longer you in the note: both sides of the call used to be one person. They are Speaker N, and the output says how to give them another name.
 - `tapeback voices learn` no longer takes a colleague's voice for Anna's. When a note made without diarization had the whole other side under her name, the voice heard longer was kept as hers, and named her in every later note. Now two voices in one person's lines teach nothing, and the output says how to tell them apart.
 - `tapeback setup` and `tapeback status` say when the package for summaries is missing, and call it as the AUR and the `.deb` do. It used to come out after the call, with a command for pip. A transcription in the cloud without its package is refused before the call, too.
+- The words of past calls, which make a second run quick, are readable by you alone: `~/.local/share/tapeback/resume` was open to every user of the machine.
 
 ## [0.12.0] — 2026-12-23
 
