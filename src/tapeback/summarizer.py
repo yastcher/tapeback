@@ -17,7 +17,9 @@ from tapeback.formatter import (
     ROOM_SPEAKERS_FIELD,
     RUN_AGAIN,
     SPEAKER_LINE,
-    TRANSCRIPT_TITLE,
+    remember_summary,
+    summary_of,
+    transcript_of,
 )
 from tapeback.models import ActionItem, Summary
 from tapeback.settings import Settings, SummaryTemplate
@@ -75,16 +77,8 @@ _LANGUAGE_RULE = (
 # A language code as Whisper writes it; anything else in the field is not passed on.
 _LANGUAGE_CODE = re.compile(r"^language: ([a-z]{2,3})$", re.MULTILINE)
 
-# The summary as format_summary_markdown writes it, to the rule it ends with.
-_SUMMARY = re.compile(r"\n?^## Summary\n.*?(?:^---\n|\Z)", re.MULTILINE | re.DOTALL)
 # A title that is more than the date and time tapeback names a recording by.
-_NAMED_TITLE = re.compile(r"\A# Meeting (?!\d{4}-\d\d-\d\d \d\d:\d\d$).*", re.MULTILINE)
-
-# A diarized note used to print the raw You/Other transcript and then the diarized
-# copy of the same text. Only the copy is sent: the raw half doubled the input.
-_RAW_TRANSCRIPT = re.compile(
-    r"^## Transcript\n.*?^## Diarized Transcript\n+", re.MULTILINE | re.DOTALL
-)
+_NAMED_TITLE = re.compile(r"\A# (?!Meeting \d{4}-\d\d-\d\d \d\d:\d\d$).*", re.MULTILINE)
 
 
 def _strip_markdown_fences(raw: str) -> str:
@@ -315,20 +309,21 @@ def summarize(
 
 def format_summary_markdown(summary: Summary) -> str:
     """Convert Summary to markdown string for insertion into transcript file."""
-    lines = ["\n## Summary\n", summary.brief, ""]
+    # Nothing of the LLM's passes for a heading or a rule of the note: below, a task is a line.
+    lines = ["\n## Summary\n", re.sub(r"^(?=#|---)", r"\\", summary.brief, flags=re.M), ""]
 
     if not summary.is_trivial:
         if summary.action_items:
             lines.append("\n### Action Items\n")
             for item in summary.action_items:
                 deadline = f" by {item.deadline}" if item.deadline else ""
-                lines.append(f"- [ ] **{item.assignee}:** {item.action}{deadline}")
+                task = f"- [ ] **{item.assignee}:** {item.action}{deadline}"
+                lines.append(" ".join(task.split()))
             lines.append("")
 
         if summary.key_decisions:
             lines.append("\n### Key Decisions\n")
-            for decision in summary.key_decisions:
-                lines.append(f"- {decision}")
+            lines += [" ".join(f"- {decision}".split()) for decision in summary.key_decisions]
             lines.append("")
 
     lines.append("\n---\n")
@@ -360,35 +355,24 @@ def summarize_note(md_content: str, transcript: str, settings: Settings) -> Summ
 
 
 def extract_transcript_from_markdown(md_content: str) -> str:
-    """Extract the transcript portion (from '# Meeting ...' onward).
+    """Extract the transcript portion.
 
     Skips YAML frontmatter, any existing summary section, the raw half of an older
     diarized note, and the command that runs the recording again: its --with may name
     somebody who never spoke, and masking knows the names of those who did.
     """
-    # Find the transcript header
-    match = TRANSCRIPT_TITLE.search(md_content)
-    if match:
-        return RUN_AGAIN.sub("", _RAW_TRANSCRIPT.sub("", md_content[match.start() :]))
-    return ""
+    return RUN_AGAIN.sub("", transcript_of(md_content))
 
 
 def inject_summary_into_markdown(existing_md: str, summary_md: str) -> str:
     """The note with this summary between its front matter and its transcript, in the place of the
-    one it had. What a person has written there stays."""
+    one it had. What a person has written there stays, a summary they have changed among it."""
     frontmatter = FRONT_MATTER.match(existing_md)
-    start = frontmatter.end() if frontmatter else 0
-    transcript = TRANSCRIPT_TITLE.search(existing_md, start)
-    end = transcript.start() if transcript else start
-    between = existing_md[start:end]
-    had = _SUMMARY.search(between)
-    before, after = (between[: had.start()], between[had.end() :]) if had else ("", between)
-    return existing_md[:start] + before + summary_md + after + existing_md[end:]
-
-
-def has_summary(md_content: str) -> bool:
-    title = TRANSCRIPT_TITLE.search(md_content)
-    return _SUMMARY.search(md_content, 0, title.start() if title else len(md_content)) is not None
+    start = end = frontmatter.end() if frontmatter else 0
+    had = summary_of(existing_md)
+    if had and had.as_written:
+        start, end = had.start, had.end
+    return remember_summary(existing_md[:start] + summary_md + existing_md[end:], start)
 
 
 def put_summary(path: Path, summary: Summary) -> None:

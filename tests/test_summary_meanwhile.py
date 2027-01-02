@@ -68,13 +68,13 @@ def test_a_new_summary_takes_the_place_of_the_old_one_alone(runner, note):
     runner.invoke(cli, ["summarize", str(note)])
     edit(note, "## Summary", "With Ann and Boris.\n\n## Summary")
     edit(note, "# Meeting", "Ask Boris for the contract.\n\n# Meeting")
-    edit(note, BRIEF, "An old brief.")
     once = note.read_text()
 
     result = runner.invoke(cli, ["summarize", str(note)])
 
     assert result.exit_code == 0, result.output
-    assert note.read_text() == once.replace("An old brief.", BRIEF)
+    assert note.read_text() == once
+    assert once.count(BRIEF) == 1
 
 
 def test_a_note_moved_by_then_is_not_made_anew(runner, note, llm_endpoint):

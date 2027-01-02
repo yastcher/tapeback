@@ -16,7 +16,7 @@ import click
 from tapeback import const
 from tapeback._lazy import engine_lacks
 from tapeback._speaker_name import is_room_label, speaker_name_problem
-from tapeback.formatter import SPEAKER_LINE
+from tapeback.formatter import SPEAKER_LINE, summary_of
 from tapeback.settings import get_settings
 
 if TYPE_CHECKING:
@@ -81,7 +81,6 @@ def learn(note: Path, renames: tuple[str, ...]) -> None:
     from tapeback.diarizer import SpeakersUnknown
     from tapeback.models import VoiceSample
     from tapeback.pipeline import voices_of_recording
-    from tapeback.summarizer import has_summary
     from tapeback.vault import read_note, rewrite_note
     from tapeback.voice_profiles import load_profiles, profiles_to_change, save_profiles
 
@@ -114,7 +113,7 @@ def learn(note: Path, renames: tuple[str, ...]) -> None:
             save_profiles(lesson.profiles)
     there_still = not heard.held or rewrite_note(note, lambda now: rename_speakers(now, heard.held))
     learned = _tell(note, recording, names, typed, heard, lesson)
-    if any(speaker_name_problem(label) is None for label in heard.held) and has_summary(markdown):
+    if any(speaker_name_problem(label) is None for label in heard.held) and summary_of(markdown):
         anew = shlex.join(["tapeback", "summarize", str(note)])
         click.echo(f"The summary was written with the old names: `{anew}` writes it anew.")
     if not there_still:

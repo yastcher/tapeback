@@ -7,7 +7,7 @@ from tapeback._learning import (
     note_speakers,
     rename_speakers,
 )
-from tapeback.formatter import TranscriptMeta, format_markdown
+from tapeback.formatter import TranscriptMeta, format_markdown, remember_summary
 from tapeback.models import Segment
 
 NOTE = (
@@ -34,6 +34,25 @@ NOTE = (
     "\n"
     "[00:01:00] **Speaker 2:** It passes.\n"
 )
+
+
+def _call_with(ann: str, boris: str) -> str:
+    """The note of a recording called Ann, which was cut short."""
+    segments = [
+        Segment(0.0, 2.0, "I am Ann, and this is Boris.", speaker=ann),
+        Segment(5.0, 7.0, "Ann Smith, and not Ann.", speaker="Ann Smith"),
+        Segment(9.0, 11.0, "Hello, Ann.", speaker=boris),
+    ]
+    again = "run `tapeback process attachments/audio/Ann.wav --with Ann` in the vault"
+    meta = TranscriptMeta(
+        session_name="Ann",
+        audio_rel_path="attachments/audio/Ann.wav",
+        duration_seconds=11.0,
+        language="en",
+        stt_model="gigaam-v4",
+        run_again=(("Interrupted: this transcript covers only a part of the recording", again),),
+    )
+    return format_markdown(segments, meta)
 
 
 def test_a_notes_recording_is_its_audio_field():
@@ -67,25 +86,6 @@ def test_a_name_goes_in_as_it_is():
     assert rename_speakers("Speaker 1 left", {"Speaker 1": r"Ann\1"}) == r"Ann\1 left"
 
 
-def _call_with(ann: str, boris: str) -> str:
-    """The note of a recording called Ann, which was cut short."""
-    segments = [
-        Segment(0.0, 2.0, "I am Ann, and this is Boris.", speaker=ann),
-        Segment(5.0, 7.0, "Ann Smith, and not Ann.", speaker="Ann Smith"),
-        Segment(9.0, 11.0, "Hello, Ann.", speaker=boris),
-    ]
-    again = "run `tapeback process attachments/audio/Ann.wav --with Ann` in the vault"
-    meta = TranscriptMeta(
-        session_name="Ann",
-        audio_rel_path="attachments/audio/Ann.wav",
-        duration_seconds=11.0,
-        language="en",
-        stt_model="gigaam-v4",
-        run_again=(("Interrupted: this transcript covers only a part of the recording", again),),
-    )
-    return format_markdown(segments, meta)
-
-
 def test_what_is_called_after_a_person_and_what_was_said_stay():
     """Scenario: the call is named after the person."""
     assert rename_speakers(_call_with("Ann", "Boris"), {"Ann": "Anya"}) == _call_with(
@@ -104,7 +104,65 @@ def test_a_longer_name_is_not_the_shorter_one_with_something_after_it():
 
     renamed = rename_speakers(summary, {"Ann": "Anya", "Ann Smith": "Annie"})
 
-    assert renamed == summary.replace("Ann Smith asked Ann.", "Annie asked Anya.")
+    expected = summary.replace("Ann Smith asked Ann.", "Annie asked Anya.")
+    assert renamed == remember_summary(expected, len("---\n---\n"))
+
+
+def test_names_somebody_wrote_beside_the_summary_are_their_own():
+    last_week = "[00:05:00] **Speaker 3:** The budget is mine.\n"
+    own = f"I told Boris that Ann is late, and Speaker 3 is not.\n{last_week}"
+    summary = "\n## Summary\n\nAnn promised Boris the report.\n\n---\n"
+
+    renamed = rename_speakers(
+        f"---\n---\n{own}{summary}{own}\n# Meeting\n\n**Duration:** 1s | **Language:** en\n",
+        {"Ann": "Boris", "Boris": "Ann", "Speaker 3": "Vera"},
+    )
+
+    kept = own.replace("Speaker 3 is not", "Vera is not")
+    swapped = "\n## Summary\n\nBoris promised Ann the report.\n\n---\n"
+    expected = (
+        f"---\n---\n{kept}{swapped}{kept}\n# Meeting\n\n**Duration:** 1s | **Language:** en\n"
+    )
+    assert renamed == remember_summary(expected, len(f"---\n---\n{kept}"))
+
+
+def test_who_has_a_longer_name_keeps_it_in_the_summary():
+    """Nobody typed it: it is on a line of the note."""
+    length = "**Duration:** 9s | **Language:** en"
+    said = "[00:00:01] **Ann:** Yes.\n\n[00:00:02] **Ann Smith:** No.\n"
+    summary = "## Summary\n\nAnn Smith asked Ann.\n\n---\n"
+    note = f"---\n---\n\n{summary}\n# Meeting\n\n{length}\n\n{said}"
+
+    renamed = rename_speakers(note, {"Ann": "Boris"})
+
+    assert "\nAnn Smith asked Boris.\n" in renamed
+    assert "**Boris:** Yes." in renamed
+    assert "**Ann Smith:** No." in renamed
+
+
+def test_of_a_note_of_0_9_the_half_with_the_speakers_is_read():
+    """It had the transcript twice, as You and Other first."""
+    note = (
+        "# Meeting\n\n**Duration:** 30s | **Language:** en\n\n## Transcript\n\n"
+        "[00:00:01] **Other:** Yes.\n\n[00:00:20] **You:** No.\n\n---\n\n## Diarized Transcript\n\n"
+        "[00:00:01] **Speaker 1:** Yes.\n\n[00:00:20] **You:** No.\n"
+    )
+
+    assert note_speakers(note, 30.0) == {"Speaker 1": [(1.0, 20.0)], "You": [(20.0, 30.0)]}
+
+
+def test_a_note_without_front_matter_is_renamed_as_any_other():
+    note = "# Meeting\n\n[00:00:01] **Ann:** Hello.\n"
+
+    assert rename_speakers(note, {"Ann": "Anya"}) == note.replace("Ann", "Anya")
+
+
+def test_a_note_with_a_title_of_ones_own_is_renamed_as_any_other():
+    note = _call_with("Ann", "Boris").replace("# Meeting", "# The budget,")
+
+    assert rename_speakers(note, {"Ann": "Anya"}) == _call_with("Anya", "Boris").replace(
+        "# Meeting", "# The budget,"
+    )
 
 
 def test_a_line_past_the_first_hour_starts_where_its_timecode_says():

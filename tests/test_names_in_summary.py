@@ -119,25 +119,26 @@ def test_preview_without_room_metadata_masks_a_profile_named_room_one(tmp_vault)
 @pytest.mark.parametrize(
     ("title", "masked"),
     [
-        ("2026-12-26 10:30", " 2026-12-26 10:30"),
-        ("Anna-Petrova 00:00", ""),
-        ("2026-12-26 Anna", ""),
-        ("2026-12-26 10:30, Anna Petrova", ""),
+        ("Meeting 2026-12-26 10:30", "Meeting 2026-12-26 10:30"),
+        ("Meeting Anna-Petrova 00:00", "Meeting"),
+        ("Meeting 2026-12-26 Anna", "Meeting"),
+        ("Meeting 2026-12-26 10:30, Anna Petrova", "Meeting"),
+        ("The budget, with Anna-Petrova", "Meeting"),
     ],
-    ids=["tapeback's own", "a name", "a date and a name", "written in by hand"],
+    ids=["tapeback's own", "a name", "a date and a name", "written in by hand", "one's own"],
 )
 def test_with_masking_the_name_of_a_recording_goes_whole(tmp_vault, llm_endpoint, title, masked):
     """`start "Anna Petrova"` makes Anna-Petrova of it, which is none of the names masked."""
     settings = _settings(tmp_vault, llm_endpoint.url, other_name="Anna Petrova")
     masking = settings.model_copy(update={"mask_pii": True})
-    transcript = f"# Meeting {title}\n\n[00:00:01] **Anna Petrova:** Hello.\n"
+    transcript = f"# {title}\n\n[00:00:01] **Anna Petrova:** Hello.\n"
 
     summarize(transcript, settings)
     summarize(transcript, masking)
 
     plain, hidden = (json.loads(it.body)["messages"][1]["content"] for it in llm_endpoint.requests)
     assert plain == transcript
-    assert hidden == f"# Meeting{masked}\n\n[00:00:01] **[TERM_1]:** Hello.\n"
+    assert hidden == f"# {masked}\n\n[00:00:01] **[TERM_1]:** Hello.\n"
     assert masked_preview(transcript, masking)[0] == hidden
 
 

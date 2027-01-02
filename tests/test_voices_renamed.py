@@ -15,6 +15,7 @@ import pytest
 
 from tapeback import _nemotron
 from tapeback.cli import cli
+from tapeback.formatter import remember_summary
 from tapeback.models import VoiceProfile, VoiceSample
 from tapeback.voice_profiles import load_profiles, save_profiles
 from tests.calls import (
@@ -273,8 +274,8 @@ def test_a_note_says_how_to_write_its_summary_anew(runner, note, call):
     call()
     title = "# Meeting 2026-12-26 10:30"
     summary = "\n## Summary\n\nSpeaker 1 has the numbers, and Speaker 2 the plan.\n\n---\n"
-    assert title in note.read_text()
-    note.write_text(note.read_text().replace(title, f"{summary}\n{title}"))
+    before, _title, after = note.read_text().partition(title)
+    note.write_text(remember_summary(f"{before}{summary}\n{title}{after}", len(before)))
 
     first = learn(runner, note, "Speaker 1=Boris", "Speaker 2=Ann")
 

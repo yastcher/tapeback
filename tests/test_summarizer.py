@@ -207,6 +207,20 @@ def test_extract_transcript_no_meeting_header():
     assert result == ""
 
 
+def test_a_note_with_a_title_of_ones_own_is_summarized_as_any_other():
+    """It was refused: no transcript found in it. And a second summary would stand by the first."""
+    front = "---\ndate: 2026-03-20\n---\n"
+    length = "**Duration:** 1s | **Language:** en"
+    said = f"# The budget\n\n{length}\n\n---\n\n[00:00:01] **You:** Shall we start?\n"
+
+    assert extract_transcript_from_markdown(front + said) == said
+    once = inject_summary_into_markdown(front + said, "\n## Summary\n\nFirst.\n\n\n---\n")
+    twice = inject_summary_into_markdown(once, "\n## Summary\n\nSecond.\n\n\n---\n")
+    # Notes keep the hash, and a later version has to come to the same one.
+    marked = '---\ndate: 2026-03-20\nsummary_hash: "715afc34"\n---\n'
+    assert twice == f"{marked}\n## Summary\n\nSecond.\n\n\n---\n{said}"
+
+
 def test_extract_transcript_drops_the_raw_half_of_an_older_note():
     """An older note printed the transcript twice; only the diarized copy is kept."""
     result = extract_transcript_from_markdown(TWO_SECTION_NOTE)

@@ -577,7 +577,8 @@ tapeback stop                      Stop recording from another terminal
 tapeback tray                      System tray icon
 tapeback process <FILE> [--name N] Transcribe an existing audio file; --with N as above
 tapeback process <DIRECTORY>       Make the note of a recording that got none
-tapeback summarize <FILE>          Add or replace the LLM summary; see --template and --template-file
+tapeback summarize <FILE>          Add or replace the LLM summary; see --template and --template-file.
+                                   One you have changed, a task ticked in it, stays below the new one
 tapeback status                    Show recording status, recordings without a note, settings and which keys are set
 tapeback setup                     Pick the speech model, turn diarization and the summary on or off
 tapeback voices learn <NOTE> [L=N] Learn the voices of the people a note names
@@ -609,7 +610,7 @@ tapeback voices learn meetings/2026-11-26_20-00-00.md "Speaker 2=Anna" "Speaker 
 
 The note holds one transcript. The mic is **You**; the other side is **Speaker 1**, **Speaker 2** and so on when diarized, **Other** when not, or [a name](#speaker-names).
 
-`stt_model` says which [speech model](#speech-models) made the note. Words Whisper is uncertain of (probability < 0.35) are shown in *italics*; the other models do not say how sure they are.
+`stt_model` says which [speech model](#speech-models) made the note, and `summary_hash` lets tapeback tell its own summary from one you have changed, which it never replaces. Words Whisper is uncertain of (probability < 0.35) are shown in *italics*; the other models do not say how sure they are.
 
 ```markdown
 ---
@@ -622,6 +623,7 @@ audio: "[[attachments/audio/2026-03-23_14-30-00.wav]]"
 tags:
   - meeting
   - transcript
+summary_hash: "1f3a9c2e"
 ---
 
 ## Summary

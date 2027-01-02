@@ -1,3 +1,4 @@
+import hashlib
 import re
 from dataclasses import dataclass, replace
 from statistics import fmean
@@ -25,11 +26,95 @@ ROOM_SPEAKERS_FIELD = "room_speakers: true"
 SPEAKER_LINE = re.compile(r"^\[(\d{2}):(\d{2}):(\d{2})\] \*\*([^*\n]+):\*\* ", re.MULTILINE)
 # What stands above the transcript: the front matter, then a summary if there is one, and the title.
 FRONT_MATTER = re.compile(r"\A---\n(.*?)^---\n", re.MULTILINE | re.DOTALL)
-TRANSCRIPT_TITLE = re.compile(r"^# Meeting .+", re.MULTILINE)
+# To the rule under it, the next heading or the transcript.
+_SUMMARY_SECTION = re.compile(r"\n?^## Summary\n(?:(?!#{1,2} |---\n).*\n)*(?:---\n)?", re.MULTILINE)
+_SUMMARY_HASH = re.compile(r"""^summary_hash: *["']?(\w+)["']? *\n""", re.MULTILINE)
+# Since the version that leaves a hash of every summary, a note says this too.
+_MODEL_FIELD = re.compile(r"^stt_model: ", re.MULTILINE)
+# A summary as the versions before that wrote it, and a part of it that somebody has changed.
+_OLDER_SUMMARY = re.compile(
+    r"\n?## Summary\n\n(?:(?!#).*\n)+?"
+    r"(?:\n### Action Items\n\n(?:- \[ \] \*\*.+?:\*\* .+\n)+\n)?"
+    r"(?:\n### Key Decisions\n\n(?:- .+\n)+\n)?"
+    r"\n---\n"
+)
+_OLDER_PARTS = re.compile(r"^(?:### Action Items|### Key Decisions|---)$", re.MULTILINE)
+# What the transcript begins with: its title, whatever that says by now and whatever somebody has
+# written under it, told by the line about its length, or by the first thing said; or that alone.
+_WORDS = r"(?:(?!#{1,6} |---\n).*\n)*?"
+_LENGTH, _SAID = r"\*\*Duration:\*\* .+ \| \*\*Language:\*\* ", r"\[\d{2}:\d{2}:\d{2}\] "
+_BEGINNINGS = tuple(
+    re.compile(f"^{beginning}", re.MULTILINE)
+    for beginning in (
+        rf"# .+\n{_WORDS}{_LENGTH}",
+        _LENGTH,
+        rf"# .+\n{_WORDS}(?:---\n{_WORDS})?{_SAID}",
+        _SAID,
+    )
+)
+# Notes of 0.9 had the transcript twice, as You and Other first. The second has the speakers.
+_RAW_TRANSCRIPT = re.compile(
+    r"^## Transcript\n.*?^## Diarized Transcript\n+", re.MULTILINE | re.DOTALL
+)
 # The notice with the command that runs a recording again, as format_markdown writes it.
 RUN_AGAIN = re.compile(
     r"^> \[!warning\] .* To try again, run `.*` in the vault.*\n\n", re.MULTILINE
 )
+
+
+def transcript_start(markdown: str) -> int:
+    """Where the transcript of a note begins; the end of a note that has none."""
+    found = (beginning.search(markdown) for beginning in _BEGINNINGS)
+    return next((match.start() for match in found if match), len(markdown))
+
+
+def transcript_of(markdown: str) -> str:
+    """A note from its transcript on, and of two halves the one with the speakers."""
+    return _RAW_TRANSCRIPT.sub("", markdown[transcript_start(markdown) :])
+
+
+@dataclass(frozen=True)
+class WrittenSummary:
+    """The summary tapeback has put into a note."""
+
+    start: int
+    end: int
+    as_written: bool  # nobody has changed a word of it
+
+
+def summary_of(markdown: str) -> WrittenSummary | None:
+    """Told by the hash in the front matter (ADR-026): what else stands under such a heading is
+    somebody's own, unless a part of it is in tapeback's form. The notes of older versions have no
+    hash, and there the form alone tells."""
+    front = FRONT_MATTER.match(markdown)
+    about = front[0] if front else ""
+    sections = list(_SUMMARY_SECTION.finditer(markdown, len(about), transcript_start(markdown)))
+    left = _SUMMARY_HASH.search(about)
+    if left is None and _MODEL_FIELD.search(about):
+        return None
+    same = [
+        section
+        for section in sections
+        if (_hash(section[0]) == left[1] if left else _OLDER_SUMMARY.fullmatch(section[0]))
+    ]
+    found = same or [section for section in sections if _OLDER_PARTS.search(section[0])]
+    return WrittenSummary(*found[0].span(), bool(same)) if found else None
+
+
+def remember_summary(markdown: str, start: int) -> str:
+    """The note with the hash of the summary that begins there."""
+    front = FRONT_MATTER.match(markdown)
+    section = _SUMMARY_SECTION.match(markdown, start, transcript_start(markdown))
+    if not front or not section:
+        return markdown
+    about = _SUMMARY_HASH.sub("", front[0]).removesuffix("---\n")
+    return f'{about}summary_hash: "{_hash(section[0])}"\n---\n{markdown[front.end() :]}'
+
+
+def _hash(section: str) -> str:
+    """Of its words alone: an editor moves empty lines and spaces about."""
+    words = [line.strip() for line in section.splitlines() if line.strip() not in ("", "---")]
+    return hashlib.sha256("\n".join(words).encode()).hexdigest()[:8]
 
 
 IN_PROGRESS = "recording in progress"

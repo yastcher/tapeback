@@ -20,8 +20,10 @@ not, so what it needed was gone:
 
 - The voice of each label is found in the note as it stands. Then every label gets its name at once.
 - On the lines of the transcript only who speaks is renamed, and not what they say. In the summary the
-  label goes wherever it stands whole. The front matter, the title and the command that runs the
-  recording again name the recording, and stay.
+  label goes wherever it stands whole. In what somebody wrote beside the summary only a "Speaker 1"
+  is taken from the note: a name there is their own word, and may be right where the label was wrong.
+  The front matter, the title and the command that runs the recording again name the recording, and
+  stay.
 - A name is not put into the note when another voice there goes by it already, and the two are nothing
   alike (under 0.5). Neither of two such labels typed one name gets it.
 - A profile is changed by what the person could see. They saw "Anna" and typed Anya: when the voice is
@@ -111,6 +113,11 @@ Scenario: The call is named after the person
   When I run tapeback voices learn NOTE "Ann=Ann Smith"
   Then the lines say Ann Smith
   And the link to the recording, the command that runs it again and what was said are as they were
+
+Scenario: I have written something beside the summary
+  Given the note has Ann and Boris mixed up, and a line of mine above it, "Ann owes me a call"
+  When I run tapeback voices learn NOTE "Ann=Boris" "Boris=Ann"
+  Then the lines and the summary have the right names, and my own line is as I wrote it
 
 Scenario: There is a summary
   When I rename a person in a note that has one

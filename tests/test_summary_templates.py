@@ -42,7 +42,7 @@ def test_a_preset_changes_the_focus_without_reformatting_the_note(
     monkeypatch.setenv("TAPEBACK_SUMMARY_TEMPLATE", "custom")
     monkeypatch.setenv("TAPEBACK_SUMMARY_TEMPLATE_FILE", str(tmp_path / "not-needed.md"))
     note = tmp_path / "meeting.md"
-    note.write_text(_FRONTMATTER + "## Summary\n\nOutdated summary.\n\n" + _TRANSCRIPT)
+    note.write_text(_FRONTMATTER + "## Summary\n\nOutdated summary.\n\n---\n" + _TRANSCRIPT)
 
     result = runner.invoke(cli, ["summarize", str(note), "--template", template])
 
@@ -58,7 +58,7 @@ def test_a_preset_changes_the_focus_without_reformatting_the_note(
     assert "The transcript is in ru (ISO 639-1)" in system["content"]
     assert user == {"role": "user", "content": _TRANSCRIPT}
     rewritten = note.read_text()
-    assert rewritten.startswith(_FRONTMATTER)
+    assert rewritten.startswith(_FRONTMATTER.removesuffix("---\n\n"))
     assert rewritten.endswith(_TRANSCRIPT)
     assert rewritten.count("## Summary\n") == 1
     assert "Outdated summary." not in rewritten

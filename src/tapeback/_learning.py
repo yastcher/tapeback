@@ -11,8 +11,16 @@ from collections import Counter, defaultdict
 from collections.abc import Container, Iterable, Mapping
 from dataclasses import dataclass, replace
 
-from tapeback._speaker_name import is_room_label
-from tapeback.formatter import FRONT_MATTER, SPEAKER_LINE, TRANSCRIPT_TITLE
+from tapeback import const
+from tapeback._speaker_name import is_numbered_label, is_room_label
+from tapeback.formatter import (
+    FRONT_MATTER,
+    SPEAKER_LINE,
+    remember_summary,
+    summary_of,
+    transcript_of,
+    transcript_start,
+)
 from tapeback.models import Diarization, DiarizationSegment, VoiceProfile, VoiceSample
 from tapeback.speaker_merge import MINOR_SPEECH_SHARE, voice_pieces
 from tapeback.voice_profiles import (
@@ -47,7 +55,7 @@ def note_speakers(markdown: str, end: float) -> dict[str, Lines]:
     timecode to the next line's, the last one to `end`."""
     lines = [
         (float(int(h) * 3600 + int(m) * 60 + int(s)), label)
-        for h, m, s, label in SPEAKER_LINE.findall(markdown)
+        for h, m, s, label in SPEAKER_LINE.findall(transcript_of(markdown))
     ]
     spans: dict[str, Lines] = defaultdict(list)
     for i, (start, label) in enumerate(lines):
@@ -59,22 +67,40 @@ def note_speakers(markdown: str, end: float) -> dict[str, Lines]:
 
 def rename_speakers(markdown: str, names: Mapping[str, str]) -> str:
     """The note with a name in the place of each of these labels, all at once: on the lines of the
-    transcript as who speaks, and above them, in the summary, wherever it stands whole. The front
-    matter, the title and the command that runs the recording again are about the recording."""
-    if not names:
-        return markdown
+    transcript as who speaks, and in the summary wherever it stands whole. In what somebody wrote
+    beside it a "Speaker 1" is taken from the note, and a name is their own word. The front matter,
+    the title and the command that runs the recording again are about the recording."""
     front = FRONT_MATTER.match(markdown)
     start = front.end() if front else 0
-    title = TRANSCRIPT_TITLE.search(markdown, start)
-    end = title.start() if title else len(markdown)
-    # The longest first: Ann Smith is not Ann.
-    labels = "|".join(re.escape(label) for label in sorted(names, key=lambda n: -len(n)))
-    whole = re.compile(rf"(?<!\w)(?:{labels})(?!\w)")
+    end = transcript_start(markdown)
+    summary = summary_of(markdown)
+    first, last = (summary.start, summary.end) if summary else (start, start)
+    # Everybody in the note is looked for: Ann Smith is not Ann.
+    everybody = {line[4]: line[4] for line in SPEAKER_LINE.finditer(markdown)} | dict(names)
     lines = SPEAKER_LINE.sub(
-        lambda line: line[0].replace(f"**{line[4]}:**", f"**{names.get(line[4], line[4])}:**"),
+        lambda line: line[0].replace(f"**{line[4]}:**", f"**{everybody[line[4]]}:**"),
         markdown[end:],
     )
-    return markdown[:start] + whole.sub(lambda m: names[m[0]], markdown[start:end]) + lines
+    before = markdown[:start] + _numbers_put_in(markdown[start:first], everybody)
+    after = _numbers_put_in(markdown[last:end], everybody) + lines
+    renamed = before + _put_in(markdown[first:last], everybody) + after
+    return remember_summary(renamed, len(before)) if summary and summary.as_written else renamed
+
+
+def _numbers_put_in(text: str, names: Mapping[str, str]) -> str:
+    """What somebody wrote themselves, but for what they have quoted from another call."""
+    numbered = {label: name for label, name in names.items() if is_numbered_label(label)}
+    lines = text.splitlines(keepends=True)
+    return "".join(n if SPEAKER_LINE.match(n) else _put_in(n, numbered) for n in lines)
+
+
+def _put_in(text: str, names: Mapping[str, str]) -> str:
+    """Each label that stands whole. "Other" is a word as well, and a speaker where a task is
+    theirs."""
+    words = sorted(names.keys() - {const.SPEAKER_OTHER}, key=lambda name: -len(name))
+    other = rf"(?<=\*\*){const.SPEAKER_OTHER}(?=:\*\*)"
+    label = "|".join([other, *(re.escape(word) for word in words)])
+    return re.sub(rf"(?<!\w)(?:{label})(?!\w)", lambda m: names.get(m[0], m[0]), text)
 
 
 def voices_of_labels(
