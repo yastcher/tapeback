@@ -4,6 +4,7 @@ Scenarios: docs/spec/2027-01-02-what-a-stop-leaves.md. People are tones and ever
 tapeback is real, its engine's processes included.
 """
 
+import errno
 import fcntl
 import json
 import os
@@ -15,12 +16,15 @@ from unittest.mock import patch
 import numpy as np
 import pytest
 
+from tapeback import _runlog
+from tapeback import cli as cli_module
 from tapeback.cli import cli
 from tapeback.recorder import Recorder
 from tests.calls import LOUD, SESSION, lines, note
 from tests.fake_engine.tones import record
 from tests.fake_parecord import process_state, wait_until
 from tests.fixtures import mock_whisper_by_channel, wav_samples
+from tests.kept_recordings import ctrl_c
 from tests.simulated_call import session_file
 
 pytestmark = [
@@ -139,7 +143,14 @@ def test_the_command_takes_its_usual_options(vault_env, recording_started, run, 
     monkeypatch.setenv("TAPEBACK_SUMMARIZE", "true")
     recording_started(SESSION, other_name="Anna", your_name="Vera")
     Recorder().stop()
-    options = ["--name", "weekly standup", "--with", "Anna Smith", "--no-diarize", "--no-summarize"]
+    options = [
+        "--name",
+        "weekly standup",
+        "--with",
+        "Anna  Smith",
+        "--no-diarize",
+        "--no-summarize",
+    ]
 
     made = run("process", _folder(), *options)
 
@@ -153,17 +164,19 @@ def test_the_command_takes_its_usual_options(vault_env, recording_started, run, 
 
 
 @pytest.mark.usefixtures("recorded_call")
-def test_it_is_taken_wherever_the_directory_is_by_now(vault_env, recording_started, run, tmp_path):
+def test_a_model_named_with_the_command_hears_it(
+    vault_env, recording_started, run, real_env_files, monkeypatch
+):
+    """And not the one in the file at home, which the start went by."""
+    monkeypatch.delenv("TAPEBACK_STT_MODEL")
+    users_file, _folder_of_work = real_env_files
+    users_file.write_text("TAPEBACK_STT_MODEL=gigaam-v4\n")
     recording_started(SESSION)
     Recorder().stop()
-    moved = tmp_path / "another disk" / "old call"
-    shutil.copytree(_folder(), moved)
-    shutil.rmtree(_folder())
 
-    run("process", moved, "--no-diarize")
+    run("process", _folder(), "--model", "parakeet-ultra", "--no-diarize")
 
-    assert lines(vault_env)[1] == "[00:00:02] **Other:** The report is ready."
-    assert not moved.exists()
+    assert "\nstt_model: parakeet-ultra\n" in note(vault_env)
 
 
 @pytest.mark.usefixtures("recorded_call")
@@ -215,6 +228,23 @@ def test_a_vault_that_cannot_be_written_is_found_before_the_work(
 
 
 @pytest.mark.usefixtures("recorded_call")
+def test_a_vault_mended_in_the_settings_file_gets_the_note(
+    refused, run, recording_started, real_env_files, monkeypatch, tmp_path
+):
+    """The command went on asking for the mistyped one."""
+    monkeypatch.delenv("TAPEBACK_VAULT_PATH", raising=False)
+    users_file, _folder_of_work = real_env_files
+    users_file.write_text("TAPEBACK_VAULT_PATH=/proc/mistyped\n")
+    recording_started(SESSION)
+    assert "'/proc/mistyped'. The recording is kept." in refused("stop")
+    users_file.write_text(f"TAPEBACK_VAULT_PATH={tmp_path / 'mended'}\n")
+
+    run("process", _folder(), "--no-diarize")
+
+    assert len(lines(tmp_path / "mended")) == 2
+
+
+@pytest.mark.usefixtures("recorded_call")
 def test_a_recording_deleted_while_it_ran_is_over_all_the_same(
     refused, recording_started, fake_parecord
 ):
@@ -225,6 +255,41 @@ def test_a_recording_deleted_while_it_ran_is_over_all_the_same(
     assert refused("stop") == f"Error: No such file or directory: {_folder()}"
     assert [process_state(recorder.pid) for recorder in fake_parecord()] == [None, None]
     assert not session_file().exists()
+
+
+@pytest.mark.usefixtures("recorded_call")
+def test_what_keeps_a_transcript_from_coming_is_said_before_the_work(
+    refused, recording_started, monkeypatch, tmp_path
+):
+    recording_started(SESSION)
+    Recorder().stop()
+    monkeypatch.setenv("TAPEBACK_STT_MODEL", str(tmp_path / "gone"))
+
+    with patch("tapeback._stopped.merge_takes") as merged:
+        said = refused("process", _folder())
+
+    assert (
+        said == f"Error: TAPEBACK_STT_MODEL names a folder that is not there: {tmp_path / 'gone'}"
+    )
+    merged.assert_not_called()
+    assert (_folder() / "session.json").exists()
+
+
+@pytest.mark.usefixtures("recorded_call")
+def test_the_sound_does_not_stay_in_the_vault_without_its_note(
+    refused, run, vault_env, recording_started
+):
+    """The note did not fit on the disk any more, and every try left a copy of the sound."""
+    recording_started(SESSION)
+    full = OSError(errno.ENOSPC, os.strerror(errno.ENOSPC), "note")
+    with patch("tapeback._note.save_markdown_to_vault", side_effect=full):
+        refused("stop")
+        refused("process", _folder())
+    assert _audio(vault_env) == []
+
+    run("process", _folder())
+
+    assert _audio(vault_env) == [f"{SESSION}.wav"]
 
 
 @pytest.mark.usefixtures("recorded_call")
@@ -252,6 +317,41 @@ def test_a_second_trouble_names_the_command_again(refused, run, recording_starte
     )
     run("process", _folder())
     assert "partial" not in note(vault_env)
+
+
+@pytest.mark.usefixtures("recorded_call")
+def test_whoever_reads_the_output_may_go_away_once_there_is_a_note(
+    runner, recording_started, vault_env, monkeypatch
+):
+    """`tapeback stop | head`: the recording stayed by its note, and its command made another."""
+    says = cli_module._echo_status
+
+    def gone(line: str) -> None:
+        if line.startswith("Audio saved: "):
+            raise BrokenPipeError
+        says(line)
+
+    monkeypatch.setattr(cli_module, "_echo_status", gone)
+    recording_started(SESSION)
+
+    runner.invoke(cli, ["stop"])
+
+    assert os.listdir(vault_env / "meetings") == [f"{SESSION}.md"]
+    assert not _folder().exists()
+
+
+@pytest.mark.usefixtures("recorded_call")
+def test_ctrl_c_after_the_note_ends_nothing(run, recording_started, vault_env, monkeypatch):
+    """It said that the recording was kept, and there was none."""
+    recording_started(SESSION)
+    Recorder().stop()
+    write = _runlog.write_run_log
+    monkeypatch.setattr(_runlog, "write_run_log", lambda *args: ctrl_c() or write(*args))
+
+    said = run("process", _folder()).output.splitlines()
+
+    assert said[-1].startswith("Saved: ")
+    assert len(lines(vault_env)) == 2
 
 
 NONE_YET = "no note yet: `tapeback status` names the command."

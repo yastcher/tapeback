@@ -8,6 +8,7 @@ import contextlib
 import fcntl
 import json
 import os
+import re
 import shlex
 import signal
 import time
@@ -30,6 +31,10 @@ _WAV_HEADER_BYTES = 44
 
 Channel = Literal["monitor", "mic"]
 CHANNELS: tuple[Channel, ...] = ("monitor", "mic")
+# The files of a recording: its takes with their logs, and what the work on them leaves there.
+_OURS = re.compile(
+    r"(?:monitor|mic)(?:\.\d+|\.timeline|_16k)?\.(?:wav|log)|stereo\.wav|\.?session\.json(?:\.partial)?"
+)
 _FIRST_TAKE: dict[Channel, str] = {"monitor": const.FILE_MONITOR, "mic": const.FILE_MIC}
 
 
@@ -83,6 +88,8 @@ def read_session(session_file: Path) -> SessionData | None:
         session = json.loads(session_file.read_text())
     except (FileNotFoundError, json.JSONDecodeError):
         return None
+    if not isinstance(session, dict) or not {"takes", "pid_monitor"} & session.keys():
+        return None  # another program's file of that name
     if "pid_monitor" in session:
         # Written before takes, by a tapeback that may still be recording into it.
         return _one_take_each(
@@ -133,10 +140,23 @@ def kept_in(folder: Path) -> SessionData | None:
     """The recording in this directory, as its stop knew it, wherever the directory is by now;
     None when there is none."""
     session = read_session(folder / const.FILE_SESSION) or _left_by_an_older_version(folder)
-    if session is not None:
-        for take in (take for row in session["takes"].values() for take in row):
-            take["path"] = str(folder / Path(take["path"]).name)
+    if session is None:
+        return None
+    for take in (take for row in session["takes"].values() for take in row):
+        take["path"] = str(folder / Path(take["path"]).name)
     return session
+
+
+def clear(folder: Path) -> None:
+    """Remove what tapeback has put into a recording's directory, and that with it, unless there is
+    something else. What says it is a recording goes first: gone by half, it would pass for one
+    without a note."""
+    (folder / const.FILE_SESSION).unlink(missing_ok=True)
+    with contextlib.suppress(OSError):
+        for path in folder.iterdir():
+            if _OURS.fullmatch(path.name):
+                path.unlink(missing_ok=True)
+        folder.rmdir()
 
 
 def _left_by_an_older_version(folder: Path) -> SessionData | None:

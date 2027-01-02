@@ -166,6 +166,7 @@ def test_a_different_terminal_keeps_the_start_choice(
     runner, vault_env, fake_audio, fake_parecord, monkeypatch, mode
 ):
     monkeypatch.setenv("TAPEBACK_HF_TOKEN", "hf_fake")
+    monkeypatch.setenv("TAPEBACK_STT_MODEL", "large-v3-turbo")
     monkeypatch.setenv("TAPEBACK_SUMMARIZE", "false")
     for i, device in enumerate(("mic", "monitor"), start=1):
         create_mono_wav_segments(

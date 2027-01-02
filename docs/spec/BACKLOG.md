@@ -492,12 +492,6 @@ Nemotron loads the card for half a minute an hour and does the hour in three on 
 
 ## 21. Found 2027-01-01, reviewing the fixes for 0.12.0
 
-- **A model named only where the recording starts is not the one a stop in the same place
-  uses.** With `TAPEBACK_LLM_PROVIDER=local` on both sides and `TAPEBACK_LLM_LOCAL_MODEL` on the
-  start's alone, the stop downloads the default model; 0.12.0 did the same. So with the speech:
-  a German call begun under `TAPEBACK_LANGUAGE=de` and stopped from a tray that has no such setting
-  goes to GigaAM. Owed: what the stop has not set is the start's, when both name one provider
-  (`_told.at_the_stop`).
 - **The tray does not show a recording begun elsewhere while it runs.** It looks for one when it
   is run (`TrayApp._find_recording`), and not again: idle, it offers Start, which is refused.
   0.12.0 did the same. Owed: a decision whether it shows whatever this machine records.

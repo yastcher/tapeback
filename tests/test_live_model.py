@@ -122,6 +122,7 @@ def test_the_stop_ends_the_piece_at_work_and_that_is_no_news(
     assert engine.returncode == -signal.SIGTERM
     assert not live._thread.is_alive()
     assert len(engines) == 1
+    assert list(tmp_path.glob("chunk_*")) == []
     assert capsys.readouterr().err == "Transcription: GigaAM v4 on cpu\n"
 
 

@@ -19,9 +19,10 @@ transcript out; remote STT (2026-09) uploads the meeting's audio.
   summary, but a key.
   Each of the two is taken whole from the start or from the stop, whichever is nearer: this
   machine, an address on it, an address the person named, a company. Of two addresses as near
-  as each other it is the start's. In one and the same place the stop's model answers, and which
-  company is up to the stop too, since the keys are its own; a key goes only where the stop's
-  settings would send it (`tests/test_told.py`,
+  as each other it is the start's. In one and the same place the model answers that was set for the
+  start's terminal or folder alone, unless the stop's sets another (2027-01-02). The person's own
+  file is read anew: it may have been mended since. Which company is up to the stop too, since the
+  keys are its own; a key goes only where the stop's settings would send it (`tests/test_told.py`,
   `tests/regressions/test_where_a_meeting_goes_is_told_at_the_start.py`).
 - A key may stand in an address too (2027-01-01). Its login and query are struck out of what the
   session keeps, and a summary by an address with either is refused wherever the recording is

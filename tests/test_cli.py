@@ -198,7 +198,7 @@ def test_stop_and_process_pipeline(tmp_vault, session_wavs):
     session_dir, _monitor_wav, _mic_wav = session_wavs("2026-03-20_10-00-00")
 
     mock_recorder = MagicMock()
-    mock_recorder.stop.return_value = _stopped(session_dir / "s.json", wav_dir=session_dir)
+    mock_recorder.stop.return_value = _stopped(session_dir / "session.json", wav_dir=session_dir)
 
     mock_model = mock_whisper_transcribe([(0.0, 1.0, "Hello."), (1.0, 2.0, "World.")])
     annotation = FakeAnnotation([(0.0, 2.0, "SPEAKER_00")])
@@ -228,7 +228,7 @@ def test_stop_and_process_no_diarize(tmp_vault, session_wavs):
     session_dir, _monitor_wav, _mic_wav = session_wavs("2026-03-20_11-00-00")
 
     mock_recorder = MagicMock()
-    mock_recorder.stop.return_value = _stopped(session_dir / "s.json", wav_dir=session_dir)
+    mock_recorder.stop.return_value = _stopped(session_dir / "session.json", wav_dir=session_dir)
     mock_model = mock_whisper_transcribe([(0.0, 5.0, "No diarize.")])
     said: list[str] = []
 
@@ -389,7 +389,7 @@ def test_stop_and_process_summarization_failure(tmp_vault, session_wavs):
     session_dir, _monitor_wav, _mic_wav = session_wavs("2026-03-20_12-00-00")
 
     mock_recorder = MagicMock()
-    mock_recorder.stop.return_value = _stopped(session_dir / "s.json", wav_dir=session_dir)
+    mock_recorder.stop.return_value = _stopped(session_dir / "session.json", wav_dir=session_dir)
     mock_model = mock_whisper_transcribe([(0.0, 5.0, "Important content.")])
 
     with (

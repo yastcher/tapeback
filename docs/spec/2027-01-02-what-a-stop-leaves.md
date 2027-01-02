@@ -100,13 +100,17 @@ Scenario: The terminal is closed while a note is made, or tapeback is killed
   the takes and when each was heard, what the start was told. `tapeback process <directory>` is then
   the second half of `tapeback stop`, the same code. So every line that ends without a note names one
   command, with no options to repeat, and it holds in any terminal: masking and where the meeting may
-  go have no option to name them by.
+  go have no option to name them by. The speech model with its language, the model that writes the
+  summary and the vault are the start's as well, unless they are set where the command is given.
 - **Not one session that waits for its note:** the next `tapeback start` would be refused until the
   last call is processed.
 - **Not a command with the merged file and all its options,** which the branch had for a week: it
   leaves the failed merge, the closed terminal and the tray without one, loses what was not recorded,
   and the directory stays after the note.
 - **The directory goes as soon as the note is written,** before the summary, which needs the note alone.
+  Only tapeback's own: any folder with `mic.wav` and `monitor.wav` in it can be processed, one of the
+  vault's or of somebody's papers too, and there nothing is written and nothing deleted. And of tapeback's own
+  only the files it makes go: `TAPEBACK_SESSIONS_DIR` may be where somebody keeps more.
 - **The sound is copied to the vault with the note, not before the transcription.** A run that ends
   without a note leaves nothing there; it used to leave a copy each time (`call_1.wav`). The folders of
   the vault are made first, so a vault that cannot be written is found at once.

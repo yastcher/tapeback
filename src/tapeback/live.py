@@ -350,12 +350,11 @@ class LiveTranscriber:
         # Under a name no other process writes: the next recording may have the same directory.
         suffix = "mic" if is_mic else "monitor"
         chunk_path = reader.path.parent / f"chunk_{suffix}.{os.getpid()}.wav"
-        self._write_chunk_wav(samples_16k, chunk_path)
-
-        segments, info = transcriber.transcribe(chunk_path, on_status=report)
-
-        # Clean up temp file
-        chunk_path.unlink(missing_ok=True)
+        try:
+            self._write_chunk_wav(samples_16k, chunk_path)
+            segments, info = transcriber.transcribe(chunk_path, on_status=report)
+        finally:
+            chunk_path.unlink(missing_ok=True)
 
         if info.get("partial"):  # the engine died after these, and the rest is for the next piece
             samples = int(segments[-1].end * self._settings.sample_rate) if segments else 0

@@ -87,7 +87,7 @@ def process_file(
     settings = without(settings, diarize=diarize, summarize=do_summarize)
 
     with (
-        _working_folder() as tmp_dir,
+        working_folder() as tmp_dir,
         run_log(name, settings, on_status) as report,
         interrupts_held(),
     ):
@@ -111,10 +111,12 @@ def process_file(
 
 
 @contextlib.contextmanager
-def _working_folder() -> Iterator[Path]:
+def working_folder(beside: Path | None = None) -> Iterator[Path]:
     """Where a recording's 16 kHz copies lie while it is worked on. They are the meeting's
     sound, so they go however the work ends."""
-    with tempfile.TemporaryDirectory(prefix="tapeback_", ignore_cleanup_errors=True) as folder:
+    with tempfile.TemporaryDirectory(
+        prefix="tapeback_", dir=beside, ignore_cleanup_errors=True
+    ) as folder:
         yield Path(folder)
 
 
@@ -385,7 +387,7 @@ def voices_of_recording(
 ) -> tuple[Diarization, set[str]]:
     """The other side of a recording diarized as for its note, and the labels which are likely the
     user's own echo. In a file of one channel there is nothing to tell them by."""
-    with _working_folder() as tmp_dir:
+    with working_folder() as tmp_dir:
         _mic_16k, monitor_16k = split_channels_16k(recording, tmp_dir)
         found = _diarize(settings, monitor_16k, on_status)
         if not is_stereo(recording):

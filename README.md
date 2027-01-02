@@ -610,7 +610,7 @@ tapeback voices learn meetings/2026-11-26_20-00-00.md "Speaker 2=Anna" "Speaker 
 
 The note holds one transcript. The mic is **You**; the other side is **Speaker 1**, **Speaker 2** and so on when diarized, **Other** when not, or [a name](#speaker-names).
 
-`stt_model` says which [speech model](#speech-models) made the note, and `summary_hash` lets tapeback tell its own summary from one you have changed, which it never replaces. Words Whisper is uncertain of (probability < 0.35) are shown in *italics*; the other models do not say how sure they are.
+`stt_model` says which [speech model](#speech-models) made the note, and `summary_hash` lets tapeback tell its own summary from one you have changed, which it does not replace. Older notes have neither: there a summary in tapeback's form is replaced. Words Whisper is uncertain of (probability < 0.35) are shown in *italics*; the other models do not say how sure they are.
 
 ```markdown
 ---
@@ -871,8 +871,14 @@ tapeback process ~/.local/state/tapeback/sessions/<name>
 
 If the terminal is gone, `tapeback status` names the command too; the next `tapeback start` says that
 there is one. Run it in any terminal. The recording keeps what its start was told, `--with`,
-`--no-summarize` and masking among them, so nothing has to be repeated. The directory goes once the note is there, and the
-next recording of the same name records into `<name>_1/` beside it. Next to the sound lie
+`--no-summarize` and masking among them, so nothing has to be repeated. A language, a speech model or a
+vault set for the start's terminal or folder alone holds too, unless this one sets another; your settings
+file is read anew, so what you have mended there counts. The directory goes once the note is there, unless
+there is something in it that tapeback has not put there.
+
+One that lies anywhere else, moved by you, is left as it is.
+
+A recording of the same name meanwhile records into `<name>_1/` beside it. Next to the sound lie
 `monitor.log` and `mic.log`: what each `parecord` said while it recorded, a missing or busy device for
 one. A restarted recorder logs to `mic.1.log`, `mic.2.log`…
 If FFmpeg fails to merge the channels, the terminal and run record include its first

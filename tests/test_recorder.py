@@ -111,6 +111,12 @@ def test_start_creates_session_file(tmp_path, settings):
         "summarize": True,
         "mask_pii": False,
         "mask_terms": "",
+        "vault": {
+            "vault_path": str(settings.vault_path),
+            "meetings_dir": "meetings",
+            "attachments_dir": "attachments/audio",
+        },
+        "over": ["vault_path"],
     }
 
 

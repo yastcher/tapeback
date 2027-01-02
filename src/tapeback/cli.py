@@ -20,7 +20,7 @@ from tapeback._stt_models import (
     WHISPER_LANGUAGES,
     WHISPER_SIZES,
 )
-from tapeback._told import at_the_stop
+from tapeback._told import at_the_stop, with_model
 from tapeback.cli_setup import setup
 from tapeback.cli_status import status
 from tapeback.cli_summarize import summarize
@@ -373,7 +373,8 @@ def process(  # noqa: PLR0913 -- click passes every option as an argument
     if Path(audio_file).is_dir():
         settings.diarize = settings.diarize and not no_diarize
         settings.summarize = settings.summarize and not no_summarize
-        _process_recording(Path(audio_file), settings, name, other_name)
+        directory = Path(audio_file).resolve()
+        _process_recording(directory, settings, name=name, other_name=other_name, model=model)
         return
     if problem := speech_model_lacks(settings):
         raise click.ClickException(problem)
@@ -398,20 +399,32 @@ def process(  # noqa: PLR0913 -- click passes every option as an argument
 
 
 def _process_recording(
-    directory: Path, settings: Settings, name: str | None, other_name: str | None
+    directory: Path,
+    settings: Settings,
+    *,
+    name: str | None,
+    other_name: str | None,
+    model: str | None,
 ) -> None:
-    from tapeback._stopped import make_note, recording_in
+    from tapeback._stopped import is_tapebacks, make_note, recording_in
 
     session = recording_in(directory)
+    theirs = not is_tapebacks(directory, settings)
+    if model:
+        session = with_model(session, settings)
     if name:
         session["session_name"] = as_session_name(name)
     if other_name:
-        session["other_name"] = other_name
-    _echo_remote_stt_notice(at_the_stop(settings, session))
+        session["other_name"] = settings.other_name
+    told = at_the_stop(settings, session)
+    if problem := speech_model_lacks(told):
+        raise click.ClickException(problem)
+    _echo_remote_stt_notice(told)
     try:
-        make_note(session, settings, _echo_status)
+        make_note(session, settings, _echo_status, keep_files=theirs)
     except KeyboardInterrupt:
-        _end_early(directory)
+        click.echo(f"\nStopped. {_session.still_to_make(directory)}", err=True)
+        sys.exit(1)
 
 
 @cli.command()

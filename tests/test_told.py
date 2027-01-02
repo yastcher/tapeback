@@ -4,10 +4,16 @@ What then leaves the machine: tests/regressions/test_where_a_meeting_goes_is_tol
 """
 
 import json
+from pathlib import Path
 
 import pytest
 
-from tapeback._told import at_the_start, at_the_stop, what_was_held
+from tapeback._told import (
+    at_the_start,
+    at_the_stop,
+    what_was_held,
+    with_model,
+)
 from tapeback.settings import Settings
 
 HERE = {"llm_provider": "local", "llm_local_server": "/own/server", "llm_local_model": "/own.gguf"}
@@ -230,3 +236,107 @@ def test_the_person_reads_what_the_start_s_word_changed(set_to, stopped, start, 
     expected = f"As told where the recording started: {said}." if said else ""
 
     assert what_was_held(set_to(stop), stopped(start, stop)) == expected
+
+
+GERMAN = {"language": "de", "stt_model": "parakeet-ultra"}
+
+
+@pytest.mark.default_model
+@pytest.mark.parametrize(
+    ("start", "stop", "goes_by"),
+    [
+        (GERMAN, {}, GERMAN),
+        ({"language": "de"}, {}, GERMAN),
+        (GERMAN, {"language": "ru"}, {"language": "ru", "stt_model": "gigaam-v4"}),
+        (GERMAN, {"stt_model": "small"}, {"language": "auto", "stt_model": "small"}),
+        ({}, GERMAN, GERMAN),
+        (HERE, {"llm_provider": "local"}, {"llm_local_model": "/own.gguf"}),
+        (HERE, HERE | {"llm_local_model": "/mine.gguf"}, {"llm_local_model": "/mine.gguf"}),
+        (COMPANY, {"llm_provider": "openai"}, {"llm_model": "gpt"}),
+        (COMPANY, {"llm_provider": "groq"}, {"llm_model": ""}),
+    ],
+)
+def test_what_is_set_nowhere_at_the_stop_is_as_it_was_at_the_start(stopped, start, stop, goes_by):
+    """The command for a note is given in whatever terminal there is the next day."""
+    settings = stopped(start, stop)
+
+    assert {name: getattr(settings, name) for name in goes_by} == goes_by
+
+
+@pytest.mark.default_model
+def test_what_the_persons_own_file_says_gave_way_at_the_start_already(
+    real_env_files, tmp_path, monkeypatch
+):
+    """The vault and the language are in it, as the README has them, and a client's folder has
+    others. The command for the note is given at home, or in another client's folder."""
+    monkeypatch.delenv("TAPEBACK_VAULT_PATH", raising=False)
+    users_file, folder = real_env_files
+    users_file.write_text("TAPEBACK_VAULT_PATH=/mine\nTAPEBACK_LANGUAGE=ru\n")
+    (folder / ".env").write_text("TAPEBACK_VAULT_PATH=notes\nTAPEBACK_LANGUAGE=de\n")
+    told = json.loads(json.dumps(at_the_start(Settings())))
+    monkeypatch.chdir(tmp_path)
+
+    at_home = at_the_stop(Settings(), told)
+    (tmp_path / ".env").write_text("TAPEBACK_LANGUAGE=ja\n")
+    elsewhere = at_the_stop(Settings(), told)
+
+    assert (at_home.language, at_home.stt_model) == ("de", "parakeet-ultra")
+    assert (elsewhere.language, elsewhere.stt_model) == ("ja", "large-v3-turbo")
+    assert at_home.vault_path == elsewhere.vault_path == folder / "notes"
+
+
+@pytest.mark.default_model
+def test_what_the_person_has_mended_in_their_own_file_since_counts(real_env_files, monkeypatch):
+    """The vault was mistyped there, or the call was in another language."""
+    monkeypatch.delenv("TAPEBACK_VAULT_PATH", raising=False)
+    users_file, _folder = real_env_files
+    users_file.write_text("TAPEBACK_VAULT_PATH=/mistyped\nTAPEBACK_LANGUAGE=ru\n")
+    told = json.loads(json.dumps(at_the_start(Settings())))
+    users_file.write_text("TAPEBACK_VAULT_PATH=/mine\nTAPEBACK_LANGUAGE=de\n")
+
+    held = at_the_stop(Settings(), told)
+    named = at_the_stop(Settings(), with_model(told, Settings(stt_model="small")))
+
+    assert (held.vault_path, held.language, held.stt_model) == (
+        Path("/mine"),
+        "de",
+        "parakeet-ultra",
+    )
+    assert named.language == "de"
+
+
+@pytest.mark.default_model
+@pytest.mark.parametrize(
+    ("model", "heard_by"),
+    [
+        ("small", {"stt_model": "small", "language": "de"}),
+        ("gigaam-v4", {"stt_model": "gigaam-v4", "language": "auto"}),
+    ],
+)
+def test_a_model_named_for_this_run_hears_the_start_s_language_if_it_knows_it(
+    set_to, model, heard_by
+):
+    settings = set_to({"stt_model": model})
+
+    held = at_the_stop(settings, with_model(at_the_start(set_to(GERMAN)), settings))
+
+    assert {name: getattr(held, name) for name in heard_by} == heard_by
+
+
+@pytest.mark.filterwarnings("ignore:TAPEBACK_WHISPER_MODEL is deprecated")
+def test_a_model_set_here_by_its_old_name_is_set_here(stopped):
+    settings = stopped(GERMAN, {"whisper_model": "small"})
+
+    assert (settings.stt_model, settings.language) == ("small", "auto")
+
+
+def test_the_note_goes_to_the_vault_of_the_start_unless_one_is_set_here(tmp_path, monkeypatch):
+    monkeypatch.delenv("TAPEBACK_VAULT_PATH", raising=False)
+    theirs = Settings(vault_path=tmp_path / "work", meetings_dir="calls")
+    told = json.loads(json.dumps(at_the_start(theirs)))
+
+    held = at_the_stop(Settings(), told)
+    own = at_the_stop(Settings(vault_path=tmp_path / "mine"), told)
+
+    assert (held.vault_path, held.meetings_dir) == (tmp_path / "work", "calls")
+    assert (own.vault_path, own.meetings_dir) == (tmp_path / "mine", "meetings")

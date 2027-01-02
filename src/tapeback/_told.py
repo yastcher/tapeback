@@ -7,19 +7,28 @@ keep it nearer.
 """
 
 import re
+from collections.abc import Collection, Mapping
+from pathlib import Path
 from typing import Any, TypedDict
 
 from pydantic import SecretStr
 
 from tapeback import const
 from tapeback._speaker_name import speaker_name_problem
-from tapeback.settings import Settings
+from tapeback._stt_models import why_not
+from tapeback._user_env import in_the_users_file
+from tapeback.settings import Settings, env_name
 
 # How far a meeting goes, and to which address. Companies are not told apart: a key is never
 # kept with a recording, so which of them gets it is up to the stop, and its keys.
 type _Place = tuple[int, str]
 _HERE: _Place = (0, "")
 _A_COMPANY: _Place = (3, "")
+
+# Where the note goes, and which model hears the call: the language is the model's.
+_VAULT = ("vault_path", "meetings_dir", "attachments_dir")
+_MODEL = ("stt_model", "language")
+_KEPT = (*_VAULT, *_MODEL, "llm_model", "llm_local_model")
 
 # Stands in a kept address for what may be a key.
 _STRUCK_OUT = "***"
@@ -39,9 +48,13 @@ class Told(TypedDict, total=False):
     summarize: bool
     mask_pii: bool
     mask_terms: str
-    # Everything set about who hears the speech and who writes the summary, but a key.
+    # Who hears the speech and who writes the summary, but for a key.
     speech: dict[str, Any]
     summary: dict[str, Any]
+    vault: dict[str, str]
+    # Which of the vault, the models and the language were set for that terminal or folder alone.
+    # The person's own file says the rest, and may have been mended since.
+    over: list[str]
 
 
 def at_the_start(settings: Settings) -> Told:
@@ -54,14 +67,30 @@ def at_the_start(settings: Settings) -> Told:
         # A model on this machine is chosen by the language, and may know no other.
         "speech": _set_about("stt_", settings) | {"language": settings.language},
         "summary": _set_about("llm_", settings) | {"llm_base_url": _own_api(settings)},
+        "vault": {name: str(getattr(settings, name)) for name in _VAULT}
+        | {"vault_path": str(settings.vault_path.absolute())},
+        "over": sorted(_set_over_the_file(settings, _KEPT)),
     }
     if not settings.diarize or settings.diarize_mic:
         told |= {"diarize": settings.diarize, "diarize_mic": settings.diarize_mic}
     return told
 
 
+def with_model[Session: Told](told: Session, settings: Settings) -> Session:
+    """The same, with the speech model named for this run. The start's language stays if it knows
+    it."""
+    speech = told.get("speech", {})
+    language = speech.get("language", settings.language)
+    if why_not(settings.stt_model, language) is not None:
+        language = settings.language
+    named = told.copy()
+    named["speech"] = speech | {"stt_model": settings.stt_model, "language": language}
+    return named
+
+
 def at_the_stop(settings: Settings, told: Told) -> Settings:
-    """The settings to make the note with: the stop's own, held to what the start was told."""
+    """The settings to make the note with: the stop's own, held to what the start was told. What was
+    set for the start alone is so here as well: the command for the note holds in any terminal."""
     held: dict[str, Any] = {
         "diarize": settings.diarize and told.get("diarize", True),
         "diarize_mic": told.get("diarize_mic", settings.diarize_mic),
@@ -73,16 +102,45 @@ def at_the_stop(settings: Settings, told: Told) -> Settings:
         # Found before the LLM it may have come with gives way to the start's.
         "stt_api_key": SecretStr(settings.speech_key()),
     }
-    speech, summary = told.get("speech", {}), told.get("summary", {})
+    speech, summary, over = told.get("speech", {}), told.get("summary", {}), told.get("over", ())
     if _holds(_where_speech_goes(settings.model_copy(update=speech)), _where_speech_goes(settings)):
         held |= speech
+    elif speech.get("stt_backend") == settings.stt_backend:
+        held |= _set_there_alone(settings, speech, _MODEL, over)
     if _holds(
         _where_the_transcript_goes(settings.model_copy(update=summary)),
         _where_the_transcript_goes(settings),
     ):
         # The stop's key is for the place the stop would have used, and for no other.
         held |= summary | {"llm_api_key": SecretStr("")}
+    elif summary.get("llm_provider") == settings.llm_provider:
+        held |= _set_there_alone(settings, summary, ["llm_model"], over)
+        held |= _set_there_alone(settings, summary, ["llm_local_model"], over)
+    vault = _set_there_alone(settings, told.get("vault", {}), _VAULT, over)
+    if "vault_path" in vault:
+        held |= vault | {"vault_path": Path(vault["vault_path"])}
     return settings.model_copy(update=held)
+
+
+def _set_there_alone(
+    settings: Settings, told: Mapping[str, Any], names: Collection[str], over: Collection[str]
+) -> dict[str, Any]:
+    """What the start was told of these, which go together, when one of them was set for it alone;
+    nothing when another value is set for this terminal or this folder."""
+    kept = {name: told[name] for name in names if name in told}
+    other = {name for name, value in kept.items() if str(getattr(settings, name)) != str(value)}
+    asked = other | ({"whisper_model"} if "stt_model" in other else set())
+    if not {*over} & {*names} or _set_over_the_file(settings, asked):
+        return {}
+    return kept
+
+
+def _set_over_the_file(settings: Settings, names: Collection[str]) -> set[str]:
+    """Those set otherwise than in the person's own file: in the terminal, in the .env of the folder
+    or by an option."""
+    return {
+        n for n in names if n in settings.model_fields_set and not in_the_users_file(env_name(n))
+    }
 
 
 def what_was_held(own: Settings, held: Settings) -> str:

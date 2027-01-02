@@ -79,12 +79,16 @@ def origin(key: str) -> Origin:
     return Origin(setters[0], tuple(setters[1:]))
 
 
+def in_the_users_file(key: str) -> bool:
+    """Whether a key has its value from the user's own file."""
+    source = origin(key).source
+    return source != DEFAULT and Path(source).resolve() in [p.resolve() for p in env_files()[:1]]
+
+
 def set_elsewhere(key: str) -> str | None:
     """What gives a key its value over the user's own file, where writing there changes nothing."""
     source = origin(key).source
-    if source == DEFAULT or Path(source).resolve() == user_file().resolve():
-        return None
-    return source
+    return None if source == DEFAULT or in_the_users_file(key) else source
 
 
 def write(values: dict[str, str]) -> list[str]:

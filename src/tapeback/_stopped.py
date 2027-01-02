@@ -6,7 +6,6 @@ Its directory holds all that is known of it. Whatever ends the work before the n
 from __future__ import annotations
 
 import contextlib
-import shutil
 from collections.abc import Iterator
 from pathlib import Path
 from typing import NoReturn
@@ -25,8 +24,15 @@ from tapeback.pipeline import (
     no_status,
     process_stereo_file,
     without,
+    working_folder,
 )
-from tapeback.recorder import Recorder, RecordingTooShort
+from tapeback.recorder import (
+    Recorder,
+    RecordingTooShort,
+    as_session_name,
+    session_root,
+    sessions_folder,
+)
 from tapeback.settings import Settings, SettingsRefused
 from tapeback.vault import make_folders, remove_live_markdown
 
@@ -63,8 +69,12 @@ def end_without_a_note(
 
 def recording_in(directory: Path) -> _session.SessionData:
     """The recording of this directory, to make the note of. Raises TapebackError."""
-    in_progress = _session.read_session(Recorder().session_file)
-    if in_progress and _session.directory(in_progress).resolve() == directory.resolve():
+    file = Recorder().session_file
+    in_progress = _session.read_session(file)
+    if in_progress and directory.resolve() in (
+        _session.directory(in_progress).resolve(),
+        file.parent.resolve(),
+    ):
         raise TapebackError(f"{directory} is being recorded: `tapeback stop` makes its note.")
     session = _session.kept_in(directory)
     if session is None:
@@ -72,52 +82,79 @@ def recording_in(directory: Path) -> _session.SessionData:
             f"{directory} does not say enough of a recording to make a note of it. "
             "If there is a stereo.wav in it, give that file."
         )
+    session["session_name"] = as_session_name(session["session_name"])  # an older one: the folder's
     return session
 
 
+def is_tapebacks(directory: Path, settings: Settings) -> bool:
+    """One where tapeback records, and not somebody's own with a recording's files among others."""
+    return directory.resolve().parent == sessions_folder(settings).resolve()
+
+
 def make_note(
-    session: _session.SessionData, own: Settings, on_status: StatusCallback = no_status
+    session: _session.SessionData,
+    own: Settings,
+    on_status: StatusCallback = no_status,
+    *,
+    keep_files: bool = False,
 ) -> Path:
-    """The note of a stopped recording, and its directory gone. `own`: the settings here, which are
-    held to what its start was told."""
+    """The note of a stopped recording, and its directory gone, unless what lies there is to be
+    kept as it is. `own`: the settings here, which are held to what its start was told."""
     settings = at_the_stop(own, session)
     held = what_was_held(own, settings)
     directory, name = _session.directory(session), session["session_name"]
+    note: list[Path] = []
 
-    with (
-        _session.worked_on_alone(directory),
-        _or_the_command_for_it(directory),
-        run_log(name, settings, on_status) as report,
-        interrupts_held(),
-    ):
-        if held:
-            report(held)
-        make_folders(settings)
-        report("Merging audio channels...")
-        with interrupts_let_in(), stage_timer("merge", report):
-            stereo_path, gaps = merge_takes(session, directory, settings.sample_rate)
+    try:
+        with (
+            _session.worked_on_alone(directory),
+            _or_the_command_for_it(directory, keep_files=keep_files),
+            run_log(name, settings, on_status) as report,
+            interrupts_held(),
+            # Both sides and their merge are made there, more than a /tmp in memory may hold.
+            working_folder(session_root(settings))
+            if keep_files
+            else contextlib.nullcontext(directory) as work,
+        ):
+            if held:
+                report(held)
+            make_folders(settings)
+            report("Merging audio channels...")
+            with interrupts_let_in(), stage_timer("merge", report):
+                stereo_path, gaps = merge_takes(session, work, settings.sample_rate)
 
-        transcript = process_stereo_file(
-            stereo_path, directory, settings, diarize=settings.diarize, on_status=report
-        )
-        transcript[1]["held"] = held
+            transcript = process_stereo_file(
+                stereo_path, work, settings, diarize=settings.diarize, on_status=report
+            )
+            transcript[1]["held"] = held
 
-        md_path = save_note(name, stereo_path, transcript, settings, report, gaps)
-        remove_live_markdown(settings, directory.name)  # whichever process has written it
-        shutil.rmtree(directory, ignore_errors=True)
+            said: list[str] = []
+            note.append(save_note(name, stereo_path, transcript, settings, said.append, gaps))
+            if keep_files:
+                said.append(f"The files in {directory} are as they were.")
+            else:
+                remove_live_markdown(settings, directory.name)  # whichever process has written it
+                _session.clear(directory)
+            # Last: whoever reads them may have gone, and the recording would stay by its note.
+            for line in said:
+                report(line)
 
-        add_summary(md_path, settings, transcript[1], report)
-    return md_path
+            add_summary(note[0], settings, transcript[1], report)
+    except KeyboardInterrupt:
+        if not note:
+            raise
+    return note[0]
 
 
 @contextlib.contextmanager
-def _or_the_command_for_it(directory: Path) -> Iterator[None]:
+def _or_the_command_for_it(directory: Path, *, keep_files: bool) -> Iterator[None]:
     """A failure becomes one line with the command that begins again; the run log keeps the error
     itself."""
     try:
         yield
     except RecordingTooShort:
-        (directory / const.FILE_SESSION).unlink()  # there is nothing to wait for
+        if not keep_files:  # there is nothing to wait for
+            (directory / const.FILE_SESSION).unlink(missing_ok=True)
         raise
     except Exception as error:
         raise ProcessingFailed(directory, error) from error
