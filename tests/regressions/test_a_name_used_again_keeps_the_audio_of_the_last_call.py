@@ -26,7 +26,7 @@ from tests.fixtures import mock_whisper_by_channel
 def test_the_next_call_records_beside_it(runner, vault_env, recording_started, ctrl_c, monkeypatch):
     """Its live draft stays too, and the new note still goes by the name it was given."""
     recording_started("daily")
-    with patch("tapeback.pipeline.merge_takes", side_effect=OSError("disk full")):
+    with patch("tapeback._stopped.merge_takes", side_effect=OSError("disk full")):
         failed = runner.invoke(cli, ["stop"])
     left = Path(os.environ["XDG_STATE_HOME"]) / "tapeback" / "sessions" / "daily"
     assert f"Its audio stays in {left}." in failed.stderr
@@ -72,7 +72,7 @@ def test_a_call_left_without_a_note_names_the_directory_it_is_in(
         recording_started("daily")
     ctrl_c(after_recorders=4)
 
-    with patch("tapeback.pipeline.merge_takes", side_effect=trouble):
+    with patch("tapeback._stopped.merge_takes", side_effect=trouble):
         args = ["daily", "--no-live"] if command == "start" else []
         result = runner.invoke(cli, [command, *args])
 
@@ -140,7 +140,7 @@ def test_an_interrupted_stop_does_not_take_the_next_recording_for_its_own(
         recording_started("review")
         raise KeyboardInterrupt
 
-    with patch("tapeback.pipeline.merge_takes", side_effect=the_next_one_begins):
+    with patch("tapeback._stopped.merge_takes", side_effect=the_next_one_begins):
         result = runner.invoke(cli, ["stop"])
 
     daily = Path(os.environ["XDG_STATE_HOME"]) / "tapeback" / "sessions" / "daily"

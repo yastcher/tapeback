@@ -236,7 +236,7 @@ def start(
             return
 
         click.echo("\nStopping...", err=True)
-        from tapeback.pipeline import stop_and_process
+        from tapeback._stopped import stop_and_process
 
         stop_and_process(
             recorder,
@@ -275,7 +275,7 @@ def stop() -> None:
         settings = _settings_of_the_note(recorder)
         _echo_remote_stt_notice(at_the_stop(settings, session))
 
-        from tapeback.pipeline import stop_and_process
+        from tapeback._stopped import stop_and_process
 
         stop_and_process(recorder, settings, on_status=_echo_status)
     except KeyboardInterrupt:
@@ -287,7 +287,7 @@ def _settings_of_the_note(recorder: Recorder) -> Settings:
     try:
         return get_settings()
     except SettingsRefused as refused:
-        from tapeback.pipeline import end_without_a_note
+        from tapeback._stopped import end_without_a_note
 
         end_without_a_note(recorder, refused, _echo_status)
 

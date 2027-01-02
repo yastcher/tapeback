@@ -3,32 +3,25 @@
 from __future__ import annotations
 
 import contextlib
-import shutil
 import tempfile
 from collections.abc import Callable, Iterator
 from dataclasses import replace
 from functools import partial
 from pathlib import Path
-from typing import TYPE_CHECKING, NoReturn
 
 import numpy as np
 
-if TYPE_CHECKING:
-    from tapeback.live import LiveTranscriber
-
-from tapeback import _session, const
+from tapeback import const
 from tapeback._crosstalk import Channel, drop_crosstalk
 from tapeback._foreign import doubt_language
 from tapeback._gpu import free_gpu_memory, sample_gpu
 from tapeback._lazy import TranscriberLike, engine_ignores, engine_lacks, load_transcriber
-from tapeback._note import command_again, save_note
+from tapeback._note import save_note
 from tapeback._other_side import label_the_rest, name_only_voice
 from tapeback._runlog import run_log
 from tapeback._speaker_name import is_room_label
 from tapeback._stt_caps import allows_local_diarize, given_to
-from tapeback._takes import merge_takes
 from tapeback._timing import stage_timer
-from tapeback._told import at_the_stop, what_was_held
 from tapeback.audio import (
     convert_to_mono16k,
     filter_mic_channel,
@@ -48,21 +41,16 @@ from tapeback.diarizer import (
     merge_channel_segments,
 )
 from tapeback.models import Diarization, Segment
-from tapeback.recorder import (
-    ProcessingFailed,
-    Recorder,
-    RecordingTooShort,
-    validate_session_name,
-)
-from tapeback.settings import Settings, SettingsRefused
+from tapeback.recorder import validate_session_name
+from tapeback.settings import Settings
 from tapeback.summarizer import maybe_summarize
-from tapeback.vault import remove_live_markdown, save_audio_to_vault
+from tapeback.vault import save_audio_to_vault
 from tapeback.voice_profiles import ProfileError, load_profiles, name_speakers
 
 StatusCallback = Callable[[str], None]
 
 
-def _noop_status(msg: str) -> None:
+def no_status(msg: str) -> None:
     pass
 
 
@@ -71,97 +59,7 @@ def _gpu_telemetry_enabled(settings: Settings) -> bool:
     return settings.gpu_telemetry and settings.device == "cuda"
 
 
-@contextlib.contextmanager
-def _says_where_the_audio_stays(
-    directory: Path, session_name: str, settings: Settings, *, there: bool
-) -> Iterator[list[Path]]:
-    """A failure once the recording has stopped becomes one line naming where its audio
-    stays (ADR-022) and what makes the note of the last file the body has given, if it gave one;
-    the run log keeps the error itself. `there`: what the note is to be made with is set where the
-    recording started, and not here."""
-    files: list[Path] = []
-    try:
-        yield files
-    except RecordingTooShort:
-        raise
-    except Exception as error:
-        again = ""
-        if files:
-            # The copy in the vault has the name of the recording already.
-            name = ("--name", session_name) if files[-1].parent == directory else ()
-            again = f"run `{command_again(str(files[-1]), settings, *name)}`"
-            again += " where the recording started" if there else ""
-        raise ProcessingFailed(directory, error, again) from error
-
-
-def stop_and_process(
-    recorder: Recorder,
-    settings: Settings,
-    *,
-    live_transcriber: LiveTranscriber | None = None,
-    diarize: bool = True,
-    do_summarize: bool = True,
-    on_status: StatusCallback = _noop_status,
-) -> Path:
-    """Stop recording and free any live model's memory before processing the note."""
-    if live_transcriber is not None:
-        on_status("Stopping live transcription...")
-        live_transcriber.stop()
-
-    on_status("Stopping recording...")
-    session = recorder.stop()
-    own = _without(settings, diarize=diarize, summarize=do_summarize)
-    settings = at_the_stop(own, session)
-    held = what_was_held(own, settings)
-    output_dir = _session.directory(session)
-    session_name = session["session_name"]
-
-    with (
-        _says_where_the_audio_stays(output_dir, session_name, settings, there=bool(held)) as files,
-        run_log(session_name, settings, on_status) as report,
-    ):
-        if held:
-            report(held)
-        report("Merging audio channels...")
-        with stage_timer("merge", report):
-            stereo_path, gaps = merge_takes(session, output_dir, settings.sample_rate)
-        files.append(stereo_path)
-
-        audio_dest = save_audio_to_vault(stereo_path, settings, session_name)
-        files.append(audio_dest)
-        report(f"Audio saved: {audio_dest}")
-
-        transcript = process_stereo_file(
-            stereo_path, output_dir, settings, diarize=settings.diarize, on_status=report
-        )
-        transcript[1]["held"] = held
-
-        md_path = save_note(session_name, audio_dest, transcript, settings, report, gaps)
-
-        remove_live_markdown(settings, output_dir.name)  # whichever process has written it
-
-        _maybe_summarize(md_path, settings, report)
-
-    shutil.rmtree(output_dir, ignore_errors=True)
-    return md_path
-
-
-def end_without_a_note(
-    recorder: Recorder, refused: SettingsRefused, on_status: StatusCallback
-) -> NoReturn:
-    """The settings are the note's: where they are refused, the recording ends all the same, and
-    its sound waits for a run that has others (ADR-022)."""
-    on_status("Stopping recording...")
-    session = recorder.stop()
-    directory = _session.directory(session)
-    told = at_the_stop(Settings.model_construct(), session)
-    with _says_where_the_audio_stays(directory, session["session_name"], told, there=True) as files:
-        stereo_path, _gaps = merge_takes(session, directory, told.sample_rate)
-        files.append(stereo_path)
-        raise refused
-
-
-def _without(settings: Settings, *, diarize: bool, summarize: bool) -> Settings:
+def without(settings: Settings, *, diarize: bool, summarize: bool) -> Settings:
     """The settings, less what was refused on the command line."""
     left = {
         "diarize": diarize and settings.diarize,
@@ -177,13 +75,13 @@ def process_file(
     name: str | None = None,
     diarize: bool = True,
     do_summarize: bool = True,
-    on_status: StatusCallback = _noop_status,
+    on_status: StatusCallback = no_status,
 ) -> Path:
     """Process an existing audio file. Returns path to saved markdown."""
     if name is None:
         name = audio_path.stem
     validate_session_name(name)
-    settings = _without(settings, diarize=diarize, summarize=do_summarize)
+    settings = without(settings, diarize=diarize, summarize=do_summarize)
 
     with _working_folder() as tmp_dir, run_log(name, settings, on_status) as report:
         audio_dest = save_audio_to_vault(audio_path, settings, name)
@@ -201,7 +99,7 @@ def process_file(
 
         md_path = save_note(name, audio_dest, transcript, settings, report)
 
-        _maybe_summarize(md_path, settings, report)
+        add_summary(md_path, settings, report)
 
     return md_path
 
@@ -249,7 +147,7 @@ def process_stereo_file(
     settings: Settings,
     *,
     diarize: bool,
-    on_status: StatusCallback = _noop_status,
+    on_status: StatusCallback = no_status,
 ) -> tuple[list[Segment], dict[str, str | float]]:
     """Process a stereo WAV with optional, independent room-speaker labels."""
     with stage_timer("load channels", on_status):
@@ -400,7 +298,7 @@ def process_mono_file(
     settings: Settings,
     *,
     diarize: bool,
-    on_status: StatusCallback = _noop_status,
+    on_status: StatusCallback = no_status,
 ) -> tuple[list[Segment], dict[str, str | float]]:
     """Process a mono/non-stereo audio file through the single-channel pipeline.
 
@@ -437,7 +335,7 @@ def _maybe_diarize_segments(
     stereo_path: Path | None,
     *,
     diarize: bool,
-    on_status: StatusCallback = _noop_status,
+    on_status: StatusCallback = no_status,
 ) -> list[Segment]:
     """Run diarization if it is enabled. Raises SpeakersUnknown when the engine cannot run."""
     if not diarize or not settings.diarize or not _can_diarize(settings, on_status):
@@ -454,7 +352,7 @@ def _maybe_diarize_segments(
 
 
 def voices_of_recording(
-    recording: Path, settings: Settings, on_status: StatusCallback = _noop_status
+    recording: Path, settings: Settings, on_status: StatusCallback = no_status
 ) -> tuple[Diarization, set[str]]:
     """The other side of a recording diarized as for its note, and the labels which are likely the
     user's own echo. In a file of one channel there is nothing to tell them by."""
@@ -488,7 +386,7 @@ def _diarize(settings: Settings, audio_path: Path, on_status: StatusCallback) ->
         free_gpu_memory()
 
 
-def _maybe_summarize(md_path: Path, settings: Settings, on_status: StatusCallback) -> None:
+def add_summary(md_path: Path, settings: Settings, on_status: StatusCallback) -> None:
     """Run summarization if available."""
     if not settings.summarize:
         return

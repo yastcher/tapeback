@@ -18,8 +18,8 @@ from tapeback._errors import TapebackError
 from tapeback._lazy import speech_model_lacks
 from tapeback._recorder_watch import RecorderWatch
 from tapeback._sni import SNI_OBJECT_PATH, StatusNotifierItem, register_with_watcher
+from tapeback._stopped import stop_and_process
 from tapeback._tray_env import TrayEnv, detect_tray_env
-from tapeback.pipeline import stop_and_process
 from tapeback.recorder import NoActiveRecording, Recorder, RecordingTooShort, detect_devices
 from tapeback.settings import Settings, get_settings
 

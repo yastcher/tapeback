@@ -12,9 +12,10 @@ import pytest
 from pydantic import SecretStr
 
 from tapeback._llm import PROVIDERS
+from tapeback._stopped import stop_and_process
 from tapeback.cli import cli
 from tapeback.models import Segment
-from tapeback.pipeline import _maybe_diarize_segments, process_stereo_file, stop_and_process
+from tapeback.pipeline import _maybe_diarize_segments, process_stereo_file
 from tapeback.settings import Settings
 from tests.fake_pyannote import FakeAnnotation
 from tests.fixtures import (
@@ -554,7 +555,7 @@ def test_start_prints_the_remote_stt_notice(runner, vault_env, set_to, notice):
     with (
         patch("tapeback.cli.get_settings", return_value=Settings(vault_path=vault_env, **set_to)),
         patch("tapeback.live.LiveTranscriber"),
-        patch("tapeback.pipeline.stop_and_process"),
+        patch("tapeback._stopped.stop_and_process"),
     ):
         result = runner.invoke(cli, ["start", "call", "--no-summarize"])
 
@@ -569,7 +570,7 @@ def test_stop_prints_the_remote_stt_notice_of_the_start(
     recording_started("call", stt_backend=started_with)
     monkeypatch.setenv("TAPEBACK_STT_BACKEND", "openai")
 
-    with patch("tapeback.pipeline.stop_and_process"):
+    with patch("tapeback._stopped.stop_and_process"):
         result = runner.invoke(cli, ["stop"])
 
     assert result.exit_code == 0, result.output + str(result.exception or "")

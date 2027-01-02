@@ -300,7 +300,7 @@ def test_a_stop_with_nothing_to_stop_does_not_look_again(runner, recording_start
         session = json.loads(Recorder().session_file.read_text())
         Recorder().session_file.write_text(json.dumps({**session, "stopping": os.getpid()}))
 
-    with patch("tapeback.pipeline.stop_and_process") as stops:
+    with patch("tapeback._stopped.stop_and_process") as stops:
         result = runner.invoke(cli, ["stop"])
 
     stops.assert_not_called()
