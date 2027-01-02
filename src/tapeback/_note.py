@@ -4,12 +4,14 @@ import shlex
 from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
 
+from tapeback import const
 from tapeback._foreign import READS_FOREIGN
 from tapeback._other_side import why_unnamed
 from tapeback._stt_models import PARAKEET, WHISPER_LANGUAGES, WHISPER_SIZES
+from tapeback._user_env import set_elsewhere
 from tapeback.formatter import TranscriptMeta, format_markdown
 from tapeback.models import Gap, Segment
-from tapeback.settings import Settings
+from tapeback.settings import Settings, env_name
 from tapeback.vault import save_markdown_to_vault, sound_of_a_note
 
 
@@ -43,9 +45,22 @@ def save_note(
     if why := why_unnamed(note, settings, str(info.get("why_unnamed", ""))):
         on_status(why)
     on_status(f"Saved: {path}")
-    if meta.partial:
-        on_status("{}. To try again, {}.".format(*meta.run_again[0]))
+    if meta.partial or (info.get("interrupted") and info.get("speakers_unknown")):
+        why, how = meta.run_again[0 if meta.partial else -1]
+        on_status(f"{why}. To try again, {how}.")
     return path
+
+
+def holds_here_alone(settings: Settings, held: object) -> bool:
+    """A summary that goes masked, or to no company, by what is set in this terminal or folder: run
+    in another one, a command would send the transcript where it was not to go."""
+    own = settings.llm_provider in (const.LLM_LOCAL, const.LLM_ENDPOINT)
+    by = [
+        *(("mask_pii", "mask_terms", "your_name") if settings.mask_pii else ()),
+        *(("llm_provider", "llm_base_url") if own else ()),
+    ]
+    here = bool(held) or any(set_elsewhere(env_name(name)) for name in by)
+    return settings.summarize and bool(by) and here
 
 
 def command_again(recording: str, settings: Settings, *options: str) -> str:
@@ -65,9 +80,13 @@ def _mendable(
     """What another run may mend, and how to run it."""
     foreign = bool(info.get("foreign"))
     model = PARAKEET.name if foreign else settings.stt_model
-    again = f"run `{command_again(recording, settings, '--model', model)}` in the vault"
+    apart = holds_here_alone(settings, info.get("held"))
+    told = settings.model_copy(update={"summarize": False}) if apart else settings
+    again = f"run `{command_again(recording, told, '--model', model)}` in the vault"
     if info.get("held"):
         again += ", with the settings the recording started with"
+    if apart:
+        again += ". Its summary is for `tapeback summarize`, where your settings for that hold"
     if info.get("partial"):
         yield "Interrupted: this transcript covers only a part of the recording", again
     if foreign:

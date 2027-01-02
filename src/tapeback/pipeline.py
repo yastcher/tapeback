@@ -18,7 +18,7 @@ from tapeback._foreign import doubt_language
 from tapeback._gpu import free_gpu_memory, sample_gpu
 from tapeback._interrupts import interrupts_held, interrupts_let_in
 from tapeback._lazy import TranscriberLike, engine_ignores, engine_lacks, load_transcriber
-from tapeback._note import save_note
+from tapeback._note import holds_here_alone, save_note
 from tapeback._other_side import label_the_rest, name_only_voice
 from tapeback._runlog import run_log
 from tapeback._speaker_name import is_room_label
@@ -433,5 +433,9 @@ def add_summary(
             pass
     if settings.summarize and not info.get("partial"):
         command = shlex.join(["tapeback", "summarize", str(md_path)])
-        where = ", with the settings the recording started with" if info.get("held") else ""
+        where = ""
+        if info.get("held"):
+            where = ", with the settings the recording started with"
+        elif holds_here_alone(settings, None):
+            where = " here, where your settings for that hold"
         on_status(f"No summary: stopped with Ctrl+C. To add it, run `{command}`{where}.")

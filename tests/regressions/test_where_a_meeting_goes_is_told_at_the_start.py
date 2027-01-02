@@ -105,7 +105,7 @@ def test_a_meeting_for_the_model_on_this_machine_stays_on_it(
     [({}, ""), ({"mask_pii": True}, ", with the settings the recording started with")],
     ids=["nothing", "masking"],
 )
-def test_the_command_in_the_note_says_whose_settings_it_needs(  # noqa: PLR0913 -- fixtures
+def test_the_command_in_the_note_makes_no_summary_by_other_settings(  # noqa: PLR0913 -- fixtures
     recording_started, an_endpoint_here, stop, vault_env, monkeypatch, told, settings
 ):
     """Run with the stop's, it would send what the start held back."""
@@ -116,9 +116,66 @@ def test_the_command_in_the_note_says_whose_settings_it_needs(  # noqa: PLR0913 
     stop()
 
     note = (vault_env / "meetings" / f"{SESSION}.md").read_text()
-    assert f"{SESSION}.wav --model large-v3-turbo` in the vault{settings}.\n\n---\n" in note
+    assert (
+        f"{SESSION}.wav --model large-v3-turbo --no-summarize` in the vault{settings}. Its summary "
+        "is for `tapeback summarize`, where your settings for that hold.\n\n---\n"
+    ) in note
     (request,) = an_endpoint_here.requests
     assert b"To try again" not in request.body
+
+
+@pytest.mark.parametrize(
+    ("here", "there", "holds"),
+    [
+        ("", {}, True),
+        ("TAPEBACK_LLM_TIMEOUT=60\n", {}, True),
+        ("TAPEBACK_MASK_TERMS=offer\n", {}, False),
+        ("TAPEBACK_LLM_BASE_URL={url}\n", {}, False),
+        ("", {"mask_terms": "offer"}, False),
+        ("TAPEBACK_YOUR_NAME=Zoltan\n", {}, False),
+    ],
+    ids=[
+        "nothing",
+        "what matters to nobody",
+        "a word to mask",
+        "the address",
+        "a word there",
+        "my name, which is masked",
+    ],
+)
+def test_the_command_in_the_note_counts_on_the_user_s_own_file_alone(  # noqa: PLR0913 -- fixtures
+    runner,
+    vault_env,
+    real_env_files,
+    recording_started,
+    monkeypatch,
+    llm_endpoint,
+    here,
+    there,
+    holds,
+):
+    """It is run in the vault, where the .env of this folder is not read, nor that of the folder
+    the recording started in."""
+    user_config, this_folder = real_env_files
+    address = "https://another.example/v1" if "{url}" in here else llm_endpoint.url
+    user_config.write_text(
+        "TAPEBACK_LLM_PROVIDER=openai_compatible\nTAPEBACK_LLM_MODEL=qwen\n"
+        f"TAPEBACK_LLM_BASE_URL={address}\nTAPEBACK_MASK_PII=true\n"
+    )
+    (this_folder / ".env").write_text(here.format(url=llm_endpoint.url))
+    monkeypatch.setenv("TAPEBACK_DIARIZE_ENGINE", "pyannote")  # which lacks its token here
+    recording_started(SESSION, **there)
+    heard = mock_whisper_by_channel([(0.0, 2.0, SAID)], [(2.0, 4.0, "The offer is ready.")])
+
+    with patch("tapeback._whisper.WhisperModel", return_value=heard):
+        result = runner.invoke(cli, ["stop"])
+
+    assert result.exit_code == 0, result.output + repr(result.exception)
+    assert len(llm_endpoint.requests) == 1
+    note = (vault_env / "meetings" / f"{SESSION}.md").read_text()
+    command = f"{SESSION}.wav --model large-v3-turbo"
+    whole, without = f"{command}` in the vault", f"{command} --no-summarize` in the vault"
+    assert (whole in note, without in note) == (holds, not holds)
 
 
 def test_a_stop_set_to_a_server_on_this_machine_keeps_the_meeting_on_it(

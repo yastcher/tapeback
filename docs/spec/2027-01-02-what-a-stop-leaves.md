@@ -64,6 +64,11 @@ Scenario: A recording that got no note gets one
     was refused, masked as it was told, and with what was not recorded
   And the recording is in the vault once, and its directory is gone
 
+Scenario: What a stop failed on was in my settings file
+  Given the vault was mistyped there, or the language was not the call's
+  When I mend it and run the command
+  Then the note is in the vault the file names now, heard by the model for that language
+
 Scenario: A directory an older tapeback left
   Given a directory with `mic.wav` and `monitor.wav`, and nothing said about the recording
   Then its note is made, under the directory's name
@@ -74,6 +79,7 @@ Scenario: A directory that somebody has sent
   Then none of them is used, and the note is in my vault
   And what was refused there is refused here: no summary is sent farther than it was to go
   And the directory is as it was
+  And inside such a directory the command is refused while there is a `.env` in it, whatever that says
 
 Scenario: The recording still runs, or its note is being made
   When `tapeback process` is given its directory
@@ -96,6 +102,11 @@ Scenario: A long recording is uploaded in pieces
   Then no other piece is sent, the command ends within seconds, and the note has the words of the
     pieces that came back
 
+Scenario: The command that a note gives is run in another folder
+  Given masking, its words, or a model or an API of my own set in one folder's .env alone
+  When a note made there says how to make it again, and I run that in the vault
+  Then nothing is sent for a summary, and the note says where one is to be made
+
 Scenario: The terminal is closed while a note is made, or tapeback is killed
   Then the model ends with it, and what lay in the temporary folder is gone
 ```
@@ -108,7 +119,13 @@ Scenario: The terminal is closed while a note is made, or tapeback is killed
   the second half of `tapeback stop`, the same code. So every line that ends without a note names one
   command, with no options to repeat, and it holds in any terminal: masking and where the meeting may
   go have no option to name them by. The speech model with its language, the model that writes the
-  summary and the vault are the start's as well, unless they are set where the command is given.
+  summary and the vault are the start's as well where they were set for its terminal or folder alone,
+  unless the command's sets others. The user's own file is read anew: a vault mistyped there is what a
+  stop fails on.
+- **The command inside a note makes no summary where it would be sent farther.** It is run in the vault,
+  and the recording is there, with nothing of what its start was told. What the user's own file sets
+  holds there too; what one terminal or one folder's `.env` sets does not, so that command has
+  `--no-summarize`, and `tapeback summarize` is for the summary.
 - **Not one session that waits for its note:** the next `tapeback start` would be refused until the
   last call is processed.
 - **Not a command with the merged file and all its options,** which the branch had for a week: it

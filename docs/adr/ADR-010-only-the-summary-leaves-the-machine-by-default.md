@@ -24,6 +24,9 @@ transcript out; remote STT (2026-09) uploads the meeting's audio.
   file is read anew: it may have been mended since. Which company is up to the stop too, since the
   keys are its own; a key goes only where the stop's settings would send it (`tests/test_told.py`,
   `tests/regressions/test_where_a_meeting_goes_is_told_at_the_start.py`).
+- The command a note gives to make it again is run in the vault, where nothing of the start is known
+  (2027-01-02). It makes no summary when one is masked, or kept from a company, by what this terminal
+  or this folder's `.env` alone sets: what the user's own file sets holds there as well.
 - Of a recording in a folder that is not tapeback's own only what refuses holds, and who was named
   (2027-01-02). Somebody may have sent it, and its `session.json` would name the llama-server to run
   here, the file or the Hub repository of a model, an address and a vault. So the settings taken

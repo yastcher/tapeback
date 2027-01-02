@@ -15,12 +15,12 @@ from pathlib import Path
 import pytest
 
 from tapeback import _interrupts, _session, pipeline
-from tapeback import cli as cli_module
 from tapeback.cli import cli
 from tests.calls import LOUD, SESSION, TWO_PEOPLE, WITHOUT_SPEAKERS, lines, note, two_people
 from tests.fake_engine import they_say
 from tests.fake_engine.tones import record
 from tests.fake_parecord import process_state, wait_until
+from tests.kept_recordings import ctrl_c
 from tests.simulated_call import session_file
 
 pytestmark = [
@@ -46,28 +46,6 @@ def call(fake_audio, fake_parecord, monkeypatch, llm_endpoint):
     monkeypatch.setenv("TAPEBACK_LLM_PROVIDER", "openai_compatible")
     monkeypatch.setenv("TAPEBACK_LLM_BASE_URL", llm_endpoint.url)
     monkeypatch.setenv("TAPEBACK_LLM_MODEL", "qwen3.5-4b")
-
-
-def _ctrl_c() -> None:
-    os.kill(os.getpid(), signal.SIGINT)
-
-
-@pytest.fixture
-def pressed_at(monkeypatch):
-    """`pressed_at("Merging")`: Ctrl+C comes as the terminal says so."""
-
-    def arm(line: str) -> None:
-        says, waiting = cli_module._echo_status, [line]
-
-        def echo(message: str) -> None:
-            says(message)
-            if waiting and message.startswith(waiting[0]):
-                waiting.clear()
-                _ctrl_c()
-
-        monkeypatch.setattr(cli_module, "_echo_status", echo)
-
-    return arm
 
 
 # What is said as Ctrl+C comes, and what would be said next.
@@ -118,7 +96,7 @@ def test_while_the_recorders_end_it_waits_for_them(
     """Both commands were the right one then, each for a moment."""
     recording_started(SESSION)
     end = _session.wait_and_kill
-    monkeypatch.setattr(_session, "wait_and_kill", lambda pids: _ctrl_c() or end(pids))
+    monkeypatch.setattr(_session, "wait_and_kill", lambda pids: ctrl_c() or end(pids))
 
     result = runner.invoke(cli, ["stop"])
 
@@ -130,14 +108,15 @@ def test_while_the_recorders_end_it_waits_for_them(
     assert not session_file().exists()
 
 
+# The LLM is set in this terminal alone, and no option says which it is.
+AGAIN = (
+    f"`tapeback process attachments/audio/{SESSION}.wav --model gigaam-v4 --no-summarize` in the "
+    "vault. Its summary is for `tapeback summarize`, where your settings for that hold."
+)
 PARTIAL = (
-    "Interrupted: this transcript covers only a part of the recording. To try again, run "
-    f"`tapeback process attachments/audio/{SESSION}.wav --model gigaam-v4` in the vault."
+    f"Interrupted: this transcript covers only a part of the recording. To try again, run {AGAIN}"
 )
-ALONE = (
-    "The speakers are not told apart: stopped with Ctrl+C. To try again, run "
-    f"`tapeback process attachments/audio/{SESSION}.wav --model gigaam-v4` in the vault."
-)
+ALONE = f"The speakers are not told apart: stopped with Ctrl+C. To try again, run {AGAIN}"
 
 
 @pytest.mark.usefixtures("ctrl_c_while_recording")
@@ -169,7 +148,10 @@ def test_once_there_are_words_the_note_has_them_and_nobody_waits_for_more(
     assert notices == ([f"> [!warning] {notice}"] if notice else [])
     assert ("\npartial: true\n" in note(vault_env)) == (notice == PARTIAL)
     written = vault_env / "meetings" / f"{SESSION}.md"
-    summary = f"No summary: stopped with Ctrl+C. To add it, run `tapeback summarize {written}`."
+    summary = (
+        f"No summary: stopped with Ctrl+C. To add it, run `tapeback summarize {written}` here, "
+        "where your settings for that hold."
+    )
     assert result.output.splitlines()[-1] == (PARTIAL if notice == PARTIAL else summary)
     assert llm_endpoint.requests == []
     assert not (session_file().parent / FOLDER).exists()
@@ -180,7 +162,7 @@ def test_two_presses_while_the_speakers_are_told_apart_lose_no_word(
 ):
     """The second one came where the first was being answered, and there was no note."""
     monkeypatch.setattr(_interrupts, "ONE_PRESS_SECONDS", 0.0)
-    monkeypatch.setattr(pipeline, "free_gpu_memory", _ctrl_c)
+    monkeypatch.setattr(pipeline, "free_gpu_memory", ctrl_c)
     pressed_at("Diarization: Nemotron-3-Diarization on cpu")
 
     result = runner.invoke(cli, ["start", SESSION, "--no-summarize"])

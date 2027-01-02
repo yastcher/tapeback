@@ -189,11 +189,21 @@ def what_was_held(own: Settings, held: Settings) -> str:
         "transcription on this machine": own.stt_backend != held.stt_backend,
         "no summary": own.summarize and not held.summarize,
         "masking on": held.summarize and held.mask_pii and not own.mask_pii,
+        "more words masked": held.summarize and own.mask_pii and _more_words(own, held),
         "a summary made on this machine": summary and local,
         "a summary by your own API, without its key": summary and not local,
     }
     words = ", ".join(word for word, is_so in changed.items() if is_so)
     return f"As told where the recording started: {words}." if words else ""
+
+
+def _more_words(own: Settings, held: Settings) -> bool:
+    """Whether the start had words to mask that the stop's settings do not, its own names aside."""
+    theirs, mine = (
+        {term.strip().casefold() for term in terms.split(",")}
+        for terms in (held.mask_terms, f"{own.mask_terms},{own.your_name},{own.other_name},")
+    )
+    return not theirs <= mine
 
 
 def _set_about(prefix: str, settings: Settings) -> dict[str, Any]:

@@ -535,6 +535,11 @@ machine or no summary, keeps the meeting nearer. The terminal and `tapeback stat
 held. Keys are not kept with a recording: which company writes the summary is up to the stop, and
 if your own API needs a key, run `tapeback summarize` where it is set.
 
+A note may name the command that makes it again. That one is run in the vault, where this terminal's
+variables and this folder's `.env` do not count. If masking, its words, or a model or an API of your
+own are set here alone, the command has `--no-summarize`, and `tapeback summarize`, run here, writes
+the summary.
+
 **Add the names yourself.** The transcript has what people say, and what people say
 aloud in meetings is names, not email addresses — so on a typical transcript the
 two built-in rules match nothing at all. The part that carries is your own list:
