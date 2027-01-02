@@ -10,7 +10,7 @@ import re
 from bisect import bisect_left
 from collections import defaultdict
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 
@@ -21,27 +21,36 @@ COMPARED_RATE = 8000
 PREEMPHASIS = 0.95
 # ...and at the frequencies that have this part of the average strength.
 SILENT = 0.01
-# How much later a copy may be, from and to, in seconds. The microphone hears the loudspeakers: a
-# headset took 4 to 34 ms, and Bluetooth takes ten times as long.
-FROM_LOUDSPEAKERS = (0.0, 0.5)
-# The call brings the user's voice back, over the network twice. Sooner than that it has only the
-# reflections of the other side's own room.
-OVER_THE_NETWORK = (0.1, 2.5)
-# Within a call it moves this much: a jitter buffer, or a headset put on instead of loudspeakers.
-DRIFT_SECONDS = 0.06
-# Each of so many pieces of the call, this long, names the delay it hears, and most name the true
-# one. With no copy there they name any, and none does harm: what came over is told by its sound.
+# How much later the microphone may be than the call, in seconds, from and to. Near are the
+# loudspeakers: a headset took 4 to 34 ms, Bluetooth takes ten times as long, and the two sides of a
+# file may stand some apart. Far is the network, which brings the user's voice back into the call.
+NEAR = (-0.2, 1.0)
+FAR = (-2.5, -0.2)
+# Two microphones on one table are as far apart as this. Earlier than that the microphone has the
+# user's own voice first, in a program that lets them hear themselves...
+ONE_TABLE = 0.003
+# ...or the file has its sides apart. Loudspeakers play all that the other side says: then this
+# much of it stands in the microphone.
+NEARLY_ALL = 0.92
+# The delay holds within this from the loudspeakers, and over the network within as much either way.
+STEADY_SECONDS = 0.02
+JITTER_BUFFER_SECONDS = 0.06
+# Two devices count their samples by clocks of their own, some parts in a million apart.
+CLOCKS_APART = 200
+# Each of so many phrases, or the first seconds of it, names the delay it hears, and most of those
+# around it name the true one. With no copy there they name any, and none does harm: what came over
+# is told by its sound.
 PIECES = 200
 PIECE_SECONDS = 4.0
+PIECES_AROUND = 10
 # A room goes on sounding after the voice.
 ROOM_SECONDS = 0.06
-ONSET_SECONDS = 0.004
 # The path from one channel to the other is measured on a phrase and this much around it.
 AROUND_SECONDS = 1.0
 FRAME_SECONDS = 0.25
 # A model may place the two copies of a word this far from each other, and either of them so far
 # from its sound.
-JITTER_SECONDS = 0.5
+MISPLACED_SECONDS = 0.5
 MARGIN_SECONDS = 0.05
 # A word came over when the other channel's sound makes up this much of its own: the same word, or
 # one heard as another.
@@ -61,21 +70,37 @@ def drop_crosstalk(
     mic: Channel, monitor: Channel, sample_rate: int, on_status: Callable[[str], None]
 ) -> tuple[list[Segment], list[Segment]]:
     """Both sides of a call, each without the words said on the other one."""
+    mine, theirs = mic.phrases, monitor.phrases
+    if not mine or not theirs:
+        return mine, theirs
     here, there = _Sound(mic.sound, sample_rate), _Sound(monitor.sound, sample_rate)
-    mine, copied = _said_here(mic.phrases, here, monitor.phrases, there, FROM_LOUDSPEAKERS)
+    pace = _pace(here, there, theirs)
+    played = _followed(here, there, theirs, NEAR, pace, STEADY_SECONDS)
+    own = _followed(there, here, mine, _back(NEAR), -pace, STEADY_SECONDS)
+    apart = played.share >= max(NEARLY_ALL, own.share)
+    mine, copied = _said_here(mine, here, theirs, there, replace(played, apart=apart))
     if copied:
         on_status(
             f"Left out {copied} of {_count(mic.phrases)} words of your side: the other side, "
             "heard from your loudspeakers."
         )
+    early = _followed(here, there, theirs, FAR, pace, 2 * JITTER_BUFFER_SECONDS)
+    echo = _followed(there, here, mic.phrases, _back(FAR), -pace, 2 * JITTER_BUFFER_SECONDS)
+    if early.share >= min(NEARLY_ALL, echo.share):
+        return mine, theirs  # the loudspeakers, in a file whose microphone stands early
     # With what is left of the first side, so that no word can go from both.
-    theirs, copied = _said_here(monitor.phrases, there, mine, here, OVER_THE_NETWORK)
+    theirs, copied = _said_here(theirs, there, mine, here, echo)
     if copied:
         on_status(
             f"Left out {copied} of {_count(monitor.phrases)} words of the other side: your own "
             "voice, back from their loudspeakers."
         )
     return mine, theirs
+
+
+def _back(way: tuple[float, float]) -> tuple[float, float]:
+    """The same delays, asked about the other channel."""
+    return -way[1], -way[0]
 
 
 class _Sound:
@@ -86,33 +111,59 @@ class _Sound:
         self._step = max(1, sample_rate // COMPARED_RATE)
         self.rate = sample_rate / self._step
 
-    def piece(self, start: int, length: int) -> np.ndarray:
-        """`length` samples of the compared rate from `start` on, silence beyond either end."""
-        first, last = max(0, start), min(start + length, len(self._samples) // self._step)
-        out = np.zeros(length, dtype=np.float32)
-        if last > first:
-            raw = self._samples[first * self._step : last * self._step].astype(np.float32)
-            out[first - start : last - start] = raw.reshape(-1, self._step).mean(axis=1)
+    def piece(self, start: int, length: int, pace: float = 0.0) -> np.ndarray:
+        """`length` samples of the compared rate from `start` on, silence beyond either end. By a
+        clock that runs `pace` of a sample ahead at each."""
+        at = np.round((start + np.arange(length) * (1 - pace)) * self._step).astype(np.int64)
+        low, high = int(at[0]), int(at[-1]) + self._step
+        first, last = max(0, low), max(0, min(high, len(self._samples)))
+        raw = np.zeros(high - low + 1)
+        raw[first - low + 1 : max(first, last) - low + 1] = self._samples[first:last]
+        sums = np.cumsum(raw)
+        out = (sums[at - low + self._step] - sums[at - low]) / self._step
         out[1:] -= PREEMPHASIS * out[:-1]
-        return out
+        return out.astype(np.float32)
+
+
+@dataclass(frozen=True)
+class _Delay:
+    """How many samples later one channel's sound stands in the other, followed through the call."""
+
+    at: np.ndarray  # where the phrases asked about begin
+    later: np.ndarray  # the delay there, as if both clocks kept one pace
+    pace: float  # what every sample of the call adds to it
+    share: float  # of all that is said there, by time: what is here, later by what others name too
+    way: tuple[float, float]
+    apart: bool = False  # the file's sides are: a copy may stand there first
+
+    def steady(self, sample: int) -> float:
+        return float(self.later[np.abs(self.at - sample).argmin()])
+
+    def between(self, sample: int, rate: float) -> tuple[int, int] | None:
+        """How much later a copy of what is said there may be, from and to; None when what stands
+        here came first."""
+        later, jitter = self.steady(sample), JITTER_BUFFER_SECONDS * rate
+        earliest, latest = (seconds * rate for seconds in self.way)
+        if later >= -ONE_TABLE * rate:
+            earliest = max(earliest, -ONE_TABLE * rate)
+        elif not self.apart:
+            return None
+        moved = self.pace * sample
+        return (
+            round(max(earliest, later - jitter) + moved),
+            round(min(latest, later + jitter) + moved),
+        )
 
 
 def _said_here(
-    phrases: list[Segment],
-    here: _Sound,
-    others: list[Segment],
-    there: _Sound,
-    way: tuple[float, float],
+    phrases: list[Segment], here: _Sound, others: list[Segment], there: _Sound, delay: _Delay
 ) -> tuple[list[Segment], int]:
     """The phrases of one channel without the words that came over from the other, and how many
     words those were."""
-    if not phrases or not others:
-        return phrases, 0
-    delay = _delay(here, there, others, way)
-    seconds = delay / here.rate
     said_there: defaultdict[str, list[float]] = defaultdict(list)
     for word in sorted(_words(others), key=lambda word: word.start):
-        said_there[_letters(word)].append(word.start + seconds)
+        later = delay.steady(int(word.start * here.rate)) / here.rate + delay.pace * word.start
+        said_there[_letters(word)].append(word.start + later)
     said_there.pop("", None)  # a mark on its own is no word
     left: list[Segment] = []
     copied = 0
@@ -128,20 +179,72 @@ def _said_here(
     return left, copied
 
 
-def _delay(here: _Sound, there: _Sound, said: list[Segment], way: tuple[float, float]) -> int:
-    """How many samples later the sound of `there` is in `here`, asked where somebody speaks."""
-    size = int(PIECE_SECONDS * here.rate)
-    earliest, latest = (int(seconds * here.rate) for seconds in way)
-    middle = (earliest + latest) // 2
-    starts = [int(phrase.start * here.rate) for phrase in said]
+def _followed(
+    here: _Sound,
+    there: _Sound,
+    said: list[Segment],
+    way: tuple[float, float],
+    pace: float,
+    within: float,
+) -> _Delay:
+    """How much later the sound of `there` is in `here`, asked where somebody speaks there."""
+    asked = _pieces(said)
+    votes = _votes(here, there, asked, way, pace)
+    later = []
+    seconds = backed = 0.0
+    for n, (phrase, vote) in enumerate(zip(asked, votes, strict=True)):
+        around = votes[max(0, n - PIECES_AROUND) : n + PIECES_AROUND + 1]
+        # Its own counts twice: of two that are as good, a piece knows better about itself.
+        agreed, many = _most(np.append(around, vote), within * here.rate)
+        others = many - 2
+        later.append(agreed)
+        seconds += phrase.end - phrase.start
+        if others > 0 and abs(vote - agreed) <= within * here.rate / 2:
+            backed += phrase.end - phrase.start
+    at = np.array([int(phrase.start * here.rate) for phrase in asked])
+    return _Delay(at, np.array(later), pace, backed / seconds if seconds else 0.0, way)
+
+
+def _pace(here: _Sound, there: _Sound, said: list[Segment]) -> float:
+    """How much every sample of the call adds to the delay; nothing unless twice as many phrases
+    agree on a delay that grows as on one that does not."""
+    asked = _pieces(said)
+    votes = _votes(here, there, asked, (FAR[0], NEAR[1]), 0.0)
+    at = np.array([phrase.start * here.rate for phrase in asked])
+    paces = np.arange(-CLOCKS_APART, CLOCKS_APART + 1) * 1e-6
+    agreed = [_most(votes - pace * at, STEADY_SECONDS * here.rate)[1] for pace in paces]
+    best = int(np.argmax(agreed))
+    return float(paces[best]) if agreed[best] >= 2 * agreed[CLOCKS_APART] else 0.0
+
+
+def _pieces(said: list[Segment]) -> list[Segment]:
+    return sorted(said, key=lambda phrase: phrase.start)[:: len(said) // PIECES + 1]
+
+
+def _votes(
+    here: _Sound, there: _Sound, asked: list[Segment], way: tuple[float, float], pace: float
+) -> np.ndarray:
+    """How many samples later each phrase said there is here; none knows where there is no sound
+    at all."""
+    size, earliest, latest = (int(seconds * here.rate) for seconds in (PIECE_SECONDS, *way))
+    whole = size + latest - earliest
     votes = []
-    for start in starts[:: len(starts) // PIECES + 1]:
-        cross, _ = _spectra(here.piece(start + middle, size), there.piece(start, size), size)
-        votes.append(middle + _peak(cross, earliest - middle, latest - middle))
+    for phrase in asked:
+        start = int(phrase.start * here.rate)
+        piece = there.piece(start, size, pace)
+        piece[int((phrase.end - phrase.start) * here.rate) :] = 0  # the next one may be another's
+        longer = here.piece(start + earliest + round(pace * start), whole)
+        cross = np.fft.rfft(longer) * np.fft.rfft(piece, whole).conj()
+        votes.append(earliest + _peak(cross, 0, latest - earliest) if cross.any() else np.nan)
+    return np.array(votes)
+
+
+def _most(votes: np.ndarray, width: float) -> tuple[float, int]:
+    """The delay most votes name within `width` of each other, and how many those are."""
     votes = np.sort(votes)
-    agreed = np.searchsorted(votes, votes + 2 * DRIFT_SECONDS * here.rate) - np.arange(len(votes))
-    first = int(agreed.argmax())
-    return int(np.median(votes[first : first + agreed[first]]))
+    agreed = np.searchsorted(votes, votes + width) - np.arange(len(votes))
+    first, many = int(agreed.argmax()), int(agreed.max())
+    return (float(np.median(votes[first : first + many])) if many > 0 else np.nan), many
 
 
 def _peak(cross: np.ndarray, earliest: int, latest: int) -> int:
@@ -165,15 +268,19 @@ def _spectra(here: np.ndarray, there: np.ndarray, size: int) -> tuple[np.ndarray
     return (both[0] * both[1].conj()).sum(axis=0), np.square(np.abs(both[1])).sum(axis=0)
 
 
-def _shares(words: list[Word], here: _Sound, there: _Sound, delay: int) -> list[float]:
+def _shares(words: list[Word], here: _Sound, there: _Sound, delay: _Delay) -> list[float]:
     """For each word of a phrase, the part of its sound the other channel's makes up."""
     rate = here.rate
     start = int((words[0].start - AROUND_SECONDS) * rate)
     length = int((words[-1].end + AROUND_SECONDS) * rate) - start
-    drift = int(DRIFT_SECONDS * rate)
-    earliest = max(0, delay - drift)
+    between = delay.between(start, rate)
+    if between is None:
+        return [0.0] * len(words)
+    earliest, latest = between
     sound = here.piece(start, length)
-    arrived = _arrived(sound, there.piece(start - earliest, length), delay + drift - earliest, rate)
+    arrived = _arrived(
+        sound, there.piece(start - earliest, length, delay.pace), latest - earliest, rate
+    )
     shares = []
     for word in words:
         first = max(0, int((word.start - MARGIN_SECONDS) * rate) - start)
@@ -187,13 +294,10 @@ def _shares(words: list[Word], here: _Sound, there: _Sound, delay: int) -> list[
 def _arrived(here: np.ndarray, there: np.ndarray, latest: int, rate: float) -> np.ndarray:
     """The second sound as the first one has it: through the path, up to `latest` samples long,
     that the two of them show."""
-    size = int(FRAME_SECONDS * rate)
-    if len(here) < size:
-        return np.zeros_like(here)
-    cross, power = _spectra(here, there, size)
-    onset = max(0, _peak(cross, 0, latest + 1) - int(ONSET_SECONDS * rate))
+    cross, power = _spectra(here, there, int(FRAME_SECONDS * rate))
+    onset = _peak(cross, 0, latest + 1)
     path = np.fft.irfft(cross / (power + SILENT * power.mean() + 1e-9))
-    path = path[onset : onset + int((ONSET_SECONDS + ROOM_SECONDS) * rate)]
+    path = path[onset : onset + int(ROOM_SECONDS * rate)]
     whole = 1 << (len(there) + len(path)).bit_length()
     heard = np.fft.irfft(np.fft.rfft(there, whole) * np.fft.rfft(path, whole), whole)
     return np.concatenate([np.zeros(onset), heard])[: len(here)]
@@ -224,7 +328,7 @@ def _without(phrase: Segment, gone: list[bool]) -> Iterator[Segment]:
 def _stands_near(word: Word, starts: list[float]) -> bool:
     after = bisect_left(starts, word.start)
     return any(
-        abs(at - word.start) <= JITTER_SECONDS for at in starts[max(0, after - 1) : after + 1]
+        abs(at - word.start) <= MISPLACED_SECONDS for at in starts[max(0, after - 1) : after + 1]
     )
 
 

@@ -107,10 +107,29 @@ of each, and heard by GigaAM:
   28 of 112–152 words stay, none of the other side's is lost. Where the user said six phrases in all,
   the echo's 3 and 11 words stay.
 
+Where the sides of a file do not stand as they sounded, a delay does not tell who spoke (2027-01-02).
+The microphone's side moved in the same 21 pieces, copies left of 2347 and words of the other side
+lost of 2904, with the rule of 2026-12-28 and now:
+
+| Microphone early by | Copies left | Theirs lost |
+|---|---|---|
+| 0.05 s | 763, now 6 | 0 |
+| 0.1 s | 1837, now 6 | 0 |
+| 0.15 s | 2346, now 6 | 785, now 0 |
+| 0.5 s | 2347 | 1535, now 0 |
+| 1.3 s | 2347 | 1517, now 0 |
+
+The same pieces one after another for an hour, the microphone's clock 100 parts in a million slower:
+4734 of 34848 words of theirs lost and 23655 of 27096 copies left, now 0 and 96, as with one clock. Of
+an echo 720 to 816 of 6672 copies stay with the clocks apart, and 744 with one. By time, 97 to 100% of
+what the other side said stood in the microphone beside loudspeakers, and 54 to 65% in the calls with
+an echo; counted by phrases the two were 91 to 100% and 62 to 80%. On 20 recorded calls, 25
+transcripts, nothing is taken.
+
 The real echo, 11 times quieter than the voice and 1.0 to 1.1 s late, a program there has half
 suppressed. GigaAM and Whisper wrote no more of the user's words after it than anywhere else; the
 some 30 others GigaAM made of its eight minutes went with the label the diarizer gave them (ADR-023).
-It takes 3 to 6 seconds for a call of an hour and a half.
+It takes 5 to 10 seconds for a call of an hour and a half.
 
 **The mic gate** silenced the microphone under the level of silence and under 0.3 of the other side's.
 GigaAM hears no more of the other side with the second bar at 0.13 and without the first, and more of
@@ -335,6 +354,18 @@ Scenario: The other side comes out of my loudspeakers
   Given the microphone hears the other side, quieter or louder than the call has it
   Then the other side's words are in the note once, under who said them, and the output says how
     many were left out of my side
+
+Scenario: The two sides of the file do not stand as they sounded
+  Given the other side comes out of my loudspeakers, and the microphone's side begins early
+  Then up to 0.2 s their words are in the note once, under them
+  And farther than that, as in an older recording, no word of theirs is lost
+
+Scenario: My microphone has a clock of its own
+  Given a USB microphone, loudspeakers and a long call
+  Then the end of the note is as clean as its beginning
+
+Scenario: A program lets me hear myself
+  Then my words are in the note under me, however little the other side says
 
 Scenario: I answer before the loudspeakers are silent
   Given the model hears the end of their sentence and my answer as one

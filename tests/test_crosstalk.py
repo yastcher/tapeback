@@ -165,23 +165,53 @@ def test_an_answer_in_one_breath_with_what_leaked_stays(runner, vault_env, tmp_p
 
 
 def test_their_answer_in_one_breath_with_your_echo_stays(runner, vault_env, tmp_path, monkeypatch):
-    they_say(monkeypatch, Me=["Shall we go there on Friday"], Ann=["no on Monday."])
-    theirs = [(1.5, 4.5, "Me", 0.05), (4.6, 5.8, "Ann", 0.2)]
+    asks, says = ["Shall we go there on Friday", "All right."], ["no on Monday.", "Goodbye."]
+    they_say(monkeypatch, Me=asks, Ann=says)
+    mine = [(1.0, 4.0, "Me", 0.3), (8.0, 9.0, "Me", 0.3)]
+    theirs = [(1.5, 4.5, "Me", 0.05), (4.6, 5.8, "Ann", 0.2), (8.5, 9.5, "Me", 0.05)]
 
-    process(runner, record(tmp_path / "call.wav", 8.0, [(1.0, 4.0, "Me", 0.3)], theirs))
+    process(runner, record(tmp_path / "call.wav", 14, mine, [*theirs, (12.0, 13.0, "Ann", 0.2)]))
 
     assert lines(vault_env) == [
         "[00:00:01] **You:** Shall we go there on Friday",
         "[00:00:04] **Speaker 1:** no on Monday.",
+        "[00:00:08] **You:** All right.",
+        "[00:00:12] **Speaker 1:** Goodbye.",
     ]
+
+
+@pytest.mark.parametrize("apart", [0.1, 0.7], ids=["a device that woke late", "an old recording"])
+def test_the_other_side_keeps_its_words_where_the_microphone_stands_early(
+    runner, vault_env, tmp_path, monkeypatch, apart
+):
+    """Scenario: the two sides of the file do not stand as they sounded. Out of the loudspeakers
+    every sentence of theirs is in the microphone, and before the call has it: not their echo."""
+    hers = ["The report is ready.", "It goes out on Friday.", NUMBERS, "Is that all right?"]
+    they_say(monkeypatch, Me=["Good, go on please."], Ann=hers)
+    call = [(1.0, 3.0, "Ann", 0.2), (5.0, 7.0, "Ann", 0.2), (11.0, 16.0, "Ann", 0.2)]
+    call.append((18.0, 20.0, "Ann", 0.2))
+    leaked = [(start - apart, end - apart, who, 0.12) for start, end, who, _ in call]
+
+    process(runner, record(tmp_path / "call.wav", 24.0, [*leaked, (8.0, 9.6, "Me", 0.3)], call))
+
+    said = [line.split("] ")[1] for line in lines(vault_env)]
+    assert " ".join(line for line in said if line.startswith("**Speaker 1")).split(":** ")[1:] == [
+        "The report is ready. **Speaker 1",
+        "It goes out on Friday. **Speaker 1",
+        f"{NUMBERS} **Speaker 1",
+        "Is that all right?",
+    ]
+    mine = [line for line in said if line.startswith("**You")]
+    assert (mine == ["**You:** Good, go on please."]) is (apart == 0.1)
 
 
 def test_a_recorder_on_the_table_hears_everybody_once(runner, vault_env, tmp_path, monkeypatch):
     """Scenario: a stereo file whose two microphones both hear us all. Who is "You" there nobody
     knows, but what was said is in the note, and once."""
     they_say(monkeypatch, Me=["Shall we start?"], Ann=["The report is ready."])
-    left = [(1.0, 3.0, "Me", 0.21), (4.0, 7.0, "Ann", 0.19)]
-    right = [(1.0, 3.0, "Me", 0.19), (4.0, 7.0, "Ann", 0.21)]
+    a_hand = 0.0003  # each sits that much nearer to one of them, in the time of sound
+    left = [(1.0, 3.0, "Me", 0.21), (4.0 + a_hand, 7.0 + a_hand, "Ann", 0.19)]
+    right = [(1.0 + a_hand, 3.0 + a_hand, "Me", 0.19), (4.0, 7.0, "Ann", 0.21)]
 
     process(runner, record(tmp_path / "call.wav", 9.0, left, right))
 
